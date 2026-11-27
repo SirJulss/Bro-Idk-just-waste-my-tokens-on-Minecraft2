@@ -562,9 +562,13 @@ pub struct GpuFrame {
     /// ([`super::Lighting::sky_light`]); w: the gain of the sky's own brightness
     /// ([`super::Lighting::sky_gain`]).
     pub sky_light: [f32; 4],
+    /// The lighting pass's view of the ground map: render-space x and z (m) of its corner (its
+    /// origin less the camera's position in its frame), 1 when it carries relief (0
+    /// otherwise), zero.
+    pub ground_view: [f32; 4],
 }
 
-const _: () = assert!(size_of::<GpuFrame>() == 464);
+const _: () = assert!(size_of::<GpuFrame>() == 480);
 
 #[cfg(test)]
 mod tests {
@@ -673,8 +677,9 @@ mod tests {
             ("anchor", offset_of!(GpuFrame, anchor)),
             ("ground_map", offset_of!(GpuFrame, ground_map)),
             ("sky_light", offset_of!(GpuFrame, sky_light)),
+            ("ground_view", offset_of!(GpuFrame, ground_view)),
         ]);
-        assert_eq!(layouts["Frame"], (frame, 464));
+        assert_eq!(layouts["Frame"], (frame, 480));
     }
 
     #[test]

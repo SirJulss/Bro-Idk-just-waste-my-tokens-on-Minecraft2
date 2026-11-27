@@ -14,10 +14,16 @@ use crate::palette::{Shading, ramp, swatches};
 use crate::params::Params;
 use crate::pattern::{DESIGN, TILE, fbm, scatter, value, value_fbm, wrap};
 
-const DIRT: Rgb8 = [148, 108, 74];
+/// A dark, dull brown: the earlier [148, 108, 74] turned orange in the sun and drew rust-coloured
+/// shards and stripes along the steps of every hillside (beauty review E2, round 5).
+const DIRT: Rgb8 = [124, 94, 68];
 /// Near-neutral base of everything that takes the grass tint.
 const GRASS: Rgb8 = [204, 207, 200];
-const SAND: Rgb8 = [226, 208, 158];
+/// A warm, mid-light sand: the paler [226, 208, 158] lit by a noon sun sat in the shoulder of the
+/// tone map at about 197 of 255, where the terraces of a beach melted into one ramp and the
+/// beaches of a lake seen from the air were the strongest contrast of the frame (beauty review
+/// E2, round 7).
+const SAND: Rgb8 = [204, 179, 133];
 const SNOW: Rgb8 = [230, 241, 250];
 const ICE: Rgb8 = [158, 204, 232];
 
@@ -27,11 +33,13 @@ fn dirt_colors(base: Rgb8) -> Vec<Rgb8> {
 
 /// The grass ramp. Its base is near-neutral and light, so that the biome tint multiplied into
 /// it lands close to the tint itself; the cool-to-warm shift of the ramp survives the
-/// multiplication as blue-green shadows and yellow-green highlights.
+/// multiplication as blue-green shadows and yellow-green highlights. The spread is gentle: a
+/// meadow is many tiles side by side, and a stronger contrast between single texels read as
+/// salt-and-pepper noise that hid the larger patches of the meadow (beauty review E2, round 5).
 fn grass_colors(params: &Params) -> Vec<Rgb8> {
     ramp(
         color(params, "grass", GRASS),
-        Shading::new(5, 0.36).pivot(0.7).tintable(),
+        Shading::new(5, 0.24).pivot(0.7).tintable(),
     )
 }
 
@@ -97,15 +105,17 @@ pub(super) fn grass_top(canvas: &Canvas, params: &Params) -> Painting {
         .despeckled(|_| false);
 
     // Blades: short upright strokes, some leaning, with a lit tip and a shadow at the foot.
-    // Layer values: 1 shadow, 2 deep shadow, 3 blade, 4 lit tip.
+    // Layer values: 1 shadow, 2 deep shadow, 3 blade, 4 lit tip. Few lit tips and deep
+    // shadows: single light and dark texels are what makes a meadow look noisy from a few
+    // metres away.
     let mut layer = Grid::filled(DESIGN, 0_u8);
     let mut rng = canvas.rng(2);
     let mut shadows = Vec::new();
     for (x, y) in scatter(&mut rng, 26, 2.3) {
         let length = 2 + i64::from(rng.range_u32(0, 2));
         let lean = i64::from(rng.range_u32(0, 4) == 0);
-        let lit_tip = rng.range_u32(0, 100) < 45;
-        let deep_foot = rng.range_u32(0, 100) < 35;
+        let lit_tip = rng.range_u32(0, 100) < 20;
+        let deep_foot = rng.range_u32(0, 100) < 25;
         for i in 0..length {
             let tip = i + 1 == length;
             let tone = if tip && lit_tip { 4 } else { 3 };
@@ -134,6 +144,7 @@ pub(super) fn grass_top(canvas: &Canvas, params: &Params) -> Painting {
         Some("blossoms") => with_flowers(canvas, &colors, &index, BLOSSOMS),
         Some("litter") => with_litter(canvas, &colors, &index),
         Some("straw") => with_straw(canvas, &colors, &index),
+        Some("heather") => with_heather(canvas, &colors, &index),
         _ => Painting {
             palette: swatches(&colors, &[0.95, 0.92, 0.9, 0.86, 0.82]),
             height: heights(&index, &[0.1, 0.3, 0.45, 0.75, 0.95]),
@@ -155,13 +166,22 @@ const LITTER: [Rgb8; 3] = [[71, 58, 44], [104, 83, 60], [134, 103, 69]];
 /// Dry blades of a heath: shadowed, dull and light straw, close together in lightness, so that
 /// a dry meadow reads as yellowed grass rather than bare earth (beauty review E2, round 3).
 const STRAW: [Rgb8; 3] = [[160, 146, 98], [182, 166, 110], [200, 184, 124]];
+/// Heather: its woody twigs in a dark mauve brown and its bells in a dusty mauve and a light
+/// lilac. Coloured enough to keep their colour under the grass tint (linear saturation above
+/// 0.6), so that a clump of heather reads as a low shrub in flower rather than as a stain of mud
+/// (beauty review E2, round 7). Twigs of an olive brown dominated the clumps and turned them
+/// into rust-red rugs from afar; mauve twigs and light bells keep a clump a dusty mauve about as
+/// light as the straw around it.
+const HEATHER: [Rgb8; 3] = [[122, 74, 96], [172, 104, 160], [206, 130, 190]];
 
 /// Turf with flowers in it: the four lighter grass tones and two flower colours, each flower
-/// one or two texels in clumps of a few.
+/// one or two texels in clumps of a few; fourteen per tile, so that a tuft of flowers in a
+/// meadow reads as one from a few metres away (beauty review E2, round 7: with nine, a tuft was
+/// a thin sprinkle).
 fn with_flowers(canvas: &Canvas, grass: &[Rgb8], turf: &Grid<u8>, flowers: [Rgb8; 2]) -> Painting {
     let mut layer = Grid::filled(DESIGN, 0_u8);
     let mut rng = canvas.rng(5);
-    for (i, (x, y)) in scatter(&mut rng, 9, 3.0).into_iter().enumerate() {
+    for (i, (x, y)) in scatter(&mut rng, 14, 2.4).into_iter().enumerate() {
         let petal = 1 + u8::from(i % 3 == 2);
         layer.set_wrapped(x, y, petal);
         if rng.range_u32(0, 3) == 0 {
@@ -263,6 +283,46 @@ fn with_straw(canvas: &Canvas, grass: &[Rgb8], turf: &Grid<u8>) -> Painting {
     }
 }
 
+/// Heather on a dry heath: clumps of low shrubs over three quarters of the tile, covered with
+/// clusters of bells (seven tenths of a clump), lighter where a cluster catches the light, the
+/// twigs showing between them, and the turf's three lighter tones in the gaps between the
+/// clumps.
+fn with_heather(canvas: &Canvas, grass: &[Rgb8], turf: &Grid<u8>) -> Painting {
+    let (clump_seed, bell_seed) = (canvas.seed(10), canvas.seed(11));
+    let clump = canvas.paint(|p| fbm(clump_seed, p, 4, 2));
+    let bells = canvas.paint(|p| fbm(bell_seed, p, 8, 1));
+    let (gap_from, bell_from, light_from) = (
+        clump.threshold_above(0.25),
+        bells.threshold_above(0.7),
+        bells.threshold_above(0.22),
+    );
+    let index = Grid::from_fn(canvas.size, |x, y| {
+        if clump.get(x, y) >= gap_from {
+            [0, 0, 1, 2, 2][usize::from(turf.get(x, y)).min(4)]
+        } else {
+            let bell = bells.get(x, y);
+            if bell >= light_from {
+                5
+            } else if bell >= bell_from {
+                4
+            } else {
+                3
+            }
+        }
+    })
+    .despeckled(|_| false);
+    let colors = [
+        grass[1], grass[2], grass[3], HEATHER[0], HEATHER[1], HEATHER[2],
+    ];
+    Painting {
+        palette: swatches(&colors, &[0.92, 0.9, 0.86, 0.95, 0.9, 0.86]),
+        height: heights(&index, &[0.2, 0.4, 0.6, 0.45, 0.7, 0.85]),
+        index,
+        holes: None,
+        relief: 1.3,
+    }
+}
+
 pub(super) fn grass_side(canvas: &Canvas, params: &Params) -> Painting {
     let grass = grass_colors(params);
     let soil = dirt_colors(color(params, "dirt", DIRT));
@@ -334,16 +394,21 @@ pub(super) fn grass_side(canvas: &Canvas, params: &Params) -> Painting {
 }
 
 pub(super) fn sand(canvas: &Canvas, params: &Params) -> Painting {
+    // A ramp of 0.18: at 0.14 a beach kept too little texture beside its calmer ripples (beauty
+    // review E2, round 7).
     let colors = ramp(
         color(params, "color", SAND),
-        Shading::new(5, 0.22).pivot(0.55),
+        Shading::new(5, 0.18).pivot(0.55),
     );
     let warp_seed = canvas.seed(1);
-    // Wind ripples: three crests per tile running slightly uphill, bent by a slow warp.
-    // Tones: 1 trough, 2 body, 3 crest.
+    // Wind ripples: three crests per tile along the tile's x axis, bent by a slow warp. The
+    // crests run straight across the tile, so that the mirror images and half turns of the
+    // renderer's axial cell transforms keep them continuous from cell to cell: diagonal crests
+    // met their mirror images in chevrons and turned a beach into a parquet (beauty review E2,
+    // round 6). Tones: 1 trough, 2 body, 3 crest.
     let ripple = canvas.paint(|p| {
-        let (u, v) = (wrap(p.x) / TILE, wrap(p.y) / TILE);
-        det::cos(TAU * (u + 3.0 * v + 0.3 * fbm(warp_seed, p, 3, 1)))
+        let v = wrap(p.y) / TILE;
+        det::cos(TAU * (3.0 * v + 0.3 * fbm(warp_seed, p, 3, 1)))
     });
     let (crest, trough) = (ripple.threshold_above(0.26), ripple.threshold_above(0.80));
     let body = ripple
@@ -357,10 +422,11 @@ pub(super) fn sand(canvas: &Canvas, params: &Params) -> Painting {
             }
         })
         .despeckled(|_| false);
-    // Single grains: dark ones (0) and bright ones that sparkle (4).
+    // Single grains: dark ones (0) and bright ones that sparkle (4), few of them (eighteen per
+    // tile scattered regular white dots over a beach).
     let mut layer = Grid::filled(DESIGN, 0_u8);
     let mut rng = canvas.rng(2);
-    for (i, (x, y)) in scatter(&mut rng, 18, 2.9).into_iter().enumerate() {
+    for (i, (x, y)) in scatter(&mut rng, 8, 4.0).into_iter().enumerate() {
         layer.set_wrapped(x, y, if i % 2 == 0 { 1 } else { 2 });
     }
     let layer = canvas.stamp(&layer);

@@ -164,6 +164,7 @@ pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("voxel/composite.wgsl"),
     wgsl_file!("voxel/cull.wgsl"),
     wgsl_file!("voxel/gbuffer.wgsl"),
+    wgsl_file!("voxel/land.wgsl"),
     wgsl_file!("voxel/lighting.wgsl"),
     wgsl_file!("voxel/taa.wgsl"),
 ];

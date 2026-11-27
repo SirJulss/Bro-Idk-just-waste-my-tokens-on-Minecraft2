@@ -241,8 +241,14 @@ static RECIPES: [Recipe; RECIPE_COUNT] = [
                 ),
                 ParamInfo {
                     key: "style",
-                    kind: ParamKind::Variant(&["turf", "flowers", "blossoms", "litter", "straw"]),
-                    summary: "turf: grass only (default); flowers: with yellow and red flowers;                               blossoms: with violet and pink flowers; litter: a forest floor of                               fallen leaves and twigs; straw: a dry heath of straw-coloured                               blades. Flowers, leaves and straw keep their colour under the tint",
+                    kind: ParamKind::Variant(&[
+                        "turf", "flowers", "blossoms", "litter", "straw", "heather",
+                    ]),
+                    summary: "turf: grass only (default); flowers: with yellow and red flowers; \
+                              blossoms: with violet and pink flowers; litter: a forest floor of \
+                              fallen leaves and twigs; straw: a dry heath of straw-coloured \
+                              blades; heather: clumps of heather with mauve bells. Flowers, \
+                              leaves, straw and heather keep their colour under the tint",
                 },
             ],
             ground::grass_top,
@@ -266,8 +272,11 @@ static RECIPES: [Recipe; RECIPE_COUNT] = [
     ),
     recipe(
         "sand",
-        "Pale sand with wind ripples and single grains",
-        &[color_param("color", "sand colour; default pale yellow")],
+        "Warm sand with wind ripples and single grains",
+        &[color_param(
+            "color",
+            "sand colour; default warm light ochre",
+        )],
         ground::sand,
     ),
     recipe(

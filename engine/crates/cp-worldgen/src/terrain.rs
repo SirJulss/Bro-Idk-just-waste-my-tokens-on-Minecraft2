@@ -4,9 +4,10 @@
 //! Height at `(x, z)` m as level `L` sees it:
 //!
 //! ```text
-//! h_L = c_L + M * micro_mask_L * shore(c_L) * micro_L
-//! c_L = base + A * (wc * hills_L(bend_L(x, z)) + wf * fine_L(bend_L(x, z)))
-//!       + R * mask_L * ((ridges_L(warp(x, z)) + 1) / 2)^2
+//! h_L = shelf(c_L + M * micro_mask_L * shore(c_L) * micro_L)
+//! c_L = base + A * (wc * hills_L(bend_L(x, z)) + wf * fine_L(bend_L(x, z))) + r_L
+//!       + s(r_L) * (D * detail_L(x, z) + G * rough_L(x, z))
+//! r_L = R * mask_L * ((ridges_L(warp(x, z)) + 1) / 2)^2
 //! ```
 //!
 //! - `hills_L`: fractal Brownian motion (`Fbm::sample2`), the rolling hills, its octaves from
@@ -32,9 +33,20 @@
 //!   and gentle slopes broke into long, evenly spaced, concentric one-metre terraces that read
 //!   as a contour map from afar; with it the steps break into short, irregular pieces between
 //!   bumps and dips;
+//! - the **relief of the mountains** ([`MOUNTAIN_DETAIL`], [`MOUNTAIN_ROUGH`]): where the ridges
+//!   rise (`s` grows from 0 at [`MOUNTAIN_RAMP`]`.0` m of ridge to 1 at `.1` m), spurs and
+//!   gullies of a ridged noise of 128 and 64 m (±[`MOUNTAIN_DETAIL_AMPLITUDE`] m) and crags of
+//!   16 m (±[`MOUNTAIN_ROUGH_AMPLITUDE`] m). Without it a mountain was a smooth cone
+//!   whose flanks quantised into a perfectly regular staircase of one-metre steps; with it the
+//!   flanks break into ribs, gullies, ledges and short cliffs, and the crests into a jagged
+//!   line;
+//! - `shelf`: the **shelf of the shores** ([`SHORE_SHELF`]), a smooth, monotonic map that pulls
+//!   heights within about a metre of the water towards a quarter of a metre above it, so that
+//!   the last metres of land before the water lie level with it instead of alternating between
+//!   level and one block up (a crenellation of one-block humps along every shore);
 //!
 //! each channel band-limited per level ([`crate::field`]). The height therefore lies in
-//! `[base - A - M, base + A + R + M]` on every level.
+//! `[base - A - M - D - G, base + A + R + M + D + G]` on every level.
 //!
 //! # Settled columns
 //! The cells of a column follow its **settled** height ([`Terrain::settle`]): two passes of a
@@ -56,14 +68,23 @@
 //!   distance of the water and below the rise of the coarse field across the strip; about a
 //!   quarter of the shores have no beach, and where the shore is so flat that such a strip
 //!   would rise less than [`BEACH_MIN_RISE`], the meadow reaches the water behind a fringe of
-//!   mud or gravel a few metres wide on muddy and stony stretches;
+//!   mud (on muddy stretches) or gravel one to six metres wide;
 //! - snow lies above a snow line that wanders by ±25 m, climbs on steep slopes and on crests
 //!   and reaches down the gullies in tongues ([`Terrain::convexity`]), and not at all on the
-//!   steepest slopes and on the ribs of rock between the gullies;
+//!   steepest slopes and on the ribs of rock between the gullies; its lower edge is a band of
+//!   patches [`SNOW_FRINGE`] m deep, which fills the hollows first, and windows of rock and
+//!   scree open in it on steep ground and here and there on flat ground, so that a snowfield
+//!   is not one flawless sheet that ends in a hard line. These rules read the column's
+//!   unsettled height, which varies smoothly from column to column (the settled height jumps
+//!   between its neighbours' heights, which left dashed rows of single snow cells along steps);
 //! - slopes steeper than about 45° (less on high ground, where soil is thin) are bare rock,
-//!   stone or, by region, slate or limestone, with a fringe of scree (gravel) around them; a
-//!   band of scree and rock patches lies below the snow line, its depth wandering from 4 to
-//!   22 m, deeper down the gullies and shallower on the spurs;
+//!   stone or, by region, slate or limestone, laid down in tilted strata that bend
+//!   ([`Terrain::rock_at`]), so that the border of two kinds of rock is a band of layers, not
+//!   one straight line down a mountain face; a fringe of scree (gravel) lies around them; a band
+//!   of scree and rock patches lies below the snow line, its depth wandering from 4 to 22 m,
+//!   deeper down the gullies and shallower on the spurs, but never lower than
+//!   [`ALPINE_FLOOR`] m below the mean snow line and with bare rock only on slopes, so that it
+//!   does not lay flat carpets of rock on the meadows of the hills;
 //! - in the driest regions ([`Terrain::dryness`]) a few long dunes of sand with a rim of
 //!   gravel lie in the heath, stretched along the wind.
 
@@ -106,13 +127,14 @@ pub struct HillsConfig {
     pub ridge_region_wavelength: f64,
     /// Sea level (voxel y): open cells whose centre lies below it hold water.
     pub sea_level: i32,
-    /// How wide the beaches are: 2.5 gives strips that wander between 5 and 20 m along the
-    /// shore; every metre more (or less) moves the wander a tenth of its range wider
+    /// How wide the beaches are: 2.5 gives strips that wander between about 3 and 20 m along
+    /// the shore; every metre more (or less) moves the wander a tenth of its range wider
     /// (narrower). (>= 0)
     pub beach_height: f64,
     /// Sea floors more than this below the sea level are gravel (>= 0).
     pub deep_water_depth: f64,
-    /// Mean height of the snow line; it wanders by ±10 m and climbs on steep slopes.
+    /// Mean height of the snow line (m); it wanders by ±25 m, climbs on steep slopes and on
+    /// crests and reaches down the gullies.
     pub snow_line: f64,
     /// Share of the tree grid cells in the densest forests that hold a tree, in `[0, 1]`; 0
     /// disables trees, bushes and boulders.
@@ -264,6 +286,70 @@ const SALT_FINE_WARP_X: u64 = 0x4657_4152_5800_0014;
 const SALT_FINE_WARP_Z: u64 = 0x4657_4152_5A00_0015;
 const SALT_ALPINE: u64 = 0x414C_5049_4E00_0016;
 const SALT_FRAY: u64 = 0x4652_4159_0000_0017;
+const SALT_DETAIL: u64 = 0x4445_5441_494C_0018;
+const SALT_ROUGH: u64 = 0x524F_5547_4800_0019;
+const SALT_SNOW_PATCHES: u64 = 0x534E_5041_5400_001A;
+const SALT_SNOW_WINDOWS: u64 = 0x534E_5749_4E00_001B;
+const SALT_STRATA: u64 = 0x5354_5241_5441_001C;
+const SALT_STRATA_FOLD: u64 = 0x464F_4C44_0000_001D;
+const SALT_STRATA_KNOTS: u64 = 0x4B4E_4F54_0000_001E;
+
+/// The relief of the mountains: spurs and gullies, a ridged noise of this wavelength (m) and
+/// octaves (128 and 64 m: kept up to level 5 and 4, whose cells are a quarter of them) ...
+const MOUNTAIN_DETAIL: (f64, u32) = (128.0, 2);
+/// ... and of this amplitude (m) ...
+const MOUNTAIN_DETAIL_AMPLITUDE: f64 = 12.0;
+/// ... and crags, a ridged noise of 16 m (levels 0–2) of this amplitude (m): an octave of 8 m
+/// made crests so sharp that their slope bared single cells in the snow, in dotted rows ...
+const MOUNTAIN_ROUGH: (f64, u32) = (16.0, 1);
+const MOUNTAIN_ROUGH_AMPLITUDE: f64 = 1.5;
+/// ... both in full where the ridges rise at least `.1` m above the hills, none below `.0` m:
+/// the lowlands, the foothills and the feet of the mountains keep their smooth hills. The
+/// crags grow with the square of that strength: only the high mountains are craggy.
+const MOUNTAIN_RAMP: (f64, f64) = (28.0, 68.0);
+/// The shelf of the shores: heights from `.0` to `.1` m relative to the sea level are pulled
+/// towards the middle of the two (a quarter of a metre above the water, where the top cell of
+/// a column lies level with the water on every level) by a smooth, monotonic map with the
+/// slope 1 at both ends and 0 in the middle. About twice as much land as before lies level
+/// with the water along a shore.
+const SHORE_SHELF: (f64, f64) = (-1.25, 1.75);
+/// The lower edge of the snow: a band this deep (m) below the snow line holds patches of snow,
+/// more of them higher up and in the hollows ...
+const SNOW_FRINGE: f64 = 10.0;
+/// ... by a noise of this wavelength (m) and octaves (kept up to level 3): patches of tens of
+/// metres rather than single white spots in a meadow.
+const SNOW_PATCH_NOISE: (f64, u32) = (36.0, 2);
+/// Windows of rock and scree in the snow: wavelength (m) and octaves of their noise (kept up
+/// to level 3), the stretched noise from which the snow opens, and how much a steep slope
+/// (0.35 to 0.8) adds to the noise. About a fifth of a flat snowfield and most of its steep
+/// slopes are bare.
+const SNOW_WINDOW_NOISE: (f64, u32) = (40.0, 2);
+const SNOW_WINDOW_FROM: f64 = 0.45;
+const SNOW_WINDOW_SLOPE: f64 = 1.0;
+/// The band of scree and rock patches below the snow line reaches no lower than this many
+/// metres below the mean snow line ...
+const ALPINE_FLOOR: f64 = 24.0;
+/// ... and lays bare rock only on slopes steeper than this (scree on flatter ground).
+const ALPINE_ROCK_SLOPE: f64 = 0.25;
+/// Strata of rock ([`Terrain::rock_at`]): bands this thick (m) on average ...
+const STRATA_PERIOD: f64 = 6.0;
+/// ... thicker and thinner by a monotonic warp of the bedding through knots one period apart,
+/// each moved by up to this many metres (bands of about 4 to 15 m) ...
+const STRATA_WARP: f64 = 1.2;
+/// ... that dip by this much (rise over run, about 3.5°) along this horizontal direction ...
+const STRATA_DIP: f64 = 0.06;
+const STRATA_DIRECTION: (f64, f64) = (0.8, 0.6);
+/// ... and are folded by a noise of this wavelength (m) and octaves and amplitude (m), so that
+/// the dip changes from massif to massif between level and about 20° (one dip for all of them
+/// read as a layer cake, beauty review E2, round 6) ...
+const STRATA_FOLD: (f64, u32) = (480.0, 2);
+const STRATA_FOLD_AMPLITUDE: f64 = 30.0;
+/// ... and bend by up to this many metres with the patch noise; each band shifts the kind of
+/// rock by up to this much (the kinds lie 0.7 apart: a shift of 0.55 laid bands of every kind
+/// across every face), on levels 0 and 1, half as much on level 2 and not at all above, whose
+/// cells could not show the bands.
+const STRATA_BEND: f64 = 3.0;
+const STRATA_WEIGHT: f64 = 0.35;
 
 /// The micro relief: wavelength (m) and octaves of its billow noise (64 and 32 m, both of them
 /// up to level 3, none from level 5 on; shorter octaves broke slopes into so many short steps
@@ -328,8 +414,11 @@ const SNOW_JITTER: f64 = 25.0;
 /// Slope (rise over run) from which snow needs more height to stay, and how much more per unit
 /// of slope (m).
 const SNOW_SLOPE: (f64, f64) = (0.7, 12.0);
-/// No snow stays on slopes steeper than this.
+/// No snow stays on slopes steeper than this (the slope of [`SNOW_SLOPE_LEVEL`]) ...
 const SNOW_MAX_SLOPE: f64 = 0.8;
+/// ... nor on a column whose own slope is steeper than this (a cliff), whatever its
+/// surroundings.
+const SNOW_CLIFF_SLOPE: f64 = 2.0;
 /// The relief of the mountains measures how convex a place is ([`Terrain::convexity`]): the
 /// ridges of the level against the ridges of this level, which keeps only the features of 256 m
 /// and more. Positive on crests and ribs, negative in gullies and hollows.
@@ -340,8 +429,16 @@ const CONVEX_LEVEL: u8 = 6;
 const CONVEX_GAIN: f64 = 1.4;
 const CONVEX_MAX: f64 = 18.0;
 /// Ribs of rock run through the snow where the relief is more convex than this (m): the crests
-/// and spurs of the finer octaves of the ridges, between which the snow lies in gullies.
+/// and spurs of the finer octaves of the ridges, between which the snow lies in gullies. The
+/// patch noise moves the threshold by up to [`RIB_PATCH`] m either way, so that bare ribs come
+/// in blobs instead of the thin lines a crest draws where it just reaches the threshold.
 const RIB_FROM: f64 = 2.5;
+const RIB_PATCH: f64 = 1.5;
+/// Snow and rock in the snow band are decided by the slope of the field of this level (its
+/// columns 8 m apart), which does not see the crags: the slope of the crags' sharp crests made
+/// rows of single rock cells across snowfields and single snow cells on bare crests (beauty
+/// review E2, round 6). Coarser levels use their own slope.
+const SNOW_SLOPE_LEVEL: u8 = 3;
 /// The band of scree and rock patches below the snow line: wavelength (m) and octaves of the
 /// noise that sets its depth, the depths (m) it wanders between, how much deeper it reaches
 /// down the gullies and how much higher the grass climbs on the spurs (m, at full convexity).
@@ -357,9 +454,12 @@ const NO_BEACH: f64 = -0.45;
 /// (m) it moves that edge either way.
 const FRAY_NOISE: (f64, u32) = (16.0, 2);
 const FRAY_REACH: f64 = 3.0;
-/// The fringe of a flat shore without a beach: the columns level with the water within this
-/// many metres of it are mud or gravel, by the stretch of shore.
-const FRINGE_REACH: f64 = 2.5;
+/// The fringe of a flat shore without a beach: the columns level with the water whose
+/// unsettled height lies less than `.0` to `.1` m above it (wandering along the shore with the
+/// beach noise: a fringe one to six metres wide on the usual slopes of a shore) and that have
+/// water within [`FRINGE_REACH`] m are mud or gravel, by the stretch of shore.
+const FRINGE_HEIGHT: (f64, f64) = (0.05, 0.75);
+const FRINGE_REACH: f64 = 6.0;
 /// Wavelength (m) and octaves of the noise that makes stretches of shore stony or muddy.
 const SHORE_NOISE: (f64, u32) = (384.0, 2);
 /// Wavelength (m) and octaves of the patches: ragged edges, sand on dry meadows, scree.
@@ -459,8 +559,16 @@ pub(crate) struct Terrain {
     ridges: BandLimitedNoise,
     ridge_warp_seed: u64,
     regions: BandLimitedNoise,
+    /// The relief of the mountains: spurs and gullies, and crags.
+    detail: BandLimitedNoise,
+    rough: BandLimitedNoise,
     dunes: BandLimitedNoise,
     snow_noise: BandLimitedNoise,
+    snow_patches: BandLimitedNoise,
+    snow_windows: BandLimitedNoise,
+    strata_seed: u64,
+    strata_knots: u64,
+    strata_fold: BandLimitedNoise,
     alpine_noise: BandLimitedNoise,
     beach_noise: BandLimitedNoise,
     fray_noise: BandLimitedNoise,
@@ -542,8 +650,25 @@ impl Terrain {
                 SALT_REGIONS,
                 (config.ridge_region_wavelength, RIDGE_REGION_OCTAVES),
             ),
+            detail: BandLimitedNoise::new(
+                hash_combine(seed, SALT_DETAIL),
+                MOUNTAIN_DETAIL.0,
+                MOUNTAIN_DETAIL.1,
+                NoiseShape::Ridged,
+            ),
+            rough: BandLimitedNoise::new(
+                hash_combine(seed, SALT_ROUGH),
+                MOUNTAIN_ROUGH.0,
+                MOUNTAIN_ROUGH.1,
+                NoiseShape::Ridged,
+            ),
             dunes: channel(SALT_DUNES, DUNE_NOISE),
             snow_noise: channel(SALT_SNOW, SNOW_NOISE),
+            snow_patches: channel(SALT_SNOW_PATCHES, SNOW_PATCH_NOISE),
+            snow_windows: channel(SALT_SNOW_WINDOWS, SNOW_WINDOW_NOISE),
+            strata_seed: hash_combine(seed, SALT_STRATA),
+            strata_knots: hash_combine(seed, SALT_STRATA_KNOTS),
+            strata_fold: channel(SALT_STRATA_FOLD, STRATA_FOLD),
             alpine_noise: channel(SALT_ALPINE, ALPINE_NOISE),
             beach_noise: channel(SALT_BEACH, BEACH_NOISE),
             fray_noise: channel(SALT_FRAY, FRAY_NOISE),
@@ -564,7 +689,10 @@ impl Terrain {
                     + config.base_height.abs()
                     + config.hill_amplitude
                     + config.ridge_height
-                    + MICRO_AMPLITUDE),
+                    + MICRO_AMPLITUDE
+                    + MOUNTAIN_DETAIL_AMPLITUDE
+                    + MOUNTAIN_ROUGH_AMPLITUDE
+                    + f64::from(config.sea_level).abs()),
         }
     }
 
@@ -572,8 +700,65 @@ impl Terrain {
     /// columns are settled ([`Terrain::settle`]).
     #[inline]
     pub(crate) fn height(&self, level: u8, x: f64, z: f64) -> f64 {
-        let smooth = self.hill_height(level, x, z) + self.ridge_rise(level, x, z);
-        smooth + self.micro_relief(level, x, z, smooth)
+        let smooth = self.hill_height(level, x, z) + self.mountain_rise(level, x, z);
+        self.shore_shelf(smooth + self.micro_relief(level, x, z, smooth))
+    }
+
+    /// The shelf of the shores ([`SHORE_SHELF`]): `height` pulled towards a quarter of a metre
+    /// above the water when it lies near the water, unchanged elsewhere. Monotonic, continuous
+    /// with a continuous slope, and every result lies between `height` and the middle of the
+    /// shelf.
+    #[inline]
+    fn shore_shelf(&self, height: f64) -> f64 {
+        let (low, high) = (
+            self.sea_level + SHORE_SHELF.0,
+            self.sea_level + SHORE_SHELF.1,
+        );
+        if height <= low || height >= high {
+            return height;
+        }
+        let span = high - low;
+        let t = (height - low) / span;
+        // t + sin(2πt) / 4π - sin(4πt) / 8π: slope 1 at both ends, 0 in the middle.
+        let turn = core::f64::consts::TAU * t;
+        let shelf = t + det::sin(turn) * (0.5 / core::f64::consts::TAU)
+            - det::sin(2.0 * turn) * (0.25 / core::f64::consts::TAU);
+        low + span * shelf
+    }
+
+    /// What the ridges and the relief of the mountains add at `(x, z)` (m); zero outside the
+    /// ridge regions.
+    #[inline]
+    fn mountain_rise(&self, level: u8, x: f64, z: f64) -> f64 {
+        self.ridge_frame(level, x, z).map_or(0.0, |(mask, bent)| {
+            let rise = self.ridge_of(level, mask, bent);
+            rise + self.mountain_relief(level, x, z, rise, true)
+        })
+    }
+
+    /// The relief of the mountains at `(x, z)` (m) on ground that the ridges raise by `rise` m:
+    /// spurs and gullies, and with `crags` the crags as well; zero where the ridges rise less
+    /// than [`MOUNTAIN_RAMP`]`.0` m and on the levels that see none of its octaves.
+    #[inline]
+    fn mountain_relief(&self, level: u8, x: f64, z: f64, rise: f64, crags: bool) -> f64 {
+        let strength = smoothstep(MOUNTAIN_RAMP.0, MOUNTAIN_RAMP.1, rise);
+        if strength <= 0.0 {
+            return 0.0;
+        }
+        let mut relief = 0.0;
+        if self.detail.share(level) > 0.0 {
+            relief += MOUNTAIN_DETAIL_AMPLITUDE * self.detail.sample(level, x, z);
+        }
+        if crags && self.rough.share(level) > 0.0 {
+            relief += strength * MOUNTAIN_ROUGH_AMPLITUDE * self.rough.sample(level, x, z);
+        }
+        strength * relief
+    }
+
+    /// The bound of `|relief of the mountains|` on `level` (m).
+    fn relief_bound(&self, level: u8) -> f64 {
+        MOUNTAIN_DETAIL_AMPLITUDE * self.detail.share(level)
+            + MOUNTAIN_ROUGH_AMPLITUDE * self.rough.share(level)
     }
 
     /// The point at which the hill channels are sampled for `(x, z)`: bent by the hill warp
@@ -677,14 +862,17 @@ impl Terrain {
 
     /// How convex the mountains are at `(x, z)` as `level` sees them (m): the rise of the
     /// ridges on `level` less their rise on [`CONVEX_LEVEL`], which keeps only their features
-    /// of 256 m and more. Positive on crests and spurs, negative in gullies and hollows, zero
-    /// outside the ridge regions and from [`CONVEX_LEVEL`] on.
+    /// of 256 m and more, plus the spurs and gullies of the relief of the mountains. Positive
+    /// on crests and spurs, negative in gullies and hollows, zero outside the ridge regions and
+    /// from [`CONVEX_LEVEL`] on.
     pub(crate) fn convexity(&self, level: u8, x: f64, z: f64) -> f64 {
         if level >= CONVEX_LEVEL {
             return 0.0;
         }
         self.ridge_frame(level, x, z).map_or(0.0, |(mask, bent)| {
-            self.ridge_of(level, mask, bent) - self.ridge_of(CONVEX_LEVEL, mask, bent)
+            let rise = self.ridge_of(level, mask, bent);
+            rise - self.ridge_of(CONVEX_LEVEL, mask, bent)
+                + self.mountain_relief(level, x, z, rise, false)
         })
     }
 
@@ -698,22 +886,41 @@ impl Terrain {
         MICRO_AMPLITUDE * self.micro.share(level)
     }
 
+    /// The bounds `(low, high)` of heights before the shelf of the shores widened by what the
+    /// shelf can do: it moves a height towards the middle of the shelf, so the bounds only grow
+    /// where the shelf lies outside them while it can reach heights inside them.
+    fn shelf_bounds(&self, low: f64, high: f64) -> (f64, f64) {
+        let middle = self.sea_level + 0.5 * (SHORE_SHELF.0 + SHORE_SHELF.1);
+        let reached = high > self.sea_level + SHORE_SHELF.0 && low < self.sea_level + SHORE_SHELF.1;
+        if reached {
+            (det::min(low, middle), det::max(high, middle))
+        } else {
+            (low, high)
+        }
+    }
+
+    /// The bounds `(low, high)` of the heights of level `level` before the shelf.
+    fn raw_bounds(&self, level: u8) -> (f64, f64) {
+        let ridge = 0.5 * (1.0 + self.ridges.share(level));
+        let spread = self.hill_amplitude * self.hill_share(level)
+            + self.micro_bound(level)
+            + self.relief_bound(level);
+        (
+            self.base - spread,
+            self.base + spread + self.ridge_height * ridge * ridge,
+        )
+    }
+
     /// A bound below every height of level `level` (m), settled or not.
     pub(crate) fn min_height(&self, level: u8) -> f64 {
-        self.base
-            - self.hill_amplitude * self.hill_share(level)
-            - self.micro_bound(level)
-            - self.bound_margin
+        let (low, high) = self.raw_bounds(level);
+        self.shelf_bounds(low, high).0 - self.bound_margin
     }
 
     /// A bound above every height of level `level` (m), settled or not.
     pub(crate) fn max_height(&self, level: u8) -> f64 {
-        let ridge = 0.5 * (1.0 + self.ridges.share(level));
-        self.base
-            + self.hill_amplitude * self.hill_share(level)
-            + self.ridge_height * ridge * ridge
-            + self.micro_bound(level)
-            + self.bound_margin
+        let (low, high) = self.raw_bounds(level);
+        self.shelf_bounds(low, high).1 + self.bound_margin
     }
 
     /// One pass of the settling filter on a column of `level`: `window` holds the heights of
@@ -769,9 +976,19 @@ impl Terrain {
     /// at most the four corners, too few to move a median of nine), so the outer ring is only
     /// evaluated near a step.
     pub(crate) fn settled_height(&self, level: u8, cx: i64, cz: i64) -> f64 {
+        let inner: [f64; 9] = core::array::from_fn(|k| {
+            let (dx, dz) = ((k % 3) as i64 - 1, (k / 3) as i64 - 1);
+            self.height(level, centre(level, cx + dx), centre(level, cz + dz))
+        });
+        self.settled_with(level, cx, cz, inner)
+    }
+
+    /// [`Self::settled_height`] of a column whose 3 × 3 unsettled heights `inner` (x fastest,
+    /// the column in the middle, as [`Self::height`] gives them at the column centres) are
+    /// known already.
+    pub(crate) fn settled_with(&self, level: u8, cx: i64, cz: i64, inner: [f64; 9]) -> f64 {
         let raw =
             |dx: i64, dz: i64| self.height(level, centre(level, cx + dx), centre(level, cz + dz));
-        let inner: [f64; 9] = core::array::from_fn(|k| raw((k % 3) as i64 - 1, (k / 3) as i64 - 1));
         let top = last_centre_below(level, inner[4]);
         if inner
             .iter()
@@ -931,7 +1148,7 @@ impl Terrain {
     }
 
     /// A bound above the height of every column whose surface is grass (m): grass only grows
-    /// below the local snow line ([`Self::snow_line_at`]), and that line, even where it wanders
+    /// below the local snow line ([`Self::local_snow_line`]), and that line, even where it wanders
     /// and climbs on slopes and crests, stays below this (steeper ground is rock).
     pub(crate) fn grass_top(&self) -> f64 {
         det::min(
@@ -944,25 +1161,43 @@ impl Terrain {
         )
     }
 
-    /// The snow line (m) at a column of `level` at `(x, z)` with the slope `slope` and the
-    /// convexity `convex` ([`Self::convexity`]): the mean line, moved by the snow noise (±
-    /// [`SNOW_JITTER`]), higher on steep slopes, higher on crests and lower in gullies.
-    fn snow_line_at(&self, level: u8, x: f64, z: f64, slope: f64, convex: f64) -> f64 {
-        // In [-1, 1], so the line wanders by at most SNOW_JITTER ([`Self::grass_top`]).
-        let snow = det::clamp(1.6 * self.snow_noise.sample(level, x, z), -1.0, 1.0);
-        self.snow_from - SNOW_JITTER * snow
+    /// The snow noise of a column of `level` at `(x, z)`, in `[-1, 1]`: it moves the snow line
+    /// by up to [`SNOW_JITTER`] either way ([`Self::local_snow_line`], [`Self::grass_top`]).
+    fn snow_jitter(&self, level: u8, x: f64, z: f64) -> f64 {
+        det::clamp(1.6 * self.snow_noise.sample(level, x, z), -1.0, 1.0)
+    }
+
+    /// What the convexity `convex` ([`Self::convexity`]) adds to the snow line (m): it climbs
+    /// on crests and sinks in gullies, by at most [`CONVEX_GAIN`] times [`CONVEX_MAX`].
+    fn convex_rise(convex: f64) -> f64 {
+        CONVEX_GAIN * det::clamp(convex, -CONVEX_MAX, CONVEX_MAX)
+    }
+
+    /// The snow line (m) of a column with the snow noise `jitter` ([`Self::snow_jitter`]), the
+    /// slope `slope` and the rise `rise` of its convexity ([`Self::convex_rise`]): the mean
+    /// line, moved by the snow noise, higher on steep slopes, higher on crests and lower in
+    /// gullies.
+    fn local_snow_line(&self, jitter: f64, slope: f64, rise: f64) -> f64 {
+        self.snow_from - SNOW_JITTER * jitter
             + SNOW_SLOPE.1 * det::max(slope - SNOW_SLOPE.0, 0.0)
-            + CONVEX_GAIN * det::clamp(convex, -CONVEX_MAX, CONVEX_MAX)
+            + rise
     }
 
-    /// The kind of bare rock at `(x, z)`: stone, or slate or limestone in their regions.
+    /// A bound below [`Self::local_snow_line`] of the same `jitter` and `rise` for every slope:
+    /// the slope only raises the line, and rounding is monotonic, so the bound holds exactly in
+    /// floating point.
+    fn local_snow_line_floor(&self, jitter: f64, rise: f64) -> f64 {
+        self.snow_from - SNOW_JITTER * jitter + rise
+    }
+
+    /// The kind of rock of the region around `(x, z)`, without its strata: stone, or slate or
+    /// limestone in their regions (the boulders of the region are of it).
     pub(crate) fn rock_kind(&self, level: u8, x: f64, z: f64) -> Surface {
-        self.rock(level, x, z)
+        Self::rock_of(1.6 * self.rock_noise.sample(level, x, z))
     }
 
-    /// The kind of bare rock at `(x, z)`: stone, or slate or limestone in their regions.
-    fn rock(&self, level: u8, x: f64, z: f64) -> Surface {
-        let kind = 1.6 * self.rock_noise.sample(level, x, z);
+    /// The kind of rock of the stretched kind value `kind`.
+    fn rock_of(kind: f64) -> Surface {
         if kind > 0.35 {
             Surface::Limestone
         } else if kind < -0.35 {
@@ -972,9 +1207,71 @@ impl Terrain {
         }
     }
 
-    /// The surface kind of the column of `level` at `(x, z)` m whose surface lies at `height`
-    /// m and whose slope is `slope` (see the module documentation).
-    pub(crate) fn surface(&self, level: u8, x: f64, z: f64, height: f64, slope: f64) -> Surface {
+    /// The kind of bare rock of a column of `level` at `(x, z)` whose ground lies at `height`
+    /// m: the region's kind ([`Self::rock_kind`]) shifted by its stratum. The strata are bands
+    /// of about [`STRATA_PERIOD`] m, some thinner, some thicker, that dip gently, fold from
+    /// massif to massif and bend; each band shifts the kind by its own amount (a hash of the
+    /// band), so that a mountain face near the border of two kinds of rock shows layers of
+    /// both, and a face inside a region of one kind the odd band of another, instead of one
+    /// straight border down the face.
+    pub(crate) fn rock_at(&self, level: u8, x: f64, z: f64, height: f64) -> Surface {
+        let region = 1.6 * self.rock_noise.sample(level, x, z);
+        let weight = match level {
+            0 | 1 => STRATA_WEIGHT,
+            2 => 0.5 * STRATA_WEIGHT,
+            _ => 0.0,
+        };
+        if weight <= 0.0 {
+            return Self::rock_of(region);
+        }
+        let bedding = height
+            + STRATA_DIP * (STRATA_DIRECTION.0 * x + STRATA_DIRECTION.1 * z)
+            + STRATA_FOLD_AMPLITUDE * self.strata_fold.sample(level, x, z)
+            + STRATA_BEND * self.patches.sample(level, x, z);
+        // The monotonic warp of the bedding: knots one period apart, each moved by a hash, with
+        // a smooth step between them (its slope stays above 1 - 1.5 * 2 * STRATA_WARP / PERIOD).
+        let knots = bedding / STRATA_PERIOD;
+        let first = knots.floor();
+        let knot = |k: f64| {
+            // Knot indices fit in i64 for every height and coordinate inside the voxel limits.
+            let draw = hash_combine(self.strata_knots, k as i64 as u64);
+            (draw >> 11) as f64 * (2.0 / (1_u64 << 53) as f64) - 1.0
+        };
+        let t = smoothstep(0.0, 1.0, knots - first);
+        let warped = bedding + STRATA_WARP * (knot(first) * (1.0 - t) + knot(first + 1.0) * t);
+        let band = (warped / STRATA_PERIOD).floor() as i64;
+        let draw = hash_combine(self.strata_seed, band as u64);
+        // One of four shifts, -1, -1/3, 1/3 or 1, times the weight.
+        let shift = (f64::from((draw >> 62) as u32) * 2.0 - 3.0) / 3.0;
+        Self::rock_of(region + weight * shift)
+    }
+
+    /// Whether the column at `(x, z)` of `level`, `cover` of the way up the band of patches
+    /// below the snow line (0 at its foot, 1 at the line), with the convexity `convex`, holds
+    /// snow: always from the line up, below it where the patch noise, lowered in hollows, lies
+    /// below `cover`.
+    fn snowy(&self, level: u8, x: f64, z: f64, cover: f64, convex: f64) -> bool {
+        if cover >= 1.0 {
+            return true;
+        }
+        let patch = 1.6 * self.snow_patches.sample(level, x, z) + 0.08 * convex;
+        0.5 + 0.5 * det::clamp(patch, -1.0, 1.0) < cover
+    }
+
+    /// The surface kind of the column of `level` at `(x, z)` m whose settled surface lies at
+    /// `height` m, whose unsettled height (the field's value at its centre) is `smooth` m and
+    /// whose slope is `slope` (see the module documentation). Water, shallows and shores follow
+    /// the settled height, the cells the column really has; snow, rock, scree and the alpine
+    /// band the unsettled height, which varies smoothly from column to column.
+    pub(crate) fn surface(
+        &self,
+        level: u8,
+        x: f64,
+        z: f64,
+        height: f64,
+        smooth: f64,
+        slope: f64,
+    ) -> Surface {
         let sea = self.sea_level;
         // A lake floor lies under water: the cell above its top ground cell holds water. A
         // column whose top cell is level with the water although its surface lies below it
@@ -999,53 +1296,94 @@ impl Terrain {
             };
         }
         let patch = 1.6 * self.patches.sample(level, x, z);
-        if height < sea + BEACH_MAX_RISE + 0.5 {
-            if let Some(surface) = self.shore_surface(level, x, z, height, slope, patch) {
-                return surface;
-            }
+        if height < sea + BEACH_MAX_RISE + 0.5
+            && let Some(surface) = self.shore_surface(level, (x, z), (height, smooth), slope, patch)
+        {
+            return surface;
         }
-        // Only the mountains reach the snow and the band of scree below it: the convexity,
-        // which samples the ridges twice, is needed there alone.
-        let lowest_band =
-            self.snow_from - SNOW_JITTER - CONVEX_GAIN * CONVEX_MAX - ALPINE_DEPTH.1 - SCREE_TONGUE;
-        let convex = if height >= lowest_band {
-            self.convexity(level, x, z)
+        // Only the mountains reach the snow and the band of scree below it, and the convexity
+        // (which samples the ridges twice) and the slope of SNOW_SLOPE_LEVEL (four heights of
+        // that level) decide nothing but those two. The band never reaches below ALPINE_FLOOR
+        // m under the mean snow line; the snow (cover > 0) never below SNOW_FRINGE m under the
+        // lowest line that the column's snow noise and convexity allow, whatever its slope
+        // ([`Self::local_snow_line_floor`]; the convexity's rise is at least -CONVEX_GAIN *
+        // CONVEX_MAX before it is known). Below both the two are not evaluated: they would
+        // change no decision, so the cells are the same.
+        let jitter = self.snow_jitter(level, x, z);
+        let in_band = smooth > self.snow_from - ALPINE_FLOOR;
+        let may_snow = |rise: f64| smooth > self.local_snow_line_floor(jitter, rise) - SNOW_FRINGE;
+        let (convex, snow_slope) = if in_band || may_snow(CONVEX_GAIN * -CONVEX_MAX) {
+            let convex = self.convexity(level, x, z);
+            let snow_slope =
+                if level < SNOW_SLOPE_LEVEL && (in_band || may_snow(Self::convex_rise(convex))) {
+                    self.slope_at(SNOW_SLOPE_LEVEL, x, z)
+                } else {
+                    slope
+                };
+            (convex, snow_slope)
         } else {
-            0.0
+            (0.0, slope)
         };
-        let line = self.snow_line_at(level, x, z, slope, convex);
-        if height >= line {
-            // Above the snow line: snow, except on the steepest slopes and on the ribs and
-            // crests of rock between the gullies, which the wind keeps bare.
-            return if slope < SNOW_MAX_SLOPE && convex < RIB_FROM {
-                Surface::Snow
+        // Clamped to the steepest slope grass grows on, so that the line stays below
+        // `grass_top` wherever a column can be grass.
+        let line = self.local_snow_line(
+            jitter,
+            det::min(snow_slope, ROCK_SLOPE_LOW),
+            Self::convex_rise(convex),
+        );
+        let rock_slope =
+            ROCK_SLOPE_LOW - (ROCK_SLOPE_LOW - ROCK_SLOPE_HIGH) * smoothstep(20.0, 60.0, smooth);
+        let cover = (smooth - (line - SNOW_FRINGE)) / SNOW_FRINGE;
+        if cover > 0.0 && self.snowy(level, x, z, cover, convex) {
+            // Snow, except on the steepest slopes, on the ribs and crests of rock between the
+            // gullies, which the wind keeps bare, and in the windows of rock and scree that open
+            // on steep ground and here and there on flat ground.
+            let window = 1.6 * self.snow_windows.sample(level, x, z)
+                + SNOW_WINDOW_SLOPE * smoothstep(0.35, 0.8, snow_slope);
+            let rib = convex + RIB_PATCH * det::clamp(patch, -1.0, 1.0);
+            if snow_slope < SNOW_MAX_SLOPE
+                && slope < SNOW_CLIFF_SLOPE
+                && rib < RIB_FROM
+                && window < SNOW_WINDOW_FROM
+            {
+                return Surface::Snow;
+            }
+            // Scree at the rim of a window on gentle ground, rock inside it and on steep ground.
+            return if window < SNOW_WINDOW_FROM + 0.2 && snow_slope < rock_slope {
+                Surface::Gravel
             } else {
-                self.rock(level, x, z)
+                self.rock_at(level, x, z, smooth)
             };
         }
-        let rock_slope =
-            ROCK_SLOPE_LOW - (ROCK_SLOPE_LOW - ROCK_SLOPE_HIGH) * smoothstep(20.0, 60.0, height);
         if slope > rock_slope {
-            return self.rock(level, x, z);
+            return self.rock_at(level, x, z, smooth);
         }
-        if slope > rock_slope - SCREE_MARGIN.0 && height > SCREE_MARGIN.1 {
+        if slope > rock_slope - SCREE_MARGIN.0 && smooth > SCREE_MARGIN.1 {
             return Surface::Gravel;
         }
         // The band of scree and rock below the snow line: its depth wanders, it reaches down
-        // the gullies in tongues of scree, and the grass climbs higher on the spurs.
-        let gully = smoothstep(2.0, 10.0, -convex);
-        let spur = smoothstep(2.0, 10.0, convex);
-        let depth = ALPINE_DEPTH.0
-            + (ALPINE_DEPTH.1 - ALPINE_DEPTH.0)
-                * det::clamp(0.5 + 0.8 * self.alpine_noise.sample(level, x, z), 0.0, 1.0)
-            + SCREE_TONGUE * gully
-            - GRASS_TONGUE * spur;
-        if height > line - depth {
-            if patch > 0.3 - 0.6 * gully {
-                return Surface::Gravel;
-            }
-            if patch < -0.5 {
-                return self.rock(level, x, z);
+        // the gullies in tongues of scree, and the grass climbs higher on the spurs; it never
+        // reaches below ALPINE_FLOOR m under the mean snow line (`in_band`), and lays bare rock
+        // only on slopes.
+        if in_band {
+            let gully = smoothstep(2.0, 10.0, -convex);
+            let spur = smoothstep(2.0, 10.0, convex);
+            let depth = ALPINE_DEPTH.0
+                + (ALPINE_DEPTH.1 - ALPINE_DEPTH.0)
+                    * det::clamp(0.5 + 0.8 * self.alpine_noise.sample(level, x, z), 0.0, 1.0)
+                + SCREE_TONGUE * gully
+                - GRASS_TONGUE * spur;
+            if smooth > det::max(line - depth, self.snow_from - ALPINE_FLOOR) {
+                if patch > 0.3 - 0.6 * gully {
+                    return Surface::Gravel;
+                }
+                if patch < -0.5 {
+                    return if slope > ALPINE_ROCK_SLOPE {
+                        self.rock_at(level, x, z, smooth)
+                    } else {
+                        Surface::Gravel
+                    };
+                }
             }
         }
         if slope < DUNE_MAX_SLOPE {
@@ -1081,16 +1419,16 @@ impl Terrain {
     ///   strip (NEAR_WATER_MARGIN m), for the same reason: a row of columns at the reach's
     ///   distance flickered in and out. The fray noise moves the inner edge of the strip and
     ///   the height of its top, so that it does not run parallel to the water;
-    /// - a shore without a beach: the columns level with the water within a few metres of it
-    ///   are a fringe of mud on muddy stretches and of gravel on stony ones, so that a flat
-    ///   meadow does not run into the lake like a flooded lawn; the first step above the water
-    ///   of a stony stretch is gravel.
+    /// - a shore without a beach: the columns level with the water whose unsettled height
+    ///   (`smooth`) lies less than [`FRINGE_HEIGHT`] above it, near the water, are a fringe of
+    ///   mud on muddy stretches and of gravel elsewhere, one to six metres wide by a slow
+    ///   noise, so that a flat meadow does not run into the lake like a flooded lawn; the first
+    ///   step above the water of a stony stretch is gravel.
     fn shore_surface(
         &self,
         level: u8,
-        x: f64,
-        z: f64,
-        height: f64,
+        (x, z): (f64, f64),
+        (height, smooth): (f64, f64),
         slope: f64,
         patch: f64,
     ) -> Option<Surface> {
@@ -1101,15 +1439,26 @@ impl Terrain {
         let shore = 1.6 * self.shore_noise.sample(level, x, z);
         let fray = det::clamp(1.6 * self.fray_noise.sample(level, x, z), -1.0, 1.0);
         let width = BEACH_WIDTH.0 + (BEACH_WIDTH.1 - BEACH_WIDTH.0) * smoothstep(-0.2, 0.8, wander);
-        let rise = width * det::max(self.shore_slope(level, x, z), BEACH_MIN_SLOPE);
-        if wander > NO_BEACH && rise >= BEACH_MIN_RISE {
+        // The height of the beach's top cell: `rise` enters only as `min(BEACH_MAX_RISE,
+        // rise)`, so the shelf of BEACH_MAX_RISE bounds every other (rounding is monotonic). A
+        // column above it, or on a shore without a beach, needs no coarse slope (four samples of
+        // the coarse field) and lies on no beach.
+        let shelf = |rise: f64| {
             let top = det::min(BEACH_MAX_RISE, rise) + 0.15 * patch + 0.35 * fray;
-            let shelf = (top / cell + 0.5).floor() * cell;
+            (top / cell + 0.5).floor() * cell
+        };
+        if wander > NO_BEACH && face <= sea + shelf(BEACH_MAX_RISE) {
+            let coarse_slope = self.shore_slope(level, x, z);
+            let rise = width * det::max(coarse_slope, BEACH_MIN_SLOPE);
             let reach = width + 2.0 * patch + FRAY_REACH * fray + NEAR_WATER_MARGIN;
-            if face <= sea + shelf && self.near_water(level, x, z, reach) {
-                // Mud only on the first step above the water.
+            if rise >= BEACH_MIN_RISE
+                && face <= sea + shelf(rise)
+                && self.near_water(level, x, z, reach)
+            {
+                // Mud only on the first step above the water. A beach is steep by the coarse
+                // field: the slope of single columns made single cells of gravel in the sand.
                 let muddy = shore < -MUDDY_SHORE && face <= sea + cell && slope < 0.3;
-                return Some(if slope > STEEP_SHORE || shore > STONY_SHORE {
+                return Some(if coarse_slope > STEEP_SHORE || shore > STONY_SHORE {
                     Surface::Gravel
                 } else if muddy {
                     Surface::Clay
@@ -1123,9 +1472,14 @@ impl Terrain {
         if !first_step {
             return None;
         }
+        // The fray noise (16 m) moves the width a lot along a shore, so that the fringe is not
+        // a strip of one width with parallel edges, a road along the water (beauty review E2,
+        // round 6).
+        let fringe_top = FRINGE_HEIGHT.0
+            + (FRINGE_HEIGHT.1 - FRINGE_HEIGHT.0) * smoothstep(-0.8, 0.8, wander + 0.9 * fray);
         let fringe = level_with_water
-            && (shore < -0.25 || shore > 0.45)
-            && self.water_within(level, x, z, det::max(FRINGE_REACH + 1.5 * fray, 1.0));
+            && smooth < sea + fringe_top
+            && self.water_within(level, x, z, FRINGE_REACH);
         if fringe {
             return Some(if shore < -0.25 {
                 Surface::Clay
@@ -1136,21 +1490,46 @@ impl Terrain {
         (shore > STONY_SHORE && !level_with_water).then_some(Surface::Gravel)
     }
 
-    /// The column of `level` at `(x, z)` m with its surface at `height` m and the slope
-    /// `slope`.
+    /// The column of `level` at `(x, z)` m with its settled surface at `height` m, its
+    /// unsettled height `smooth` m and the slope `slope`.
     pub(crate) fn column(
         &self,
         level: u8,
         (x, z): (f64, f64),
-        height: f64,
+        (height, smooth): (f64, f64),
         slope: f64,
         palette: &TerrainPalette,
     ) -> Column {
-        let layers = self.layers(self.surface(level, x, z, height, slope), palette);
+        let layers = self.layers(self.surface(level, x, z, height, smooth, slope), palette);
         Column::new(
             level,
             height,
             layers,
+            palette.stone,
+            (palette.water, self.sea_level),
+        )
+    }
+
+    /// Whether the surface kind of a column of `level` whose settled surface lies at `height` m
+    /// decides any of the cell rows `rows` (half-open, `rows[0] < rows[1]`). The kinds differ
+    /// only from the deepest layer up to the top ground cell: the cells above are water or air,
+    /// the cells below it the base state, whatever the kind ([`MAX_LAYER_DEPTH`]; the layer
+    /// starts round `height - depth` monotonically, as [`Column::new`] does).
+    pub(crate) fn surface_decides(level: u8, height: f64, rows: [i64; 2]) -> bool {
+        let top = last_centre_below(level, height);
+        let deepest = first_centre_above(level, height - MAX_LAYER_DEPTH).min(top);
+        rows[0] <= top && rows[1] > deepest
+    }
+
+    /// A column of `level` with its settled surface at `height` m whose cells, in the rows that
+    /// are asked for, do not depend on its surface kind ([`Self::surface_decides`] is false for
+    /// them): the base state below the top ground cell, water and air above it. Its open cells
+    /// are those of every kind.
+    pub(crate) fn bare_column(&self, level: u8, height: f64, palette: &TerrainPalette) -> Column {
+        Column::new(
+            level,
+            height,
+            [(palette.stone, 0.0); 2],
             palette.stone,
             (palette.water, self.sea_level),
         )
@@ -1328,7 +1707,7 @@ mod tests {
             while z < half {
                 let height = terrain.height(0, x, z);
                 let slope = terrain.slope_at(0, x, z);
-                let surface = terrain.surface(0, x, z, height, slope);
+                let surface = terrain.surface(0, x, z, height, height, slope);
                 if let Some(entry) = counts.iter_mut().find(|(s, _)| *s == surface) {
                     entry.1 += 1;
                 }
@@ -1349,15 +1728,24 @@ mod tests {
         };
         let terrain = Terrain::new(0x00C0_FFEE_2026, &config);
         // Fixed cases: deep water, flat meadow far from the water, a cliff.
-        assert_eq!(terrain.surface(0, 10.5, 20.5, -9.0, 0.0), Surface::Gravel);
-        assert_eq!(terrain.surface(0, 10.5, 20.5, 200.0, 0.0), Surface::Snow);
-        let cliff = terrain.surface(0, 10.5, 20.5, 30.0, 3.0);
+        assert_eq!(
+            terrain.surface(0, 10.5, 20.5, -9.0, -9.0, 0.0),
+            Surface::Gravel
+        );
+        assert_eq!(
+            terrain.surface(0, 10.5, 20.5, 200.0, 200.0, 0.0),
+            Surface::Snow
+        );
+        let cliff = terrain.surface(0, 10.5, 20.5, 30.0, 30.0, 3.0);
         assert!(
             matches!(cliff, Surface::Stone | Surface::Slate | Surface::Limestone),
             "{cliff:?}"
         );
         // Snow never lies on the steepest slopes, whatever the height.
-        assert_ne!(terrain.surface(0, 10.5, 20.5, 200.0, 5.0), Surface::Snow);
+        assert_ne!(
+            terrain.surface(0, 10.5, 20.5, 200.0, 200.0, 5.0),
+            Surface::Snow
+        );
         // Over a large area every kind occurs, and grass covers most of the land.
         let counts = census(&terrain, 3000.0, 6.0);
         let total: usize = counts.iter().map(|(_, n)| n).sum();
@@ -1380,7 +1768,8 @@ mod tests {
             if (height - config.snow_line).abs() > 8.0 {
                 continue;
             }
-            let snow = terrain.surface(0, x, z, height, terrain.slope_at(0, x, z)) == Surface::Snow;
+            let snow = terrain.surface(0, x, z, height, height, terrain.slope_at(0, x, z))
+                == Surface::Snow;
             if snow && height < config.snow_line {
                 white_below += 1;
             }
@@ -1391,6 +1780,274 @@ mod tests {
         assert!(
             white_below > 20 && bare_above > 20,
             "{white_below} {bare_above}"
+        );
+    }
+
+    /// The surface rules as they were before their shortcuts (version 7): every column
+    /// evaluates the coarse slope of the shore, the convexity, the slope of
+    /// [`SNOW_SLOPE_LEVEL`] and the depth of the alpine band. The reference of
+    /// [`Terrain::surface`], whose shortcuts must not change a single surface.
+    fn surface_without_shortcuts(
+        t: &Terrain,
+        level: u8,
+        (x, z): (f64, f64),
+        (height, smooth, slope): (f64, f64, f64),
+    ) -> Surface {
+        let sea = t.sea_level;
+        let submerged = centre(level, last_centre_below(level, height) + 1) < sea;
+        if !submerged && height < sea {
+            return Surface::Shallow;
+        }
+        if submerged {
+            if height < t.gravel_below {
+                return Surface::Gravel;
+            }
+            let shore = 1.6 * t.shore_noise.sample(level, x, z);
+            return if shore < -MUDDY_SHORE && height > sea - 2.0 {
+                Surface::Clay
+            } else if shore > STONY_SHORE || slope > 0.8 {
+                Surface::Gravel
+            } else {
+                Surface::Sand
+            };
+        }
+        let patch = 1.6 * t.patches.sample(level, x, z);
+        if height < sea + BEACH_MAX_RISE + 0.5 {
+            let cell = cell_size(level);
+            let face = centre(level, last_centre_below(level, height)) + 0.5 * cell;
+            let wander = 1.6 * t.beach_noise.sample(level, x, z) + t.beach_shift;
+            let shore = 1.6 * t.shore_noise.sample(level, x, z);
+            let fray = det::clamp(1.6 * t.fray_noise.sample(level, x, z), -1.0, 1.0);
+            let width =
+                BEACH_WIDTH.0 + (BEACH_WIDTH.1 - BEACH_WIDTH.0) * smoothstep(-0.2, 0.8, wander);
+            let coarse_slope = t.shore_slope(level, x, z);
+            let rise = width * det::max(coarse_slope, BEACH_MIN_SLOPE);
+            let mut found = None;
+            if wander > NO_BEACH && rise >= BEACH_MIN_RISE {
+                let top = det::min(BEACH_MAX_RISE, rise) + 0.15 * patch + 0.35 * fray;
+                let shelf = (top / cell + 0.5).floor() * cell;
+                let reach = width + 2.0 * patch + FRAY_REACH * fray + NEAR_WATER_MARGIN;
+                if face <= sea + shelf && t.near_water(level, x, z, reach) {
+                    let muddy = shore < -MUDDY_SHORE && face <= sea + cell && slope < 0.3;
+                    found = Some(if coarse_slope > STEEP_SHORE || shore > STONY_SHORE {
+                        Surface::Gravel
+                    } else if muddy {
+                        Surface::Clay
+                    } else {
+                        Surface::Sand
+                    });
+                }
+            }
+            if found.is_none() {
+                let level_with_water = face <= sea + 0.25 * cell;
+                if face <= sea + cell {
+                    let fringe_top = FRINGE_HEIGHT.0
+                        + (FRINGE_HEIGHT.1 - FRINGE_HEIGHT.0)
+                            * smoothstep(-0.8, 0.8, wander + 0.9 * fray);
+                    if level_with_water
+                        && smooth < sea + fringe_top
+                        && t.water_within(level, x, z, FRINGE_REACH)
+                    {
+                        found = Some(if shore < -0.25 {
+                            Surface::Clay
+                        } else {
+                            Surface::Gravel
+                        });
+                    } else if shore > STONY_SHORE && !level_with_water {
+                        found = Some(Surface::Gravel);
+                    }
+                }
+            }
+            if let Some(surface) = found {
+                return surface;
+            }
+        }
+        let lowest_band = t.snow_from
+            - SNOW_JITTER
+            - CONVEX_GAIN * CONVEX_MAX
+            - det::max(ALPINE_DEPTH.1 + SCREE_TONGUE, SNOW_FRINGE);
+        let (convex, snow_slope) = if smooth >= lowest_band {
+            let snow_slope = if level < SNOW_SLOPE_LEVEL {
+                t.slope_at(SNOW_SLOPE_LEVEL, x, z)
+            } else {
+                slope
+            };
+            (t.convexity(level, x, z), snow_slope)
+        } else {
+            (0.0, slope)
+        };
+        let jitter = det::clamp(1.6 * t.snow_noise.sample(level, x, z), -1.0, 1.0);
+        let line = t.snow_from - SNOW_JITTER * jitter
+            + SNOW_SLOPE.1 * det::max(det::min(snow_slope, ROCK_SLOPE_LOW) - SNOW_SLOPE.0, 0.0)
+            + CONVEX_GAIN * det::clamp(convex, -CONVEX_MAX, CONVEX_MAX);
+        let rock_slope =
+            ROCK_SLOPE_LOW - (ROCK_SLOPE_LOW - ROCK_SLOPE_HIGH) * smoothstep(20.0, 60.0, smooth);
+        let cover = (smooth - (line - SNOW_FRINGE)) / SNOW_FRINGE;
+        if cover > 0.0 && t.snowy(level, x, z, cover, convex) {
+            let window = 1.6 * t.snow_windows.sample(level, x, z)
+                + SNOW_WINDOW_SLOPE * smoothstep(0.35, 0.8, snow_slope);
+            let rib = convex + RIB_PATCH * det::clamp(patch, -1.0, 1.0);
+            if snow_slope < SNOW_MAX_SLOPE
+                && slope < SNOW_CLIFF_SLOPE
+                && rib < RIB_FROM
+                && window < SNOW_WINDOW_FROM
+            {
+                return Surface::Snow;
+            }
+            return if window < SNOW_WINDOW_FROM + 0.2 && snow_slope < rock_slope {
+                Surface::Gravel
+            } else {
+                t.rock_at(level, x, z, smooth)
+            };
+        }
+        if slope > rock_slope {
+            return t.rock_at(level, x, z, smooth);
+        }
+        if slope > rock_slope - SCREE_MARGIN.0 && smooth > SCREE_MARGIN.1 {
+            return Surface::Gravel;
+        }
+        let gully = smoothstep(2.0, 10.0, -convex);
+        let spur = smoothstep(2.0, 10.0, convex);
+        let depth = ALPINE_DEPTH.0
+            + (ALPINE_DEPTH.1 - ALPINE_DEPTH.0)
+                * det::clamp(0.5 + 0.8 * t.alpine_noise.sample(level, x, z), 0.0, 1.0)
+            + SCREE_TONGUE * gully
+            - GRASS_TONGUE * spur;
+        if smooth > det::max(line - depth, t.snow_from - ALPINE_FLOOR) {
+            if patch > 0.3 - 0.6 * gully {
+                return Surface::Gravel;
+            }
+            if patch < -0.5 {
+                return if slope > ALPINE_ROCK_SLOPE {
+                    t.rock_at(level, x, z, smooth)
+                } else {
+                    Surface::Gravel
+                };
+            }
+        }
+        if slope < DUNE_MAX_SLOPE {
+            let dry = t.dryness(level, x, z);
+            if dry > DUNE_DRYNESS {
+                let along = 0.5 * (x + z);
+                let across = 0.5 * (x - z) * DUNE_STRETCH;
+                let dune = 1.6 * t.dunes.sample(level, along, across);
+                if dune > DUNE_FROM {
+                    return Surface::Sand;
+                }
+                if dune > DUNE_RIM_FROM {
+                    return Surface::Gravel;
+                }
+            }
+        }
+        Surface::Grass
+    }
+
+    #[test]
+    fn the_shortcuts_of_the_surface_rules_change_no_surface() {
+        // The landscape of cp-app's hills scene (tall ridges, snow) and the default one, on the
+        // levels that sample the slope of SNOW_SLOPE_LEVEL and those that do not: random
+        // columns with their real heights and slopes, and columns whose height is pushed into
+        // the snow band and onto the shores.
+        let scene = HillsConfig {
+            hill_amplitude: 26.0,
+            ridge_height: 96.0,
+            snow_line: 64.0,
+            ..HillsConfig::default()
+        };
+        let mut rng = Rng::new(77, 3);
+        let mut kinds = std::collections::BTreeSet::new();
+        for (seed, config) in [(0x00C0_FFEE_2026, scene), (42, HillsConfig::default())] {
+            let terrain = Terrain::new(seed, &config);
+            for _ in 0..6000 {
+                let level = rng.range_u32(0, 5) as u8;
+                let (x, z) = (
+                    centre(level, i64::from(rng.range_u32(0, 4000)) - 2000),
+                    centre(level, i64::from(rng.range_u32(0, 4000)) - 2000),
+                );
+                let real = terrain.height(level, x, z);
+                let slope = terrain.slope_at(level, x, z);
+                let pushed = [
+                    real,
+                    config.snow_line + rng.range_f64(-70.0, 20.0),
+                    rng.range_f64(-2.0, 4.0),
+                ];
+                for smooth in pushed {
+                    for height in [smooth, smooth + rng.range_f64(-1.5, 1.5)] {
+                        let fast = terrain.surface(level, x, z, height, smooth, slope);
+                        let full = surface_without_shortcuts(
+                            &terrain,
+                            level,
+                            (x, z),
+                            (height, smooth, slope),
+                        );
+                        assert_eq!(fast, full, "{level} {x} {z} {height} {smooth} {slope}");
+                        kinds.insert(format!("{fast:?}"));
+                    }
+                }
+            }
+        }
+        // Every kind occurred, the snow band and the shores were reached.
+        assert_eq!(kinds.len(), Surface::ALL.len(), "{kinds:?}");
+    }
+
+    #[test]
+    fn snowfields_hold_no_single_cells_of_rock_and_bare_crests_no_single_cells_of_snow() {
+        // The surfaces of level-0 columns in windows around snowy places of the ridges: a cell
+        // whose four neighbours all differ from it in being snow is a single cell (a row of
+        // them drew a fence of rock cubes across a snowfield, beauty review E2, round 6).
+        let config = HillsConfig {
+            ridge_height: 96.0,
+            snow_line: 64.0,
+            hill_amplitude: 26.0,
+            ..HillsConfig::default()
+        };
+        let terrain = Terrain::new(0x00C0_FFEE_2026, &config);
+        let snowy = |x: f64, z: f64| {
+            let height = terrain.height(0, x, z);
+            let slope = terrain.slope_at(0, x, z);
+            terrain.surface(0, x, z, height, height, slope) == Surface::Snow
+        };
+        let (mut windows, mut cells, mut single) = (0, 0, 0);
+        let mut x = -6000.5;
+        while x < 6000.0 && windows < 24 {
+            let mut z = -6000.5;
+            while z < 6000.0 && windows < 24 {
+                if terrain.height(0, x, z) > config.snow_line - 10.0 && snowy(x, z) {
+                    windows += 1;
+                    const SIDE: usize = 24;
+                    let mut grid = [[false; SIDE]; SIDE];
+                    for (i, row) in grid.iter_mut().enumerate() {
+                        for (j, cell) in row.iter_mut().enumerate() {
+                            *cell = snowy(x + i as f64, z + j as f64);
+                        }
+                    }
+                    for i in 1..SIDE - 1 {
+                        for j in 1..SIDE - 1 {
+                            let here = grid[i][j];
+                            cells += 1;
+                            if [
+                                grid[i - 1][j],
+                                grid[i + 1][j],
+                                grid[i][j - 1],
+                                grid[i][j + 1],
+                            ]
+                            .iter()
+                            .all(|&next| next != here)
+                            {
+                                single += 1;
+                            }
+                        }
+                    }
+                }
+                z += 131.0;
+            }
+            x += 131.0;
+        }
+        assert!(windows >= 12, "too few snowy places: {windows}");
+        // With the slope of the columns themselves there were 16 in 11,616 cells, now 1.
+        assert!(
+            single * 2000 <= cells,
+            "{single} single cells of {cells} in {windows} windows"
         );
     }
 
@@ -1407,14 +2064,15 @@ mod tests {
             let mut x = -4000.5;
             while x < 4000.0 {
                 let height = terrain.height(0, x, z);
-                let surface = terrain.surface(0, x, z, height, terrain.slope_at(0, x, z));
+                let surface = terrain.surface(0, x, z, height, height, terrain.slope_at(0, x, z));
                 let water = height < sea || surface == Surface::Shallow;
                 if wet && !water {
                     let mut width = 0.0;
                     let mut ahead = x;
                     while width < 80.0 {
                         let h = terrain.height(0, ahead, z);
-                        let kind = terrain.surface(0, ahead, z, h, terrain.slope_at(0, ahead, z));
+                        let kind =
+                            terrain.surface(0, ahead, z, h, h, terrain.slope_at(0, ahead, z));
                         if kind != Surface::Sand {
                             break;
                         }

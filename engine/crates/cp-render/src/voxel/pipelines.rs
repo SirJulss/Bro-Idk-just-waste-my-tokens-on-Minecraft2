@@ -339,7 +339,8 @@ pub(crate) fn create_pipelines(
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     };
-    // Block textures and their sampler; the ground map and its sampler.
+    // Block textures and their sampler; the ground map and its sampler; the relief of the
+    // ground map (same sampler). The lighting pass binds the same group for the relief.
     let texture_layout = layout(
         "voxel textures",
         &[
@@ -351,6 +352,7 @@ pub(crate) fn create_pipelines(
             filtering_sampler(1),
             texture_entry(2, wgpu::TextureSampleType::Float { filterable: true }, d2),
             filtering_sampler(3),
+            texture_entry(4, wgpu::TextureSampleType::Float { filterable: true }, d2),
         ],
     );
     let lighting_layout = layout(
@@ -412,7 +414,10 @@ pub(crate) fn create_pipelines(
         &[Some(&geometry_layout), Some(&texture_layout)],
     );
     let bounds_pipeline_layout = pipeline_layout("voxel bounds", &[Some(&geometry_layout)]);
-    let lighting_pipeline_layout = pipeline_layout("voxel lighting", &[Some(&lighting_layout)]);
+    let lighting_pipeline_layout = pipeline_layout(
+        "voxel lighting",
+        &[Some(&lighting_layout), Some(&texture_layout)],
+    );
     let taa_pipeline_layout = pipeline_layout("voxel taa", &[Some(&taa_layout)]);
     let composite_pipeline_layout = pipeline_layout("voxel composite", &[Some(&composite_layout)]);
 

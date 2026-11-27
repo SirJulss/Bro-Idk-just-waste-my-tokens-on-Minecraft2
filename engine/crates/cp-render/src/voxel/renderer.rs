@@ -710,6 +710,8 @@ impl VoxelRenderer {
             )?;
             pass.set_pipeline(&self.pipelines.lighting);
             pass.set_bind_group(0, &bindings.lighting, &[]);
+            // The relief of the ground map.
+            pass.set_bind_group(1, &self.texture_bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
         // Temporal anti-aliasing: resolve into the history texture `next`, which the composite
@@ -892,6 +894,7 @@ impl VoxelRenderer {
                 light.sky_light.z,
                 light.sky_gain,
             ],
+            ground_view: self.ground.view_uniform(input.camera.position.to_array()),
         }
     }
 
@@ -1116,7 +1119,8 @@ impl Draws<'_> {
 }
 
 /// The bind group of the G-buffer pass's textures: the block textures and the ground map,
-/// each with its sampler.
+/// each with its sampler, and the ground map's relief (with the ground map's sampler), which
+/// the lighting pass binds as well.
 fn texture_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -1133,6 +1137,7 @@ fn texture_bind_group(
             wgpu::BindingResource::Sampler(block_sampler),
             wgpu::BindingResource::TextureView(&ground.view),
             wgpu::BindingResource::Sampler(ground_sampler),
+            wgpu::BindingResource::TextureView(&ground.relief_view),
         ],
     )
 }

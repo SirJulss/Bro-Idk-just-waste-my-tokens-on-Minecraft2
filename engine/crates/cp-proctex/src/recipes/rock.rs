@@ -13,7 +13,9 @@ use crate::palette::{Shading, ramp, swatches};
 use crate::params::Params;
 use crate::pattern::{DESIGN, cells, fbm, honeycomb, scatter, unit, value, value_fbm, wrap};
 
-const STONE: Rgb8 = [139, 134, 130];
+/// A warm ochre grey (beauty review E2, round 6: the earlier neutral [139, 134, 130] read as one
+/// of three greys in a layer cake of strata).
+const STONE: Rgb8 = [147, 139, 128];
 const COBBLE: Rgb8 = [134, 129, 126];
 const GRAVEL: Rgb8 = [140, 131, 124];
 const SANDSTONE: Rgb8 = [214, 186, 134];
@@ -106,9 +108,11 @@ pub(super) fn cobble(canvas: &Canvas, params: &Params) -> Painting {
 }
 
 pub(super) fn gravel(canvas: &Canvas, params: &Params) -> Painting {
+    // A calmer ramp than the other rocks: a fringe of pebbles along a shore was the noisiest
+    // thing in a view of meadows and water (beauty review E2, round 6).
     let colors = ramp(
         color(params, "color", GRAVEL),
-        Shading::new(5, 0.31).shift(1.2),
+        Shading::new(5, 0.22).shift(1.2),
     );
     let cell_seed = canvas.seed(1);
     // Every pebble has its own tone; only the deepest gaps between them go dark.

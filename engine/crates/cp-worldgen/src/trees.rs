@@ -17,8 +17,8 @@
 //!   boulder fields (24 m noise) on slopes and at forest edges, of stone, slate or limestone
 //!   as the rock of the region;
 //! - the **species**: spruce takes over from 22 m up and stands in dark groves lower down,
-//!   birch grows in groves (350 m) and in the dry regions, cherry stands alone in meadows and
-//!   by the water, oak elsewhere;
+//!   birch grows in groves (350 m) and in the dry regions, cherry in orchards (180 m) in the
+//!   meadows and by the water of the lush lowland and only rarely alone, oak elsewhere;
 //! - the **size** varies from tree to tree more than with the wood density (a little taller in
 //!   the cores, smaller at the edges, where a mantle of young trees and bushes leads into the
 //!   wood), and the **age** adds young trees (one in eight, a third of the size) and veterans
@@ -70,7 +70,7 @@ use cp_core::math::{DVec2, IVec3, smoothstep};
 use cp_core::noise::Fbm;
 
 use crate::palette::TerrainPalette;
-use crate::region::{Region, ceil_div, floor_div, last_centre_below};
+use crate::region::{Region, ceil_div, centre, floor_div, last_centre_below};
 use crate::terrain::{Surface, Terrain};
 
 /// Edge of the feature placement grid (m): at most one feature per grid cell.
@@ -142,6 +142,11 @@ const SHORE_CLEARANCE: f64 = 3.5;
 const TREE_LINE: (f64, f64) = (30.0, 14.0);
 /// The share of the trees above the tree line that grow as bushes instead.
 const KRUMMHOLZ: f64 = 0.3;
+/// [`TreePlacer::canopy`] returns wood densities up to this as they are (open land and lone
+/// trees, whose shade no map texel shows) ...
+const CANOPY_FLOOR: f64 = 0.05;
+/// ... and fades the canopy in over this many metres above the shore clearance.
+const CANOPY_SHORE_FADE: f64 = 2.5;
 
 const SALT_TREES: u64 = 0x5452_4545_5300_0004;
 const SALT_FOREST: u64 = 0x464F_5245_5354_0005;
@@ -150,6 +155,19 @@ const SALT_BIRCH: u64 = 0x4249_5243_4800_0007;
 const SALT_COPSE: u64 = 0x434F_5053_4500_0008;
 const SALT_BOULDERS: u64 = 0x424F_554C_4400_0009;
 const SALT_CLUMP: u64 = 0x434C_554D_5000_000A;
+const SALT_ORCHARD: u64 = 0x4F52_4348_4100_000B;
+
+/// Cherry orchards: one octave of 180 m. Cherries grow in the lush lowlands where this noise is
+/// high, in groups, and only rarely alone elsewhere (scattered evenly over the lowland, their
+/// pink crowns read as confetti; beauty review E2, round 5) ...
+const ORCHARD: Fbm = Fbm::new(1, 2.0, 0.5);
+const ORCHARD_FREQUENCY: f64 = 1.0 / 180.0;
+/// ... the range of the noise (mapped to about `[0, 1]`) over which an orchard fades in, the
+/// share of the trees outside orchards that are cherries, and the share inside one (the
+/// meadow's and the wet lowland's part of it).
+const ORCHARD_RAMP: (f64, f64) = (0.45, 0.8);
+const CHERRY_ALONE: f64 = 0.012;
+const CHERRY_ORCHARD: (f64, f64) = (0.3, 0.2);
 
 /// A tree species: its logs and leaves in the palette and its shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -897,6 +915,61 @@ fn shape(
     tree
 }
 
+/// The level-0 heights of the 3 × 3 columns around a trunk column, each evaluated once, when it
+/// is first needed: the ground of the trunk, its slope (the four columns beside it) and its
+/// settled ground (all nine) share them. The values are those of [`Terrain::height`] at the
+/// column centres, the ones [`Terrain::slope_at`] and [`Terrain::settled_height`] evaluate.
+struct Around<'a> {
+    terrain: &'a Terrain,
+    tx: i64,
+    tz: i64,
+    heights: [Option<f64>; 9],
+}
+
+impl<'a> Around<'a> {
+    fn new(terrain: &'a Terrain, tx: i64, tz: i64) -> Self {
+        Self {
+            terrain,
+            tx,
+            tz,
+            heights: [None; 9],
+        }
+    }
+
+    /// The height of column `k` (x fastest, the trunk at 4).
+    fn height(&mut self, k: usize) -> f64 {
+        let (terrain, tx, tz) = (self.terrain, self.tx, self.tz);
+        *self.heights[k].get_or_insert_with(|| {
+            let (dx, dz) = ((k % 3) as i64 - 1, (k / 3) as i64 - 1);
+            terrain.height(0, centre(0, tx + dx), centre(0, tz + dz))
+        })
+    }
+
+    /// The unsettled ground at the trunk.
+    fn ground(&mut self) -> f64 {
+        self.height(4)
+    }
+
+    /// [`Terrain::slope_at`] of level 0 at the trunk.
+    fn slope(&mut self) -> f64 {
+        Terrain::slope(
+            [
+                self.height(3),
+                self.height(5),
+                self.height(1),
+                self.height(7),
+            ],
+            1.0,
+        )
+    }
+
+    /// [`Terrain::settled_height`] of level 0 at the trunk.
+    fn settled(&mut self) -> f64 {
+        let inner = core::array::from_fn(|k| self.height(k));
+        self.terrain.settled_with(0, self.tx, self.tz, inner)
+    }
+}
+
 /// Places the features of one landscape.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TreePlacer {
@@ -907,6 +980,7 @@ pub(crate) struct TreePlacer {
     copse_seed: u64,
     boulder_seed: u64,
     clump_seed: u64,
+    orchard_seed: u64,
     /// The share of grid cells that hold a tree in the densest forest, in `[0, 1]`.
     density: f64,
 }
@@ -923,6 +997,7 @@ impl TreePlacer {
             copse_seed: hash_combine(seed, SALT_COPSE),
             boulder_seed: hash_combine(seed, SALT_BOULDERS),
             clump_seed: hash_combine(seed, SALT_CLUMP),
+            orchard_seed: hash_combine(seed, SALT_ORCHARD),
             density,
         }
     }
@@ -946,8 +1021,13 @@ impl TreePlacer {
     /// the open [`OPEN_WOOD`] plus the copses. The density of the trees, and of the shade under
     /// them (the forest floor of a ground map, for example).
     pub(crate) fn wood(&self, x: f64, z: f64, terrain: &Terrain) -> f64 {
+        self.wood_in(x, z, self.copse(x, z), terrain)
+    }
+
+    /// [`Self::wood`] at a place whose copse ([`Self::copse`]) is known.
+    fn wood_in(&self, x: f64, z: f64, copse: f64, terrain: &Terrain) -> f64 {
         let p = DVec2::new(x, z);
-        let open = OPEN_WOOD + COPSE_WOOD * self.copse(x, z);
+        let open = OPEN_WOOD + COPSE_WOOD * copse;
         let forest = FOREST.sample2(self.forest_seed, p * FOREST_FREQUENCY);
         let core = smoothstep(FOREST_THRESHOLD, FOREST_THRESHOLD + FOREST_RAMP, forest);
         if core <= 0.0 {
@@ -958,6 +1038,37 @@ impl TreePlacer {
         let dry = terrain.dryness(0, x, z);
         let thinned = 1.0 - DRY_THINNING * smoothstep(0.2, 0.7, dry);
         open + (1.0 - open) * core * groves * thinned * self.clumping(x, z)
+    }
+
+    /// The share of the ground at `(x, z)` m that lies under crowns, in `[0, 1]`: the wood
+    /// density ([`TreePlacer::wood`]) where trees may stand by the rules of placement, faded
+    /// out towards the shore clearance above the water and the tree line below the snow, and 0
+    /// where the ground is not grass (beaches, shores, rock, scree). The density alone laid the
+    /// shade of a forest floor on beaches and meadows where no tree can grow (beauty review
+    /// E2, round 6). Densities of at most [`CANOPY_FLOOR`] (open land, lone trees) are returned
+    /// as they are, without the tests. Never changes what is generated.
+    pub(crate) fn canopy(&self, x: f64, z: f64, terrain: &Terrain) -> f64 {
+        let wood = self.wood(x, z, terrain);
+        if wood <= CANOPY_FLOOR {
+            return wood;
+        }
+        let ground = terrain.height(0, x, z);
+        let sea = terrain.sea_level();
+        let shore = smoothstep(
+            sea + SHORE_CLEARANCE,
+            sea + SHORE_CLEARANCE + CANOPY_SHORE_FADE,
+            ground,
+        );
+        let line = terrain.snow_line();
+        let below_line = smoothstep(line - TREE_LINE.1, line - TREE_LINE.0, ground);
+        if shore * below_line <= 0.0 {
+            return 0.0;
+        }
+        let slope = terrain.slope_at(0, x, z);
+        if terrain.surface(0, x, z, ground, ground, slope) != Surface::Grass {
+            return 0.0;
+        }
+        wood * shore * below_line
     }
 
     /// The species of a tree with the species draw `draw` at `(x, z)` m on ground at `height`
@@ -992,7 +1103,15 @@ impl TreePlacer {
             0.6 * smoothstep(0.15, 0.6, dry),
         );
         let lowland = 1.0 - smoothstep(12.0, 25.0, height);
-        let cherry = 0.03 + (0.08 * (1.0 - wood) + 0.06 * smoothstep(0.0, -0.6, dry)) * lowland;
+        let orchard = smoothstep(
+            ORCHARD_RAMP.0,
+            ORCHARD_RAMP.1,
+            0.5 + 0.8 * ORCHARD.sample2(self.orchard_seed, DVec2::new(x, z) * ORCHARD_FREQUENCY),
+        );
+        let cherry = CHERRY_ALONE
+            + orchard
+                * lowland
+                * (CHERRY_ORCHARD.0 * (1.0 - wood) + CHERRY_ORCHARD.1 * smoothstep(0.0, -0.6, dry));
         if u < cherry {
             Species::Cherry
         } else if u < cherry + birch * (1.0 - cherry) {
@@ -1005,14 +1124,16 @@ impl TreePlacer {
     /// The feature of grid cell `(gx, gz)` if its trunk column lies in `[x0, x1) × [z0, z1)`,
     /// standing on the settled level-0 ground (`settled`) or, for the stand-ins of the canopy
     /// levels, on the unsettled field (at most a few metres apart, inside one coarse cell;
-    /// whether and what a feature is never depends on it).
+    /// whether and what a feature is never depends on it). With `trees_only` bushes and
+    /// boulders (which no level above [`SMALL_FEATURE_MAX_LEVEL`] draws) are left out before
+    /// their tests, and trees that would turn into bushes as well.
     fn tree_at(
         &self,
         cell: [i64; 2],
-        x: [i64; 2],
-        z: [i64; 2],
+        (x, z): ([i64; 2], [i64; 2]),
         terrain: &Terrain,
         settled: bool,
+        trees_only: bool,
     ) -> Option<Tree> {
         // The grid cell coordinates enter the hash as their two's complement bits.
         let hash = hash_combine(hash_combine(self.seed, cell[0] as u64), cell[1] as u64);
@@ -1034,23 +1155,31 @@ impl TreePlacer {
             return None;
         }
         let (cx, cz) = (tx as f64 + 0.5, tz as f64 + 0.5);
-        let wood = self.wood(cx, cz, terrain);
-        let edge = 4.0 * wood * (1.0 - wood);
+        let mut around = Around::new(terrain, tx, tz);
         let copse = self.copse(cx, cz);
+        let wood = self.wood_in(cx, cz, copse, terrain);
+        let edge = 4.0 * wood * (1.0 - wood);
         let p_tree = self.density * wood;
         // Bushes along forest edges and around copses, rarely alone in a meadow.
         let p_bush = (0.008 + 0.3 * edge + 0.15 * copse) * self.density;
-        // Boulders in boulder fields, more of them on slopes and at forest edges.
+        let u = unit(draws.exists);
+        let open = 1.0 - p_tree;
+        // Boulders in boulder fields, more of them on slopes and at forest edges. The slope
+        // (four heights) is only evaluated where the draw falls between the shares without
+        // boulders and with the boulders of the steepest slope (the smoothstep is at most 1;
+        // rounding is monotonic, and the margin covers the last bit): elsewhere it decides
+        // nothing.
         let field =
             BOULDER_FIELD.sample2(self.boulder_seed, DVec2::new(cx, cz) * BOULDER_FREQUENCY);
-        let p_boulder = if 1.6 * field > BOULDER_FIELD_FROM {
-            let slope = terrain.slope_at(0, cx, cz);
-            (0.004 + 0.1 * smoothstep(0.3, 0.8, slope) + 0.05 * edge) * self.density
+        let boulders = |steep: f64| (0.004 + 0.1 * steep + 0.05 * edge) * self.density;
+        let p_boulder = if 1.6 * field > BOULDER_FIELD_FROM
+            && u >= p_tree + open * p_bush
+            && u < p_tree + open * (p_bush + boulders(1.0) + 1.0e-9)
+        {
+            boulders(smoothstep(0.3, 0.8, around.slope()))
         } else {
             0.0
         };
-        let u = unit(draws.exists);
-        let open = 1.0 - p_tree;
         enum Class {
             Tree,
             Bush,
@@ -1065,23 +1194,29 @@ impl TreePlacer {
         } else {
             return None;
         };
+        if trees_only && !matches!(class, Class::Tree) {
+            // Bushes and boulders are not drawn on this level ([`SMALL_FEATURE_MAX_LEVEL`]).
+            return None;
+        }
         // Whether and what the feature is depends on the full-resolution field at its trunk,
         // on every level alike.
-        let ground = terrain.height(0, cx, cz);
+        let ground = around.ground();
         if ground < terrain.sea_level() + SHORE_CLEARANCE {
             return None;
         }
-        let slope = terrain.slope_at(0, cx, cz);
-        if terrain.surface(0, cx, cz, ground, slope) != Surface::Grass {
-            return None;
-        }
         // Above the tree line a few trees turn into bushes (krummholz), the others are gone.
+        // Decided before the surface, which needs the slope: both only take features away.
         let line = terrain.snow_line();
         let below_line = smoothstep(line - TREE_LINE.1, line - TREE_LINE.0, ground);
-        if matches!(class, Class::Tree) && unit(draws.shape[3]) >= below_line {
-            if unit(draws.shape[2]) >= KRUMMHOLZ {
-                return None;
-            }
+        let krummholz = matches!(class, Class::Tree) && unit(draws.shape[3]) >= below_line;
+        if krummholz && (unit(draws.shape[2]) >= KRUMMHOLZ || trees_only) {
+            return None;
+        }
+        let slope = around.slope();
+        if terrain.surface(0, cx, cz, ground, ground, slope) != Surface::Grass {
+            return None;
+        }
+        if krummholz {
             class = Class::Bush;
         }
         // The size varies from tree to tree more than with the density of the wood; the
@@ -1120,11 +1255,7 @@ impl TreePlacer {
         };
         // It stands on the settled ground (levels 0 and 1, and every query for the trees of a
         // place), where its trunk meets the cells of the terrain.
-        let floor = if settled {
-            terrain.settled_height(0, tx, tz)
-        } else {
-            ground
-        };
+        let floor = if settled { around.settled() } else { ground };
         let base = last_centre_below(0, floor) + 1;
         Some(shape(kind, [tx, base, tz], size, draws.shape, veteran))
     }
@@ -1132,11 +1263,13 @@ impl TreePlacer {
     /// Every feature whose trunk column lies in `[x0, x1) × [z0, z1)` (voxels), in grid order
     /// (z, then x), standing on the settled ground.
     pub(crate) fn trees_in(&self, x: [i64; 2], z: [i64; 2], terrain: &Terrain) -> Vec<Tree> {
-        self.trees_on(x, z, terrain, true)
+        self.trees_on(x, z, terrain, true, false)
     }
 
     /// [`TreePlacer::trees_in`] for `level`: on the canopy levels the stand-ins stand on the
-    /// unsettled field ([`TreePlacer::tree_at`]).
+    /// unsettled field ([`TreePlacer::tree_at`]). Every kind, also those `level` does not draw
+    /// (the reference of the tests).
+    #[cfg(test)]
     pub(crate) fn trees_in_level(
         &self,
         level: u8,
@@ -1144,10 +1277,17 @@ impl TreePlacer {
         z: [i64; 2],
         terrain: &Terrain,
     ) -> Vec<Tree> {
-        self.trees_on(x, z, terrain, level <= TREE_RASTER_MAX_LEVEL)
+        self.trees_on(x, z, terrain, level <= TREE_RASTER_MAX_LEVEL, false)
     }
 
-    fn trees_on(&self, x: [i64; 2], z: [i64; 2], terrain: &Terrain, settled: bool) -> Vec<Tree> {
+    fn trees_on(
+        &self,
+        x: [i64; 2],
+        z: [i64; 2],
+        terrain: &Terrain,
+        settled: bool,
+        trees_only: bool,
+    ) -> Vec<Tree> {
         let grid = i64::from(TREE_GRID);
         // Grid cells whose trunk range [g * grid + margin, (g + 1) * grid - margin) meets the
         // interval.
@@ -1156,7 +1296,7 @@ impl TreePlacer {
         let mut trees = Vec::new();
         for gz in first(z[0])..=last(z[1]) {
             for gx in first(x[0])..=last(x[1]) {
-                if let Some(tree) = self.tree_at([gx, gz], x, z, terrain, settled) {
+                if let Some(tree) = self.tree_at([gx, gz], (x, z), terrain, settled, trees_only) {
                     trees.push(tree);
                 }
             }
@@ -1164,7 +1304,10 @@ impl TreePlacer {
         trees
     }
 
-    /// Every feature that `style` draws into `region` (cells of `level`), in grid order.
+    /// Every feature that `style` draws into `region` (cells of `level`), in grid order: the
+    /// plain evaluation, the reference of the hills source's, which takes the
+    /// [`Self::candidates`] of a whole column of chunks once and filters them per region.
+    #[cfg(test)]
     pub(crate) fn trees_for(
         &self,
         level: u8,
@@ -1175,20 +1318,46 @@ impl TreePlacer {
         if level > style.crown_max_level && level > style.trunk_max_level {
             return Vec::new();
         }
-        // On level L a feature's cells reach at most TREE_MAX_RADIUS + 2^L m from its trunk.
+        let mut trees = self.candidates(level, Self::window(level, region), terrain);
+        trees.retain(|tree| Self::reaches(tree, level, style, region));
+        trees
+    }
+
+    /// The trunk columns `([x0, x1), [z0, z1))` (voxels) of the features that may draw into
+    /// `region` (cells of `level`): on level L a feature's cells reach at most
+    /// `TREE_MAX_RADIUS + 2^L` m from its trunk.
+    pub(crate) fn window(level: u8, region: &Region) -> ([i64; 2], [i64; 2]) {
         let reach = i64::from(TREE_MAX_RADIUS) + (1_i64 << level) + 1;
         let voxels = region.voxels(level);
-        let mut trees = self.trees_in_level(
-            level,
+        (
             [voxels.min[0] - reach, voxels.max[0] + reach],
             [voxels.min[2] - reach, voxels.max[2] + reach],
+        )
+    }
+
+    /// The features with their trunk column in `window` that `level` may draw, in grid order:
+    /// above SMALL_FEATURE_MAX_LEVEL bushes and boulders draw nothing (`Tree::limited`), so
+    /// they are not even made there.
+    pub(crate) fn candidates(
+        &self,
+        level: u8,
+        (x, z): ([i64; 2], [i64; 2]),
+        terrain: &Terrain,
+    ) -> Vec<Tree> {
+        self.trees_on(
+            x,
+            z,
             terrain,
-        );
-        trees.retain(|tree| {
-            tree.cell_box(level, style)
-                .is_some_and(|bounds| bounds.intersects(region))
-        });
-        trees
+            level <= TREE_RASTER_MAX_LEVEL,
+            level > SMALL_FEATURE_MAX_LEVEL,
+        )
+    }
+
+    /// Whether `tree` draws (conservatively: its cell box meets) a cell of `region` (cells of
+    /// `level`) with `style`.
+    pub(crate) fn reaches(tree: &Tree, level: u8, style: TreeStyle, region: &Region) -> bool {
+        tree.cell_box(level, style)
+            .is_some_and(|bounds| bounds.intersects(region))
     }
 }
 
@@ -1548,7 +1717,10 @@ mod tests {
             let (cx, cz) = (t.x as f64 + 0.5, t.z as f64 + 0.5);
             let ground = terrain.height(0, cx, cz);
             let slope = terrain.slope_at(0, cx, cz);
-            assert_eq!(terrain.surface(0, cx, cz, ground, slope), Surface::Grass);
+            assert_eq!(
+                terrain.surface(0, cx, cz, ground, ground, slope),
+                Surface::Grass
+            );
             let settled = terrain.settled_height(0, t.x, t.z);
             assert_eq!(t.base, last_centre_below(0, settled) + 1);
         }
@@ -1606,5 +1778,52 @@ mod tests {
         assert!(dense > 50 && sparse > 50, "{dense} {sparse}");
         let heights: std::collections::BTreeSet<i64> = all.iter().map(|t| t.height).collect();
         assert!(heights.len() >= 8, "{heights:?}");
+    }
+
+    #[test]
+    fn the_canopy_lies_where_trees_may_stand() {
+        let config = HillsConfig {
+            ridge_height: 96.0,
+            snow_line: 64.0,
+            hill_amplitude: 26.0,
+            ..HillsConfig::default()
+        };
+        let terrain = Terrain::new(0x00C0_FFEE_2026, &config);
+        let placer = TreePlacer::new(0x00C0_FFEE_2026, config.tree_density);
+        let sea = terrain.sea_level();
+        let (mut shaded, mut cleared, mut kept) = (0, 0, 0);
+        for i in -60..60 {
+            for j in -60..60 {
+                let (x, z) = (f64::from(i) * 23.7 + 0.5, f64::from(j) * 23.7 + 0.5);
+                let wood = placer.wood(x, z, &terrain);
+                let canopy = placer.canopy(x, z, &terrain);
+                assert!((0.0..=wood + 1e-12).contains(&canopy), "{canopy} {wood}");
+                if wood <= CANOPY_FLOOR {
+                    assert_eq!(canopy, wood);
+                    continue;
+                }
+                let ground = terrain.height(0, x, z);
+                let slope = terrain.slope_at(0, x, z);
+                let grass = terrain.surface(0, x, z, ground, ground, slope) == Surface::Grass;
+                if ground < sea + SHORE_CLEARANCE || !grass {
+                    assert_eq!(canopy, 0.0, "({x}, {z}) at {ground} m");
+                    cleared += 1;
+                } else if canopy > 0.5 {
+                    shaded += 1;
+                }
+                if ground > sea + SHORE_CLEARANCE + CANOPY_SHORE_FADE
+                    && ground < terrain.snow_line() - TREE_LINE.0
+                    && grass
+                {
+                    assert_eq!(canopy, wood);
+                    kept += 1;
+                }
+            }
+        }
+        // The landscape has forests, ground where none may grow, and inland woods untouched.
+        assert!(
+            shaded > 100 && cleared > 100 && kept > 1000,
+            "{shaded} {cleared} {kept}"
+        );
     }
 }

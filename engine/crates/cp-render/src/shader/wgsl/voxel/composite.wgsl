@@ -43,11 +43,29 @@ fn heat(count: f32) -> vec3<f32> {
     return mix(stops[index], stops[index + 1u], position - f32(index));
 }
 
+// Output dither of the lit image: triangular noise of up to one 8-bit step either way, added in
+// the display encoding before the target quantises it, so that smooth gradients (the sky of a
+// dusk scene) do not break into rings one step apart (beauty review E2, round 7); the debug
+// views stay exact, and so do single frames that are not accumulated by temporal
+// anti-aliasing (the probes of the renderer's tests read their pixels one by one). Fixed per
+// pixel: a pattern that changed from frame to frame would shimmer, and every draw path and
+// every frame of a still camera gives the same image.
+fn output_dither(pixel: vec2<i32>) -> f32 {
+    var h = bitcast<u32>(pixel.x) * 0x8da6b343u ^ bitcast<u32>(pixel.y) * 0xd8163841u;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    let a = f32(h & 0xffffu) * (1.0 / 65535.0);
+    let b = f32(h >> 16u) * (1.0 / 65535.0);
+    return (a + b - 1.0) * (1.0 / 255.0);
+}
+
 @fragment
 fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(v.position.xy);
     var color = vec3<f32>(0.0);
     var encoded = false;
+    var lit = false;
     switch frame.mode.x {
         case DEBUG_VIEW_ALBEDO: {
             color = textureLoad(albedo_texture, pixel, 0).rgb;
@@ -76,14 +94,23 @@ fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
         default: {
             // Off, LOD level, draw path and chunk bounds show the lit image (the G-buffer pass
             // replaced the albedo for the LOD and path views).
-            color = agx_tonemap(textureLoad(hdr_texture, pixel, 0).rgb * frame.light.x);
+            // The grade of golden hour while the sun stands low (less than about 15 degrees
+            // above the horizon, gone a few degrees below it).
+            let height = dot(frame.sun_direction.xyz, frame.up.xyz);
+            let warmth = (1.0 - smoothstep(0.08, 0.3, height)) * smoothstep(-0.1, 0.0, height);
+            color = agx_tonemap(textureLoad(hdr_texture, pixel, 0).rgb * frame.light.x, warmth);
+            lit = frame.mode.x == DEBUG_VIEW_OFF;
         }
     }
     if encoded {
         color = srgb_to_linear(color);
     }
+    let dither = select(0.0, output_dither(pixel), lit && frame.anchor.w > 0.5);
     if frame.mode.z == 0u {
-        color = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+        color = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0))) + dither;
+    } else if lit {
+        let display = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+        color = srgb_to_linear(clamp(display + dither, vec3<f32>(0.0), vec3<f32>(1.0)));
     }
     return vec4<f32>(color, 1.0);
 }

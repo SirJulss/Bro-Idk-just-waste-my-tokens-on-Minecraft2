@@ -7,6 +7,10 @@
 # The grass textures and the water texture are painted in pale, near-neutral tones: their
 # materials are tinted with the grass or water colour of the place they are in.
 
+# The recipe's own warm ochre grey, between the cool slate and the light limestone, so that the
+# strata of a mountain face differ in hue more than in lightness (beauty review E2, round 6:
+# three greys about 45 levels apart read as a layer cake). Without parameters: the built-in
+# minimal registry of cp-content holds the same stone.
 [[texture]]
 key = "cubeplanet:stone"
 provenance = "own"
@@ -29,6 +33,9 @@ key = "cubeplanet:grass_side"
 provenance = "own"
 procedural = { recipe = "grass_side", seed = 102 }
 
+# The recipe's own warm sand (darker since round 7 of the beauty review: lit by a noon sun the
+# paler sand sat in the shoulder of the tone map and the terraces of a beach melted into one
+# ramp). Without parameters: the built-in minimal registry of cp-content holds the same sand.
 [[texture]]
 key = "cubeplanet:sand"
 provenance = "own"
@@ -39,15 +46,20 @@ key = "cubeplanet:sandstone"
 provenance = "own"
 procedural = { recipe = "sandstone", seed = 106 }
 
+# A warmer grey than the recipe's own, whose shadowed pebbles turned mauve under the blue sky:
+# the fringes of the shores and the scree read as pebbles, not as violet carpets (beauty
+# review E2, round 5).
 [[texture]]
 key = "cubeplanet:gravel"
 provenance = "own"
-procedural = { recipe = "gravel", seed = 107 }
+procedural = { recipe = "gravel", seed = 107, params = { color = "#988e7e" } }
 
+# A brighter, more neutral white than the recipe's: sunlit snow read as grey paper beside the
+# clouds (beauty review E2, round 6).
 [[texture]]
 key = "cubeplanet:snow"
 provenance = "own"
-procedural = { recipe = "snow", seed = 108 }
+procedural = { recipe = "snow", seed = 108, params = { color = "#eef1f4" } }
 
 [[texture]]
 key = "cubeplanet:ice"
@@ -64,17 +76,21 @@ key = "cubeplanet:basalt"
 provenance = "own"
 procedural = { recipe = "basalt", seed = 111 }
 
+# A cool light grey, not the recipe's cream: a limestone hill had the hue of sand and was hardly
+# darker than the snow beside it (beauty review E2, round 5). Now sand, limestone and snow
+# differ in hue and in lightness; a little darker since round 6, closer to the stone.
 [[texture]]
 key = "cubeplanet:limestone"
 provenance = "own"
-procedural = { recipe = "limestone", seed = 112 }
+procedural = { recipe = "limestone", seed = 112, params = { color = "#aba9a2" } }
 
-# A warm dark grey, not the recipe's blue-grey: cliffs of it read as rock next to the meadows,
-# not as wet concrete (beauty review E2, round 2).
+# A cool, slightly blue grey (round 2's warm grey turned mauve under the blue sky and read as a
+# pink band beside the green meadows, beauty review E2, round 6), lighter than the recipe's
+# blue-grey, which read as wet concrete (round 2).
 [[texture]]
 key = "cubeplanet:slate"
 provenance = "own"
-procedural = { recipe = "slate", seed = 113, params = { color = "#77716a" } }
+procedural = { recipe = "slate", seed = 113, params = { color = "#77797e" } }
 
 # The planet core: the columns of basalt in the dark red of cooled magma, so that it cannot be
 # mistaken for the blue-grey basalt above it.

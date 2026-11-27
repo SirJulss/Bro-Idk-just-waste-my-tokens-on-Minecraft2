@@ -68,7 +68,7 @@
 //! | `cobble` | rounded stones set in dark gaps | `color` |
 //! | `gravel` | loose pebbles of mixed tones | `color` |
 //! | `dirt` | crumbly soil with a few pebbles | `color` |
-//! | `grass_top` | turf seen from above | `grass`, `style` (`turf`, `flowers`, `blossoms`, `litter`, `straw`) |
+//! | `grass_top` | turf seen from above | `grass`, `style` (`turf`, `flowers`, `blossoms`, `litter`, `straw`, `heather`) |
 //! | `grass_side` | soil under a ragged grass fringe | `grass`, `dirt` |
 //! | `sand` | wind ripples and single grains | `color` |
 //! | `sandstone` | compacted sand in wavy strata | `color` |

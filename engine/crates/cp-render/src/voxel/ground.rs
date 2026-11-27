@@ -5,7 +5,16 @@
 //! they are made of one grass block (contract §8: "generated far surfaces tinted from macro
 //! maps"; until macro maps exist, the application builds the map from its generator).
 //!
-//! cp-render knows no generator: the map is plain data, four channels per texel.
+//! The map may carry the **relief** of the land under the same texels (contract §6: the macro
+//! maps hold a normal): the smoothed normal of the ground and how far a place lies above or
+//! below its surroundings. The lighting pass shades natural ground from a distance with that
+//! normal instead of the normals of its one-metre faces, so that a mountain shows its sunlit
+//! and its averted flanks and a hillside its slope, not a contour line per step, and darkens
+//! gullies and hollows a little.
+//!
+//! cp-render knows no generator: the map is plain data, four channels per texel and layer.
+
+use cp_core::det;
 
 use super::scene::VoxelError;
 
@@ -13,14 +22,29 @@ use super::scene::VoxelError;
 ///
 /// Texel `(i, j)` (x fastest) covers the grid x from `origin[0] + i · texel_metres` and z from
 /// `origin[1] + j · texel_metres`, one `texel_metres` square; the shader filters the texels
-/// bilinearly between their centres and clamps at the border. The channels, `0..=255`:
+/// bilinearly between their centres and clamps at the border. The channels of `texels`,
+/// `0..=255`:
 ///
 /// | channel | meaning |
 /// |---|---|
 /// | r | dryness of the region: 0 lush lowland, 128 neither, 255 dry heath |
-/// | g | wood: the share of the ground under trees (0 open land, 255 a forest's core) |
+/// | g | canopy: the share of the ground under the crowns of trees (0 open land, 255 a forest's core) |
 /// | b | how alpine the place is: 0 below, 255 near the snow line |
 /// | a | 255 where the map holds data; 0 means "no map" and the shader keeps its defaults |
+///
+/// The channels of `relief` (empty for a map without relief; see
+/// [`GroundMap::relief_texel`]):
+///
+/// | channel | meaning |
+/// |---|---|
+/// | r, g | x and z of the smoothed unit normal of the ground (grid axes, y up), `128 + 127 · n` |
+/// | b | cavity: height above (> 128) or below (< 128) the mean of the surroundings, [`GroundMap::CAVITY_METRES`] at 255 and 1 |
+/// | a | 255 where the relief holds data, 0 elsewhere |
+///
+/// The G-buffer pass reads the map by the grid coordinates of its fragments; the lighting
+/// pass by render-space positions and the camera's position in its reference frame, so the
+/// map must lie in the x-z plane of the camera's frame (a body's grid seen from its own frame,
+/// pose [`super::GridPose::IDENTITY`], as in every scene of E2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroundMap {
     /// Grid x and z (m) of the corner of texel `(0, 0)`.
@@ -31,6 +55,8 @@ pub struct GroundMap {
     pub size: u32,
     /// `size * size` texels, x fastest.
     pub texels: Vec<[u8; 4]>,
+    /// The relief under the same texels, `size * size` of them, or empty.
+    pub relief: Vec<[u8; 4]>,
 }
 
 impl GroundMap {
@@ -41,7 +67,15 @@ impl GroundMap {
     /// alpha of 0, so the shader uses its defaults.
     pub const NO_DATA: [u8; 4] = [128, 0, 0, 0];
 
-    /// A map that holds nothing (one texel of [`GroundMap::NO_DATA`]).
+    /// The relief texel of a place without relief: level, neither above nor below its
+    /// surroundings, alpha 0.
+    pub const NO_RELIEF: [u8; 4] = [128, 128, 128, 0];
+
+    /// The cavity (m) that the relief's blue channel reaches at 255 (above the surroundings)
+    /// and 1 (below them).
+    pub const CAVITY_METRES: f64 = 12.0;
+
+    /// A map that holds nothing (one texel of [`GroundMap::NO_DATA`], no relief).
     #[must_use]
     pub fn empty() -> Self {
         Self {
@@ -49,7 +83,29 @@ impl GroundMap {
             texel_metres: 1.0,
             size: 1,
             texels: vec![Self::NO_DATA],
+            relief: Vec::new(),
         }
+    }
+
+    /// The relief texel of a place whose smoothed ground normal (grid axes, y up, need not be
+    /// normalised; a normal facing down counts as level) is `normal` and which lies `cavity`
+    /// metres above (positive) or below (negative) the mean of its surroundings, clamped to
+    /// [`GroundMap::CAVITY_METRES`].
+    #[must_use]
+    pub fn relief_texel(normal: [f64; 3], cavity: f64) -> [u8; 4] {
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let (x, z) = if normal[1] > 0.0 && length.is_finite() && length > 0.0 {
+            (normal[0] / length, normal[2] / length)
+        } else {
+            (0.0, 0.0)
+        };
+        let byte = |value: f64| (128.0 + 127.0 * det::clamp(value, -1.0, 1.0)).round() as u8;
+        let cavity = if cavity.is_finite() {
+            cavity / Self::CAVITY_METRES
+        } else {
+            0.0
+        };
+        [byte(x), byte(z), byte(cavity), 255]
     }
 
     /// Checks the documented ranges.
@@ -62,8 +118,12 @@ impl GroundMap {
         if self.size == 0 || self.size > Self::MAX_SIZE {
             return invalid("the side must be 1 to 4096 texels");
         }
-        if self.texels.len() != (self.size as usize) * (self.size as usize) {
+        let count = (self.size as usize) * (self.size as usize);
+        if self.texels.len() != count {
             return invalid("the map must hold size * size texels");
+        }
+        if !self.relief.is_empty() && self.relief.len() != count {
+            return invalid("the relief must be empty or hold size * size texels");
         }
         if !(self.texel_metres.is_finite() && self.texel_metres > 0.0) {
             return invalid("the texel edge must be finite and positive");
@@ -87,53 +147,99 @@ impl GroundMap {
     }
 }
 
-/// The ground map on the GPU: an `Rgba8Unorm` texture of one mip level and its view.
+/// The ground map on the GPU: two `Rgba8Unorm` textures of one mip level (the land and its
+/// relief; a 1 x 1 texel of [`GroundMap::NO_RELIEF`] for a map without relief) and their views.
 #[derive(Debug)]
 pub(crate) struct GroundTexture {
     pub(crate) view: wgpu::TextureView,
+    pub(crate) relief_view: wgpu::TextureView,
     pub(crate) uniform: [f32; 4],
+    /// The map's origin in the grid (m), for the lighting pass's view of it.
+    pub(crate) origin: [f64; 2],
+    /// Whether the map carries relief.
+    pub(crate) relief: bool,
 }
 
-/// Format of the ground map texture.
+/// Format of the ground map textures.
 pub(crate) const GROUND_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// Creates a square `Rgba8Unorm` texture of `size` texels holding `texels` and returns its
+/// view.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    size: u32,
+    texels: &[[u8; 4]],
+) -> wgpu::TextureView {
+    let extent = wgpu::Extent3d {
+        width: size,
+        height: size,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: GROUND_MAP_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        texels.as_flattened(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * size),
+            rows_per_image: Some(size),
+        },
+        extent,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 impl GroundTexture {
-    /// Creates the texture of `map` (already validated) and uploads it.
+    /// Creates the textures of `map` (already validated) and uploads them.
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, map: &GroundMap) -> Self {
-        let size = wgpu::Extent3d {
-            width: map.size,
-            height: map.size,
-            depth_or_array_layers: 1,
+        let view = upload(device, queue, "voxel ground map", map.size, &map.texels);
+        let relief = !map.relief.is_empty();
+        let relief_view = if relief {
+            upload(device, queue, "voxel ground relief", map.size, &map.relief)
+        } else {
+            upload(
+                device,
+                queue,
+                "voxel ground relief",
+                1,
+                &[GroundMap::NO_RELIEF],
+            )
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("voxel ground map"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: GROUND_MAP_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            map.texels.as_flattened(),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * map.size),
-                rows_per_image: Some(map.size),
-            },
-            size,
-        );
         Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            view,
+            relief_view,
             uniform: map.uniform(),
+            origin: map.origin,
+            relief,
         }
+    }
+
+    /// The lighting pass's view of the map for a camera at `camera` (m, in its reference
+    /// frame, whose x-z plane the map lies in): render-space x and z of the map's corner, 1
+    /// when the map carries relief (0 otherwise), and zero.
+    pub(crate) fn view_uniform(&self, camera: [f64; 3]) -> [f32; 4] {
+        [
+            (self.origin[0] - camera[0]) as f32,
+            (self.origin[1] - camera[2]) as f32,
+            if self.relief { 1.0 } else { 0.0 },
+            0.0,
+        ]
     }
 }
 
@@ -146,12 +252,15 @@ mod tests {
         let empty = GroundMap::empty();
         assert_eq!(empty.validate(), Ok(()));
         assert_eq!(empty.texels, [GroundMap::NO_DATA]);
+        assert!(empty.relief.is_empty());
         assert_eq!(GroundMap::NO_DATA[3], 0);
+        assert_eq!(GroundMap::NO_RELIEF[3], 0);
         let map = GroundMap {
             origin: [-1024.0, 512.0],
             texel_metres: 16.0,
             size: 128,
             texels: vec![[1, 2, 3, 255]; 128 * 128],
+            relief: vec![[128, 128, 128, 255]; 128 * 128],
         };
         assert_eq!(map.validate(), Ok(()));
         assert_eq!(map.uniform(), [-1024.0, 512.0, 1.0 / 2048.0, 128.0]);
@@ -163,6 +272,10 @@ mod tests {
             },
             GroundMap {
                 texels: vec![[0; 4]; 3],
+                ..map.clone()
+            },
+            GroundMap {
+                relief: vec![[0; 4]; 3],
                 ..map.clone()
             },
             GroundMap {
@@ -180,5 +293,40 @@ mod tests {
                 Err(VoxelError::InvalidGroundMap { .. })
             ));
         }
+    }
+
+    #[test]
+    fn relief_texels_encode_the_normal_and_the_cavity() {
+        // Level ground in the middle of its surroundings.
+        assert_eq!(
+            GroundMap::relief_texel([0.0, 1.0, 0.0], 0.0),
+            [128, 128, 128, 255]
+        );
+        // A slope rising towards -x (its normal leans towards +x), in a hollow.
+        let texel = GroundMap::relief_texel([1.0, 1.0, 0.0], -6.0);
+        let decode = |byte: u8| (f64::from(byte) - 128.0) / 127.0;
+        assert!((decode(texel[0]) - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.01);
+        assert_eq!(texel[1], 128);
+        assert!((decode(texel[2]) * GroundMap::CAVITY_METRES + 6.0).abs() < 0.1);
+        // Out of range, upside down or broken values stay inside the encoding.
+        assert_eq!(GroundMap::relief_texel([0.0, 1.0, 0.0], 100.0)[2], 255);
+        assert_eq!(GroundMap::relief_texel([0.0, 1.0, 0.0], -100.0)[2], 1);
+        assert_eq!(
+            GroundMap::relief_texel([1.0, -1.0, 0.0], f64::NAN),
+            [128, 128, 128, 255]
+        );
+    }
+
+    #[test]
+    fn the_lighting_pass_decodes_the_cavity_with_the_same_range() {
+        let source = crate::shader::ShaderLibrary::builtin()
+            .file("voxel/lighting.wgsl")
+            .expect("the lighting pass is in the library")
+            .source;
+        let line = format!(
+            "const RELIEF_CAVITY_METRES: f32 = {:.1};",
+            GroundMap::CAVITY_METRES
+        );
+        assert!(source.contains(&line), "voxel/lighting.wgsl lacks `{line}`");
     }
 }

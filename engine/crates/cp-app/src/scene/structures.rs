@@ -37,6 +37,18 @@ const FIELD_EXTENT: [i32; 2] = [140, 64];
 /// Number of cameras.
 pub const CAMERA_COUNT: usize = 3;
 
+/// How far the ground reaches from the middle of the rows (m).
+const GROUND_RADIUS: f64 = 6144.0;
+
+/// The distances (m) over which the ground fades completely into the haze, so that its edge
+/// never shows: from 30 to 95 percent of its radius. The cameras look down on a flat plane
+/// from 75 m, under which the far ground crowds into a few rows of the image: a fade over
+/// the last quarter of the radius, as in the hills, drew a line there; without any fade the
+/// ground ended in a hard line under the sky (beauty review E2, round 5).
+pub fn horizon_fade() -> [f32; 2] {
+    [(0.3 * GROUND_RADIUS) as f32, (0.95 * GROUND_RADIUS) as f32]
+}
+
 /// The structure field and its cameras.
 pub struct StructureScene {
     field: Arc<StructureField>,
@@ -111,7 +123,7 @@ impl StructureScene {
             center: DVec3::new(f64::from(FIELD_EXTENT[0]) * 0.5, 0.0, rows_z * 0.5),
             level0_radius: 320.0,
             growth: 2.0,
-            max_radius: 6144.0,
+            max_radius: GROUND_RADIUS,
             top_level: 6,
             edge_walls: false,
         };

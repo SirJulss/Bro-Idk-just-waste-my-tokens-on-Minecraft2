@@ -50,6 +50,7 @@ mod error;
 mod field;
 mod flat;
 mod hills;
+mod memo;
 mod palette;
 mod region;
 mod strata;

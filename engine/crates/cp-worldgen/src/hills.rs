@@ -7,19 +7,30 @@ use cp_core::ids::BlockStateId;
 use cp_core::math::IAabb;
 use cp_voxel::{BaseSource, Cancelled, GeneratorIdentity, NodeClass, chunk_cells};
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use crate::config_hash::ConfigHasher;
 use crate::error::WorldgenError;
+use crate::memo::{ColumnEntry, ColumnKey, ColumnMemo};
 use crate::palette::{TerrainPalette, is_opaque};
 use crate::region::{Region, cell_size, centre, checked_request, last_centre_below};
 use crate::strata::Column;
 use crate::terrain::{HillsConfig, Terrain};
 use crate::trees::{
-    Canvas, LANDSCAPE_TREES, TREE_CANOPY_MAX_LEVEL, TREE_MAX_HEIGHT, TreeInfo, TreePlacer,
+    Canvas, LANDSCAPE_TREES, TREE_CANOPY_MAX_LEVEL, TREE_MAX_HEIGHT, Tree, TreeInfo, TreePlacer,
 };
 
 /// Columns of the ring around a filled region whose heights settle the region's columns
 /// ([`Terrain::settle`] reads two columns to each side).
 const SETTLE_RING: usize = 2;
+
+/// Cells along x and z of a chunk (`CHUNK_SIZE`) and of its padded region.
+const CHUNK: i64 = 32;
+const PADDED: usize = 34;
+/// Columns along x and z of the height grid of a padded chunk with its settle ring, the grid
+/// that [`ColumnMemo`] keeps per column of chunks.
+const GRID: usize = PADDED + 2 * SETTLE_RING;
 
 /// A deterministic test landscape on a plane (`+Y` up): rolling hills, a few higher ridge
 /// ranges, water up to a sea level, beaches, stony and muddy shores, bare rock and scree on
@@ -42,7 +53,14 @@ const SETTLE_RING: usize = 2;
 /// `fill` evaluates the field once per column of the region and its two-column ring, except
 /// for rows that are stone in every column whatever its height (below every layer of the
 /// lowest surface the level can have, [`HillsSource::height_bounds`]) and regions above
-/// everything the landscape holds: those are filled without evaluating anything.
+/// everything the landscape holds: those are filled without evaluating anything. The surface
+/// rules run only for the columns whose top cells and layers lie in the region (a chunk below
+/// or above the surface needs none), and they evaluate the expensive fields (the slope of
+/// the snow band, the convexity, the coarse slope of a shore, the alpine band) only where those
+/// can change the surface. A chunk or a padded chunk shares the heights and the features of its
+/// column of chunks with its classification and with the other chunks of the column, for the
+/// last few dozen columns asked for (computed once, by whichever call comes first). None of
+/// this changes a cell.
 ///
 /// # Classification
 /// [`BaseSource::classify`] is exact-conservative: a chunk is `Opaque` when all its cell
@@ -66,6 +84,8 @@ pub struct HillsSource {
     tree_top: f64,
     /// Every non-air cell's centre lies below this height (m), on every level.
     top_bound: f64,
+    /// The heights and features of the last columns of chunks asked for (shared by clones).
+    memo: Arc<ColumnMemo>,
 }
 
 impl HillsSource {
@@ -78,8 +98,22 @@ impl HillsSource {
     /// (beauty review E2, round 2). 4: micro relief in hummocky regions, warped hills, beaches
     /// decided by whole cells and narrower on most shores, clumped forests, trees anywhere in
     /// their grid cell, sizes that vary more, young trees and veterans (beauty review E2,
-    /// round 3).
-    pub const VERSION: u32 = 4;
+    /// round 3). 5: a fine warp that bends the one-metre steps of smooth slopes, micro relief
+    /// kept at half height on the low ground of shores, a snow line that wanders more, climbs
+    /// on crests and reaches down the gullies (ribs of rock between them, a band of scree of
+    /// wandering depth below it), beaches that fray and are missing on some shores, and fringes
+    /// of mud or gravel on flat shores without a beach (beauty review E2, round 4). 6: the
+    /// relief of the mountains (spurs, gullies and crags), a shelf that lays the last metres of
+    /// a shore level with the water, fringes of gravel or mud on every flat shore without a
+    /// beach, tilted strata of rock, a patchy lower edge of the snow with windows of rock and
+    /// scree in it, snow and rock decided by the unsettled height, an alpine band that stays on
+    /// high ground, and cherries in orchards (beauty review E2, round 5). 7: snow and rock in
+    /// the snow band decided by the slope of the field of level 3 (no rows of single rock
+    /// cells along the crests of the crags, no single snow cells on bare crests), ribs of rock
+    /// in blobs, strata of varying thickness, folded from massif to massif, whose bands shift
+    /// the kind of rock less, and fringes of shores whose width wanders more (beauty review
+    /// E2, round 6).
+    pub const VERSION: u32 = 7;
 
     /// The landscape of `config` for the world seed `seed`. `flags` is the per-state flag table
     /// of the registry the palette's ids come from; it decides which states count as `OPAQUE`
@@ -142,6 +176,7 @@ impl HillsSource {
             ground_opaque,
             tree_top,
             top_bound,
+            memo: Arc::default(),
         })
     }
 
@@ -196,6 +231,17 @@ impl HillsSource {
             .map_or(0.0, |placer| placer.wood(x, z, &self.terrain))
     }
 
+    /// The share of the ground at `(x, z)` m under the crowns of trees, in `[0, 1]`: the wood
+    /// density ([`HillsSource::wood`]) where the rules of placement let trees stand, faded out
+    /// above the water and below the snow line and 0 off grass (beaches, shores, rock). For
+    /// maps of the land; it does not change what the source generates. 0 without trees.
+    #[must_use]
+    pub fn canopy(&self, x: f64, z: f64) -> f64 {
+        self.trees
+            .as_ref()
+            .map_or(0.0, |placer| placer.canopy(x, z, &self.terrain))
+    }
+
     /// The mean height of the snow line (m).
     #[must_use]
     pub fn snow_line(&self) -> f64 {
@@ -222,8 +268,9 @@ impl HillsSource {
     pub fn ground_state(&self, x: i32, z: i32) -> BlockStateId {
         let (cx, cz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
         let height = self.terrain.settled_height(0, i64::from(x), i64::from(z));
+        let smooth = self.terrain.height(0, cx, cz);
         let slope = self.terrain.slope_at(0, cx, cz);
-        let surface = self.terrain.surface(0, cx, cz, height, slope);
+        let surface = self.terrain.surface(0, cx, cz, height, smooth, slope);
         self.terrain.layers(surface, &self.palette)[0].0
     }
 
@@ -245,6 +292,97 @@ impl HillsSource {
             .collect()
     }
 
+    /// The column of chunks whose chunk (offset 1) or padded chunk (offset 0) `region` is along
+    /// x and z, with the offset of the region's first column in the column's height grid
+    /// ([`Self::column_heights`]); `None` for other regions.
+    fn memo_column(level: u8, region: &Region) -> Option<(ColumnKey, usize)> {
+        let (x, z) = (region.min[0], region.min[2]);
+        let (nx, nz) = (region.extent(0), region.extent(2));
+        let key = |x: i64, z: i64| ColumnKey {
+            level,
+            x: x.div_euclid(CHUNK),
+            z: z.div_euclid(CHUNK),
+        };
+        if nx == PADDED && nz == PADDED && (x + 1) % CHUNK == 0 && (z + 1) % CHUNK == 0 {
+            Some((key(x + 1, z + 1), 0))
+        } else if nx == CHUNK as usize && nz == CHUNK as usize && x % CHUNK == 0 && z % CHUNK == 0 {
+            Some((key(x, z), 1))
+        } else {
+            None
+        }
+    }
+
+    /// The padded region of the column of chunks `key` (its y extent is unused).
+    fn padded_region(key: ColumnKey) -> Region {
+        Region::new(
+            [CHUNK * key.x - 1, 0, CHUNK * key.z - 1],
+            [CHUNK * key.x + CHUNK + 1, 1, CHUNK * key.z + CHUNK + 1],
+        )
+    }
+
+    /// The unsettled heights of the padded region of the column of chunks `key` and of its
+    /// settle ring: [`GRID`] × [`GRID`] columns from cell `32 * key - 3` on, x fastest, as
+    /// [`Terrain::height`] gives them at the column centres. Computed once per column of
+    /// chunks ([`ColumnMemo`]); `cancel` is polled once per column evaluated. `known` is an
+    /// optional square block of those heights evaluated already: its first column's offset in
+    /// the grid along x and z, and the values, x fastest.
+    fn column_heights<'e>(
+        &self,
+        entry: &'e ColumnEntry,
+        key: ColumnKey,
+        known: Option<(usize, &[f64])>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<&'e [f64], Cancelled> {
+        entry.heights(|| {
+            let level = key.level;
+            let first = [CHUNK * key.x - 3, CHUNK * key.z - 3];
+            let (offset, values) = known.unwrap_or((0, &[]));
+            let side = values.len().isqrt();
+            let block = offset..offset + side;
+            let mut heights = Vec::with_capacity(GRID * GRID);
+            for (j, z) in (first[1]..first[1] + GRID as i64).enumerate() {
+                for (i, x) in (first[0]..first[0] + GRID as i64).enumerate() {
+                    if block.contains(&i) && block.contains(&j) {
+                        heights.push(values[(j - offset) * side + i - offset]);
+                        continue;
+                    }
+                    if cancel() {
+                        return Err(Cancelled);
+                    }
+                    heights.push(
+                        self.terrain
+                            .height(level, centre(level, x), centre(level, z)),
+                    );
+                }
+            }
+            Ok(heights.into_boxed_slice())
+        })
+    }
+
+    /// The features `level` may draw whose trunk lies in the window of `region` (the trees
+    /// [`TreePlacer::trees_for`] starts from, before its filter), in grid order. For a chunk or a
+    /// padded chunk they come from the features of its column of chunks, made once.
+    fn landscape_trees(&self, placer: &TreePlacer, level: u8, region: &Region) -> Vec<Tree> {
+        let window = TreePlacer::window(level, region);
+        let Some((key, _)) = Self::memo_column(level, region) else {
+            return placer.candidates(level, window, &self.terrain);
+        };
+        let entry = self.memo.entry(key);
+        let column = TreePlacer::window(level, &Self::padded_region(key));
+        let trees = entry.trees(|| {
+            placer
+                .candidates(level, column, &self.terrain)
+                .into_boxed_slice()
+        });
+        // The column's window holds the region's: the trees whose trunk lies in the region's
+        // window, in the same order.
+        let inside = |tree: &&Tree| {
+            (window.0[0]..window.0[1]).contains(&tree.x)
+                && (window.1[0]..window.1[1]).contains(&tree.z)
+        };
+        trees.iter().filter(inside).copied().collect()
+    }
+
     fn opaque_ground(&self) -> NodeClass {
         if self.ground_opaque {
             NodeClass::Opaque
@@ -260,6 +398,10 @@ impl HillsSource {
     /// `highest` (its highest cell centre). Stops as soon as both are false: the region is then
     /// mixed, whatever the remaining columns hold. A settled column takes one of the heights
     /// within [`SETTLE_RING`] columns of it, so the scan covers that ring around the region.
+    /// A chunk reads the heights of its column of chunks where they are known already, or wait
+    /// for them where another call is evaluating them ([`Self::column_heights`]); a scan of its
+    /// own that runs to the end (the chunk is empty or opaque) leaves its heights there for the
+    /// fill and the other chunks of the column. A surface chunk therefore costs a column or two.
     fn scan_columns(
         &self,
         level: u8,
@@ -267,22 +409,50 @@ impl HillsSource {
         [lowest, highest]: [f64; 2],
         empty_possible: bool,
     ) -> (bool, bool) {
-        let ring = SETTLE_RING as i64;
         let mut may_be_empty = empty_possible;
         let mut may_be_opaque = true;
-        for z in cells.min[2] - ring..cells.max[2] + ring {
+        // The point rule: the column's lowest cell is ground iff lowest < height, its highest
+        // cell iff highest < height.
+        let mut scan = |height: f64| {
+            may_be_empty &= height <= lowest;
+            may_be_opaque &= highest < height;
+            !may_be_empty && !may_be_opaque
+        };
+        let ring = SETTLE_RING as i64;
+        let side = cells.extent(0) + 2 * SETTLE_RING;
+        let memo = Self::memo_column(level, cells)
+            .map(|(key, offset)| (key, offset, self.memo.entry(key)));
+        let mut seen = Vec::with_capacity(side * side);
+        for (row, z) in (cells.min[2] - ring..cells.max[2] + ring).enumerate() {
+            if let Some((key, offset, entry)) = &memo
+                && entry.heights_known_or_coming()
+            {
+                // The rest of the scan from the column's heights (never cancelled here).
+                let Ok(grid) = self.column_heights(entry, *key, None, &|| false) else {
+                    return (false, false);
+                };
+                for j in offset + row..offset + side {
+                    for &height in &grid[j * GRID + offset..j * GRID + offset + side] {
+                        if scan(height) {
+                            return (false, false);
+                        }
+                    }
+                }
+                return (may_be_empty, may_be_opaque);
+            }
             for x in cells.min[0] - ring..cells.max[0] + ring {
                 let height = self
                     .terrain
                     .height(level, centre(level, x), centre(level, z));
-                // The point rule: the column's lowest cell is ground iff lowest < height, its
-                // highest cell iff highest < height.
-                may_be_empty &= height <= lowest;
-                may_be_opaque &= highest < height;
-                if !may_be_empty && !may_be_opaque {
+                if scan(height) {
                     return (false, false);
                 }
+                seen.push(height);
             }
+        }
+        if let Some((key, offset, entry)) = &memo {
+            // Never cancelled, so the heights are stored.
+            let _ = self.column_heights(entry, *key, Some((*offset, &seen)), &|| false);
         }
         (may_be_empty, may_be_opaque)
     }
@@ -295,9 +465,10 @@ impl HillsSource {
         };
         level <= TREE_CANOPY_MAX_LEVEL
             && lowest < self.tree_top
-            && !placer
-                .trees_for(level, cells, LANDSCAPE_TREES, &self.terrain)
-                .is_empty()
+            && self
+                .landscape_trees(placer, level, cells)
+                .iter()
+                .any(|tree| TreePlacer::reaches(tree, level, LANDSCAPE_TREES, cells))
     }
 
     /// Draws the trees into a filled region whose terrain columns are `columns`.
@@ -324,7 +495,10 @@ impl HillsSource {
             // No tree cell can lie here, or every cell is ground or water already.
             return Ok(());
         }
-        let trees = placer.trees_for(level, &region, LANDSCAPE_TREES, &self.terrain);
+        cp_core::profile_scope!("hills.trees");
+        // `TreePlacer::trees_for`, from the features of the column of chunks.
+        let mut trees = self.landscape_trees(placer, level, &region);
+        trees.retain(|tree| TreePlacer::reaches(tree, level, LANDSCAPE_TREES, &region));
         if cancel() {
             return Err(Cancelled);
         }
@@ -359,6 +533,7 @@ impl BaseSource for HillsSource {
         out: &mut [BlockStateId],
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), Cancelled> {
+        cp_core::profile_scope!("hills.fill");
         let region = checked_request(level, region, out);
         if region.is_empty() {
             return Ok(());
@@ -382,23 +557,56 @@ impl BaseSource for HillsSource {
         let ring = SETTLE_RING;
         let (width, depth) = (nx + 2 * ring, nz + 2 * ring);
         let reach = ring as i64;
-        let mut heights = Vec::with_capacity(width * depth);
-        for z in region.min[2] - reach..region.max[2] + reach {
-            for x in region.min[0] - reach..region.max[0] + reach {
-                if cancel() {
-                    return Err(Cancelled);
-                }
-                heights.push(
-                    self.terrain
-                        .height(level, centre(level, x), centre(level, z)),
-                );
+        // A chunk or a padded chunk takes the heights of its column of chunks, which its
+        // classification or another chunk of the column may have evaluated already.
+        let entry;
+        let heights: Cow<'_, [f64]> = if let Some((key, offset)) = Self::memo_column(level, &region)
+        {
+            entry = self.memo.entry(key);
+            let grid = self.column_heights(&entry, key, None, cancel)?;
+            if offset == 0 {
+                Cow::Borrowed(grid)
+            } else {
+                Cow::Owned(
+                    (offset..offset + depth)
+                        .flat_map(|j| &grid[j * GRID + offset..j * GRID + offset + width])
+                        .copied()
+                        .collect(),
+                )
             }
-        }
+        } else {
+            let mut heights = Vec::with_capacity(width * depth);
+            for z in region.min[2] - reach..region.max[2] + reach {
+                for x in region.min[0] - reach..region.max[0] + reach {
+                    if cancel() {
+                        return Err(Cancelled);
+                    }
+                    heights.push(
+                        self.terrain
+                            .height(level, centre(level, x), centre(level, z)),
+                    );
+                }
+            }
+            Cow::Owned(heights)
+        };
         let settled = Terrain::settle(level, &heights, width, depth);
         let cell = cell_size(level);
+        // The rows whose cells follow the columns (the ones below are stone in every column).
+        let rows = [region.min[1].max(base_top + 1), region.max[1]];
         let mut columns = Vec::with_capacity(nx * nz);
         for (j, z) in (region.min[2]..region.max[2]).enumerate() {
             for (i, x) in (region.min[0]..region.max[0]).enumerate() {
+                // Polled per column here as well: the heights may have come from the memo.
+                if cancel() {
+                    return Err(Cancelled);
+                }
+                let height = settled[j * nx + i];
+                if !Terrain::surface_decides(level, height, rows) {
+                    // The region holds none of the cells the surface kind decides: only
+                    // buried base cells, or water and air above the ground.
+                    columns.push(self.terrain.bare_column(level, height, &self.palette));
+                    continue;
+                }
                 // The slope of the unsettled field, from the neighbouring columns.
                 let at = |di: usize, dj: usize| heights[(j + dj) * width + i + di];
                 let slope = Terrain::slope(
@@ -413,7 +621,7 @@ impl BaseSource for HillsSource {
                 columns.push(self.terrain.column(
                     level,
                     (centre(level, x), centre(level, z)),
-                    settled[j * nx + i],
+                    (height, at(ring, ring)),
                     slope,
                     &self.palette,
                 ));
@@ -436,6 +644,7 @@ impl BaseSource for HillsSource {
     }
 
     fn classify(&self, key: LodKey) -> NodeClass {
+        cp_core::profile_scope!("hills.classify");
         if !key.is_valid() {
             return NodeClass::Mixed;
         }
@@ -589,8 +798,11 @@ mod tests {
                     let (cx, cz) = (centre(level, x), centre(level, z));
                     let height = terrain.settled_height(level, x, z);
                     let slope = terrain.slope_at(level, cx, cz);
-                    let layers =
-                        terrain.layers(terrain.surface(level, cx, cz, height, slope), &palette);
+                    let smooth = terrain.height(level, cx, cz);
+                    let layers = terrain.layers(
+                        terrain.surface(level, cx, cz, height, smooth, slope),
+                        &palette,
+                    );
                     let cell = [x, y, z];
                     // The part drawn last wins: logs on level 0, leaves from level 1 on.
                     let [first, last] = LANDSCAPE_TREES.drawing_order(level);
@@ -691,6 +903,92 @@ mod tests {
             }
         }
         assert!(cells_with_trees > 100, "{cells_with_trees}");
+    }
+
+    #[test]
+    fn chunks_above_and_below_the_surface_equal_the_reference() {
+        // The chunk-aligned regions take their heights and features from the memo of their
+        // column of chunks, and columns whose layers the region does not hold skip their
+        // surface: chunks, padded chunks and their neighbours above and below the surface, on
+        // every level with trees and one without, filled in an order that lets each reuse
+        // what the previous ones left (classification first, as a streaming job does).
+        let source = scene_like_source();
+        let trees = source.trees_in(IAabb::new(
+            IVec3::new(900, 0, 2500),
+            IVec3::new(1400, 0, 2900),
+        ));
+        assert!(!trees.is_empty());
+        let forest = trees[trees.len() / 3].base;
+        let mut skipped = 0;
+        for (x, z) in [(forest.x, forest.z), (-256, -2283)] {
+            for level in 0..=4_u8 {
+                let ground = source.ground_top(x, z);
+                let surface = LodKey::containing(level, IVec3::new(x, ground, z));
+                for dy in -1..=1 {
+                    let key = LodKey::new(level, surface.pos + IVec3::Y * dy);
+                    let _ = source.classify(key);
+                    let aabb = if dy == 0 {
+                        chunk_cells(key)
+                    } else {
+                        cp_voxel::padded_cells(key)
+                    };
+                    let region = Region::from_aabb(aabb);
+                    assert_eq!(
+                        fill(&source, level, &region),
+                        reference(&source, level, &region),
+                        "{key:?}"
+                    );
+                    let height = source
+                        .terrain
+                        .settled_height(level, region.min[0], region.min[2]);
+                    skipped += usize::from(!Terrain::surface_decides(
+                        level,
+                        height,
+                        [region.min[1], region.max[1]],
+                    ));
+                }
+            }
+        }
+        // The chunks below and above the surface skip the surfaces of their columns.
+        assert!(skipped >= 5, "{skipped}");
+    }
+
+    #[test]
+    fn memoised_features_equal_the_plain_evaluation() {
+        let source = scene_like_source();
+        let placer = source.trees.as_ref().unwrap();
+        for level in 0..=TREE_CANOPY_MAX_LEVEL {
+            for (x, z) in [(1144, 2701), (1063, 3196), (-3000, 512)] {
+                let key = LodKey::containing(level, IVec3::new(x, 20, z));
+                let regions = [
+                    Region::from_aabb(cp_voxel::padded_cells(key)),
+                    Region::from_aabb(chunk_cells(key)),
+                    // Not chunk-aligned: evaluated on its own.
+                    Region::from_aabb(IAabb::new(
+                        IVec3::new(x >> level, 0, z >> level),
+                        IVec3::new((x >> level) + 7, 9, (z >> level) + 5),
+                    )),
+                ];
+                for region in regions {
+                    let mut memoised = source.landscape_trees(placer, level, &region);
+                    memoised
+                        .retain(|tree| TreePlacer::reaches(tree, level, LANDSCAPE_TREES, &region));
+                    let plain = placer.trees_for(level, &region, LANDSCAPE_TREES, &source.terrain);
+                    assert_eq!(memoised, plain, "{level} {region:?}");
+                }
+            }
+        }
+    }
+
+    /// The landscape of cp-app's hills scene: taller ridges with snow.
+    fn scene_like_source() -> HillsSource {
+        let config = HillsConfig {
+            hill_amplitude: 26.0,
+            ridge_height: 96.0,
+            snow_line: 64.0,
+            ..HillsConfig::default()
+        };
+        HillsSource::new(0x00C0_FFEE_2026, config, palette(), &flags()).unwrap()
     }
 
     #[test]

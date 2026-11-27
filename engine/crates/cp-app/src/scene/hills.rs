@@ -21,6 +21,13 @@
 //! final eye heights come from level 0. Everything is a pure function of the seed, so every
 //! run places the cameras identically.
 //!
+//! **Pinned views.** The beauty review compares the same cameras from round to round (contract
+//! §9), but every change of the generator moved the search's choices (round 5 saw eight new
+//! places). The cameras therefore stand where the search put them on version 5 of the hills
+//! ([`PINNED_VIEWS`]: place and direction); only their eye heights follow the ground of the
+//! current landscape, by the rule of each camera. The search still runs when a pinned view no
+//! longer fits the landscape (the shore camera's water became land).
+//!
 //! Each camera's world is generated around it ([`HillsScene::plan`]): level 0 near the camera
 //! and coarser rings out to several kilometres ([`super::lod`]).
 
@@ -178,6 +185,196 @@ impl Reach {
     };
 }
 
+/// How the eye of a pinned view finds its height over the current landscape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Eye {
+    /// [`EYE_HEIGHT`] above the level-0 ground (at least the water) of its column; the eye
+    /// stood at this height (m) in round 5. Where the ground of the column moved by a step
+    /// since then, the eye moves to the nearest column within [`PIN_SLACK`] m whose ground
+    /// still lies there and none of whose eight neighbours is higher (a step right beside the
+    /// eye would fill the frame), so that the view stays the same; without one it stays on its
+    /// column.
+    Standing(f64),
+    /// This many metres above the level-0 ground (at least the water) of its column.
+    Above(f64),
+    /// This many metres above the water; the view fits while the ground below lies at least
+    /// a metre lower than the eye.
+    OverWater(f64),
+}
+
+/// The pitch of a pinned view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pitch {
+    /// The eye-level pitch: the horizon 40 percent down a frame of [`VISTA_FOV_DEG`].
+    Horizon,
+    /// Radians, as the search sets it.
+    Radians(f64),
+    /// Degrees, as the search found it (to a tenth of a degree).
+    Degrees(f64),
+}
+
+/// Where a pinned view stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// At `(x, z)` m.
+    At(f64, f64),
+    /// This many metres behind the first camera (the valley), along its yaw.
+    BehindValley(f64),
+}
+
+/// One pinned camera: name, place, compass yaw (degrees), pitch, vertical field of view
+/// (degrees) and how its eye height is found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PinnedView {
+    name: &'static str,
+    place: Place,
+    yaw_deg: f64,
+    pitch: Pitch,
+    fov_deg: f64,
+    eye: Eye,
+}
+
+/// How far (m) a standing pinned eye may move to find the ground it stood on.
+const PIN_SLACK: i32 = 6;
+
+/// The cameras of the hills scene as the search placed them on version 5 of the landscape
+/// (beauty review E2, round 5), in camera order. The altitude camera stands 150 m behind the
+/// valley camera and the eye-level pitch puts the horizon 40 percent down a 50-degree frame,
+/// as the search does; the other directions are the search's, to a tenth of a degree.
+const PINNED_VIEWS: [PinnedView; CAMERA_COUNT] = [
+    PinnedView {
+        name: "valley",
+        place: Place::At(1144.5, 2701.5),
+        yaw_deg: 300.0,
+        pitch: Pitch::Horizon,
+        fov_deg: VISTA_FOV_DEG,
+        eye: Eye::Standing(10.7),
+    },
+    PinnedView {
+        name: "altitude",
+        place: Place::BehindValley(150.0),
+        yaw_deg: 300.0,
+        pitch: Pitch::Radians(-0.14),
+        fov_deg: 60.0,
+        eye: Eye::Above(120.0),
+    },
+    PinnedView {
+        name: "shore",
+        place: Place::At(986.7, -1210.6),
+        yaw_deg: -63.3,
+        pitch: Pitch::Degrees(6.2),
+        fov_deg: 60.0,
+        eye: Eye::OverWater(2.5),
+    },
+    PinnedView {
+        name: "ridge",
+        place: Place::At(-255.5, -2279.5),
+        yaw_deg: 350.0,
+        pitch: Pitch::Horizon,
+        fov_deg: VISTA_FOV_DEG,
+        eye: Eye::Standing(58.7),
+    },
+    PinnedView {
+        name: "forest",
+        place: Place::At(1063.5, 3196.5),
+        yaw_deg: 139.7,
+        pitch: Pitch::Radians(0.07),
+        fov_deg: FOREST_FOV_DEG,
+        eye: Eye::Standing(12.7),
+    },
+    PinnedView {
+        name: "coast",
+        place: Place::At(292.5, 1971.5),
+        yaw_deg: 105.0,
+        pitch: Pitch::Horizon,
+        fov_deg: VISTA_FOV_DEG,
+        eye: Eye::Standing(2.7),
+    },
+    PinnedView {
+        name: "vista_high",
+        place: Place::At(-1005.5, 2607.5),
+        yaw_deg: 290.0,
+        pitch: Pitch::Horizon,
+        fov_deg: VISTA_FOV_DEG,
+        eye: Eye::Standing(82.7),
+    },
+    PinnedView {
+        name: "forest_edge",
+        place: Place::At(2640.5, 1344.5),
+        yaw_deg: 40.0,
+        pitch: Pitch::Horizon,
+        fov_deg: VISTA_FOV_DEG,
+        eye: Eye::Standing(32.7),
+    },
+];
+
+/// The pinned cameras ([`PINNED_VIEWS`]) over the landscape of `source`, or `None` when one of
+/// them no longer fits it.
+fn pinned_cameras(source: &HillsSource) -> Option<Vec<SceneCamera>> {
+    let sea = f64::from(source.config().sea_level);
+    let ground = |x: f64, z: f64| {
+        let top = source.ground_top(x.floor() as i32, z.floor() as i32);
+        det::max(f64::from(top + 1), sea)
+    };
+    let mut cameras: Vec<SceneCamera> = Vec::with_capacity(CAMERA_COUNT);
+    for view in PINNED_VIEWS {
+        let yaw = view.yaw_deg.to_radians();
+        let (x, z) = match view.place {
+            Place::At(x, z) => (x, z),
+            Place::BehindValley(distance) => {
+                let valley = cameras.first()?;
+                let (sin, cos) = det::sin_cos(yaw);
+                (
+                    valley.position.x - distance * sin,
+                    valley.position.z + distance * cos,
+                )
+            }
+        };
+        let (x, z, y) = match view.eye {
+            Eye::Standing(was) => {
+                // Columns by distance, then in lattice order: deterministic.
+                let mut offsets: Vec<(i32, i32)> = (-PIN_SLACK..=PIN_SLACK)
+                    .flat_map(|i| (-PIN_SLACK..=PIN_SLACK).map(move |j| (i, j)))
+                    .filter(|&(i, j)| i * i + j * j <= PIN_SLACK * PIN_SLACK)
+                    .collect();
+                offsets.sort_by_key(|&(i, j)| i * i + j * j);
+                let same = offsets.into_iter().find_map(|(i, j)| {
+                    let (cx, cz) = (x + f64::from(i), z + f64::from(j));
+                    let floor = ground(cx, cz);
+                    let open = (-1..=1).all(|di| {
+                        (-1..=1).all(|dj| ground(cx + f64::from(di), cz + f64::from(dj)) <= floor)
+                    });
+                    let eye = floor + EYE_HEIGHT;
+                    (open && (eye - was).abs() < 1e-6).then_some((cx, cz, eye))
+                });
+                same.unwrap_or((x, z, ground(x, z) + EYE_HEIGHT))
+            }
+            Eye::Above(height) => (x, z, ground(x, z) + height),
+            Eye::OverWater(height) => {
+                let floor = f64::from(source.ground_top(x.floor() as i32, z.floor() as i32) + 1);
+                if floor > sea + height - 1.0 {
+                    return None;
+                }
+                (x, z, sea + height)
+            }
+        };
+        let pitch = match view.pitch {
+            Pitch::Horizon => horizon_pitch(VISTA_FOV_DEG, HORIZON_FROM_TOP),
+            Pitch::Radians(radians) => radians,
+            Pitch::Degrees(degrees) => degrees.to_radians(),
+        };
+        cameras.push(SceneCamera {
+            name: view.name,
+            position: DVec3::new(x, y, z),
+            yaw,
+            pitch,
+            fov_y: view.fov_deg.to_radians(),
+            sun: Sun::default_from((view.yaw_deg + SUN_BEHIND_DEG).rem_euclid(360.0)),
+        });
+    }
+    Some(cameras)
+}
+
 /// Texels per side of the ground map ([`HillsScene::ground_map`]): 16 m texels over the
 /// world of a shot, 32 m over the high camera's.
 pub const GROUND_MAP_SIZE: u32 = 1024;
@@ -186,12 +383,49 @@ const GROUND_MAP_LEVEL: u8 = 3;
 /// Ground this far below the snow line (m) starts to look alpine, fully from this far.
 const ALPINE_FROM: f64 = 30.0;
 const ALPINE_FULL: f64 = 8.0;
+/// The cavity of the ground map's relief compares a texel with the mean of the eight texels
+/// this many texels away (32 m on the 16 m texels of a shot): gullies and hollows of tens of
+/// metres, not the bumps of single hummocks.
+const RELIEF_RING: i64 = 2;
 
 /// The centre of the 64 m square that contains `value` (m): where the plan of a camera's
 /// world and its ground map are centred.
 fn snap_to_plan(value: f64) -> f64 {
     (value / 64.0).floor() * 64.0 + 32.0
 }
+
+/// Shrinks the canopy (green channel) of the `side` × `side` land texels of a ground map by one
+/// texel: each texel keeps the least canopy of itself and its four neighbours. The renderer
+/// filters the map between texel centres, so a texel half under a wood spread its shade and
+/// its forest floor over the open ground in front of the wood, up to a texel wide (beauty
+/// review E2, round 7: a strip of meadow before a wood sank into near black at dusk); shrunk,
+/// the canopy ramps up under the outer crowns instead.
+fn erode_canopy(texels: &mut [[u8; 4]], side: usize) {
+    let canopy: Vec<u8> = texels.iter().map(|texel| texel[1]).collect();
+    let at = |column: usize, row: usize| canopy[row * side + column];
+    for row in 0..side {
+        for column in 0..side {
+            let mut least = at(column, row);
+            if column > 0 {
+                least = least.min(at(column - 1, row));
+            }
+            if column + 1 < side {
+                least = least.min(at(column + 1, row));
+            }
+            if row > 0 {
+                least = least.min(at(column, row - 1));
+            }
+            if row + 1 < side {
+                least = least.min(at(column, row + 1));
+            }
+            texels[row * side + column][1] = least;
+        }
+    }
+}
+
+/// A texel of the ground map's land layer and the height (m) of the ground under it, which the
+/// relief layer is computed from.
+type LandTexel = ([u8; 4], f64);
 
 /// The landscape on a regular grid, for sight lines.
 #[derive(Clone, Debug)]
@@ -437,15 +671,23 @@ impl HillsScene {
         let base: Arc<dyn BaseSource> = source.clone();
         let world = VoxelWorld::new(base, assets.voxel_tables(), WorldConfig::default());
         let snapshot = Arc::new(world.snapshot());
-        let grid = HeightGrid::build(jobs, &source);
-        let trees = TreeIndex::build(jobs, &source, GRID_HALF);
-        let cameras = Search {
-            source: &source,
-            grid: &grid,
-            trees: &trees,
-            sea: f64::from(source.config().sea_level),
-        }
-        .cameras()?;
+        let cameras = match pinned_cameras(&source) {
+            Some(cameras) => cameras,
+            None => {
+                log::warn!(
+                    "a pinned camera of the hills no longer fits the landscape; searching for                      new places"
+                );
+                let grid = HeightGrid::build(jobs, &source);
+                let trees = TreeIndex::build(jobs, &source, GRID_HALF);
+                Search {
+                    source: &source,
+                    grid: &grid,
+                    trees: &trees,
+                    sea: f64::from(source.config().sea_level),
+                }
+                .cameras()?
+            }
+        };
         for (index, camera) in cameras.iter().enumerate() {
             log::info!(
                 "hills camera {index} `{}`: eye ({:.1}, {:.1}, {:.1}), yaw {:.1} deg, pitch {:.1} \
@@ -547,40 +789,86 @@ impl HillsScene {
 
     /// The ground map of the world around `eye` (cp-render's [`GroundMap`]): a square of
     /// [`GROUND_MAP_SIZE`] texels over the reach of the world, centred like [`Self::plan`],
-    /// holding at each texel centre the dryness of the region, the wood density of the trees
-    /// and how close the ground comes to the snow line. Made on the job system's threads.
+    /// holding at each texel centre the dryness of the region, the canopy of the trees
+    /// ([`HillsSource::canopy`]: the shade of a forest floor only where trees may stand; shrunk
+    /// by a texel, [`erode_canopy`]) and how close the ground comes to the snow line, and the
+    /// relief of the land: the normal of
+    /// the smoothed height field (central differences between neighbouring texels) and how far
+    /// a texel lies above or below the mean of the ring [`RELIEF_RING`] texels around it
+    /// (heights below the water count as the water's surface). Made on the job system's
+    /// threads.
     pub fn ground_map(&self, jobs: &JobSystem, eye: DVec3, reach: Reach) -> GroundMap {
         let size = GROUND_MAP_SIZE;
+        let side = size as usize;
         let texel = 2.0 * reach.max_radius / f64::from(size);
         let centre = DVec2::new(snap_to_plan(eye.x), snap_to_plan(eye.z));
         let origin = centre - DVec2::splat(reach.max_radius);
         let snow = self.source.snow_line();
-        let rows: Vec<OnceLock<Vec<[u8; 4]>>> = (0..size).map(|_| OnceLock::new()).collect();
-        jobs.par_for(size as usize, 4, |row| {
+        let sea = f64::from(self.source.config().sea_level);
+        let byte = |value: f64| (det::clamp(value, 0.0, 1.0) * 255.0).round() as u8;
+        // First the land and the height of every texel, ...
+        let rows: Vec<OnceLock<Vec<LandTexel>>> = (0..size).map(|_| OnceLock::new()).collect();
+        jobs.par_for(side, 4, |row| {
             let z = origin.y + (row as f64 + 0.5) * texel;
             let texels = (0..size)
                 .map(|column| {
                     let x = origin.x + (f64::from(column) + 0.5) * texel;
-                    let byte = |value: f64| (det::clamp(value, 0.0, 1.0) * 255.0).round() as u8;
                     let dryness = self.source.dryness(x, z);
                     let height = self.source.height(GROUND_MAP_LEVEL, x, z);
                     let alpine = smooth(snow - ALPINE_FROM, snow - ALPINE_FULL, height);
-                    [
+                    let land = [
                         byte(0.5 + 0.5 * dryness),
-                        byte(self.source.wood(x, z)),
+                        byte(self.source.canopy(x, z)),
                         byte(alpine),
                         255,
-                    ]
+                    ];
+                    (land, det::max(height, sea))
                 })
                 .collect();
             // Each row is computed exactly once.
             let _ = rows[row].set(texels);
         });
+        let (mut texels, heights): (Vec<[u8; 4]>, Vec<f64>) = rows
+            .into_iter()
+            .flat_map(|row| row.into_inner().expect("par_for computes every row"))
+            .unzip();
+        erode_canopy(&mut texels, side);
+        // ... then the relief from the heights around each texel (clamped at the border).
+        let at = |column: i64, row: i64| {
+            let last = size as i64 - 1;
+            heights[(row.clamp(0, last) as usize) * side + column.clamp(0, last) as usize]
+        };
+        let relief_rows: Vec<OnceLock<Vec<[u8; 4]>>> = (0..size).map(|_| OnceLock::new()).collect();
+        jobs.par_for(side, 4, |row| {
+            let j = row as i64;
+            let texels = (0..size as i64)
+                .map(|i| {
+                    let dx = (at(i + 1, j) - at(i - 1, j)) / (2.0 * texel);
+                    let dz = (at(i, j + 1) - at(i, j - 1)) / (2.0 * texel);
+                    let r = RELIEF_RING;
+                    let ring = [
+                        (r, 0),
+                        (-r, 0),
+                        (0, r),
+                        (0, -r),
+                        (r, r),
+                        (r, -r),
+                        (-r, r),
+                        (-r, -r),
+                    ];
+                    let mean = ring.iter().map(|&(di, dj)| at(i + di, j + dj)).sum::<f64>()
+                        / ring.len() as f64;
+                    GroundMap::relief_texel([-dx, 1.0, -dz], at(i, j) - mean)
+                })
+                .collect();
+            let _ = relief_rows[row].set(texels);
+        });
         GroundMap {
             origin: [origin.x, origin.y],
             texel_metres: texel,
             size,
-            texels: rows
+            texels,
+            relief: relief_rows
                 .into_iter()
                 .flat_map(|row| row.into_inner().expect("par_for computes every row"))
                 .collect(),
@@ -1703,6 +1991,31 @@ mod tests {
     }
 
     #[test]
+    fn the_canopy_shrinks_by_one_texel_and_nothing_else_changes() {
+        // A band of wood across a 7 x 7 map: half canopy at its edges, full in its three
+        // middle columns.
+        let side = 7;
+        let before = [0, 128, 255, 255, 255, 128, 0];
+        let mut texels: Vec<[u8; 4]> = (0..side * side)
+            .map(|index| [7, before[index % side], 9, 255])
+            .collect();
+        erode_canopy(&mut texels, side);
+        // Each texel keeps the least of itself and its neighbours: the wood loses a texel on
+        // either side; along the band nothing changes, at the border of the map neither.
+        let after = [0, 0, 128, 255, 128, 0, 0];
+        for (index, texel) in texels.iter().enumerate() {
+            let column = index % side;
+            assert_eq!(texel[1], after[column], "texel {index}");
+            assert_eq!([texel[0], texel[2], texel[3]], [7, 9, 255]);
+        }
+        // A single texel of wood vanishes; open land stays open.
+        let mut lone = vec![[0, 0, 0, 255]; 9];
+        lone[4][1] = 255;
+        erode_canopy(&mut lone, 3);
+        assert!(lone.iter().all(|texel| texel[1] == 0));
+    }
+
+    #[test]
     fn the_evening_sun_stands_beside_the_view() {
         let at = |degrees: f64| evening_side(degrees.to_radians());
         // The sun 45 degrees to either side: the best views; straight ahead, behind or at a
@@ -1714,6 +2027,55 @@ mod tests {
         assert_eq!(at(EVENING_SUN_DEG + 90.0), 0.0);
         assert_eq!(at(EVENING_SUN_DEG + 180.0), 0.0);
         assert!((0.0..1.0).contains(&at(EVENING_SUN_DEG + 25.0)));
+    }
+
+    #[test]
+    fn the_pinned_views_fit_the_landscape() {
+        let assets = Assets::load(&[]).expect("the base pack loads");
+        let source = HillsSource::new(
+            HILLS_SEED,
+            landscape(),
+            assets.palette().expect("palette"),
+            &assets.tables().flags,
+        )
+        .expect("hills");
+        let cameras = pinned_cameras(&source).expect("every pinned view fits");
+        assert_eq!(cameras.len(), CAMERA_COUNT);
+        let sea = f64::from(source.config().sea_level);
+        for (camera, view) in cameras.iter().zip(PINNED_VIEWS) {
+            assert_eq!(camera.name, view.name);
+            assert!((camera.yaw.to_degrees() - view.yaw_deg).abs() < 1e-9);
+            let (x, z) = (camera.position.x, camera.position.z);
+            let ground = det::max(
+                f64::from(source.ground_top(x.floor() as i32, z.floor() as i32) + 1),
+                sea,
+            );
+            let above = camera.position.y - ground;
+            match view.eye {
+                Eye::Standing(_) => {
+                    assert!((above - EYE_HEIGHT).abs() < 1e-9, "{}", view.name);
+                    let Place::At(px, pz) = view.place else {
+                        panic!("a standing view has a place of its own");
+                    };
+                    let moved = DVec2::new(x - px, z - pz).length();
+                    assert!(moved <= f64::from(PIN_SLACK), "{}: {moved}", view.name);
+                }
+                Eye::Above(height) => assert!((above - height).abs() < 1e-9, "{}", view.name),
+                Eye::OverWater(height) => {
+                    assert!((camera.position.y - sea - height).abs() < 1e-9);
+                    assert!(above >= 1.0, "{}", view.name);
+                }
+            }
+        }
+        // The altitude camera stands 150 m behind the valley camera, looking the same way.
+        let (valley, altitude) = (cameras[0], cameras[1]);
+        let behind = DVec2::new(
+            valley.position.x - altitude.position.x,
+            valley.position.z - altitude.position.z,
+        );
+        assert!((behind.length() - 150.0).abs() < 1e-9);
+        assert!((valley.yaw - altitude.yaw).abs() < 1e-12);
+        assert!((cameras[3].pitch - horizon_pitch(VISTA_FOV_DEG, HORIZON_FROM_TOP)).abs() < 1e-12);
     }
 
     #[test]

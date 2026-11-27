@@ -953,7 +953,8 @@ fn the_material_table_holds_and_updates_its_entries() {
         tint_class,
         variation: GpuMaterial::variation_bits(TextureTurn::Free, tint_class == 2, layer),
         variant_layer: 40 + layer,
-        reserved: [0, 0],
+        top_layer: 0,
+        reserved: 0,
     };
     let mut materials = vec![material(0, 0), material(1, 1), material(2, 3)];
     let table = MaterialTable::new(&gpu, &materials).unwrap();

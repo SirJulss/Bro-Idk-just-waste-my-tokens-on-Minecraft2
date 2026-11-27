@@ -470,9 +470,11 @@ impl Live {
         });
         let camera = self.fly.scene_camera().render_camera();
         let mut lighting = daylight(self.fly.sun);
-        if matches!(self.world, World::Hills(_)) {
-            lighting.horizon_fade = Reach::RUN.horizon_fade();
-        }
+        lighting.horizon_fade = match self.world {
+            World::Hills(_) => Reach::RUN.horizon_fade(),
+            World::Structures { .. } => crate::scene::structures::horizon_fade(),
+            World::Calib { .. } => [0.0, 0.0],
+        };
         let mut overlay = Overlay::new();
         if self.hud {
             self.draw_hud(&mut overlay);

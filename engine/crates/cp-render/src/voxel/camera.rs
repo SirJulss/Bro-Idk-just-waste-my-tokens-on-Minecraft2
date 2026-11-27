@@ -143,9 +143,10 @@ pub struct Lighting {
     /// the camera's reference frame, metres; the renderer measures the camera's altitude from
     /// it.
     pub fog_base: f32,
-    /// Distances in metres (`start < end`) over which the scene fades completely into the
-    /// fog colour, so that the edge of a finite world never shows; `[0, 0]` disables the
-    /// fade.
+    /// Distances in metres (`0 < start < end`) over which the scene fades completely into the
+    /// fog colour, so that the edge of a finite world never shows; the fade runs evenly in the
+    /// inverse of the distance (so it spreads over the rows of the image next to the horizon).
+    /// `[0, 0]` (or any start of 0 or less) disables the fade.
     pub horizon_fade: [f32; 2],
     /// Linear exposure applied before the AgX tone map.
     pub exposure: f32,

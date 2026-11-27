@@ -248,7 +248,11 @@ fn load(
             let stage = Stage::structures(renderer, gpu, engine, &scene)?;
             Ok((
                 stage,
-                ShotCamera::fixed(camera.render_camera(), camera.sun, [0.0, 0.0]),
+                ShotCamera::fixed(
+                    camera.render_camera(),
+                    camera.sun,
+                    crate::scene::structures::horizon_fade(),
+                ),
                 format!("structures camera {} `{}`", args.camera, camera.name),
             ))
         }

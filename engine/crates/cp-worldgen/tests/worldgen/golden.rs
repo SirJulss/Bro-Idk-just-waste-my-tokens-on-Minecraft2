@@ -147,27 +147,48 @@ const STRUCTURE_KEYS: &[(u8, [i32; 3])] = &[
 /// whole steps and narrower on most shores, clumped forests with trees anywhere in their grid
 /// cell, more varied sizes, young trees and veterans. Re-pinned because the generator's output
 /// changed on purpose (version 3 → 4); the chunks of levels 8–20 are unchanged.
+/// Version 5 (beauty review E2, round 4): a fine warp of 40 m that bends the one-metre steps
+/// of smooth slopes (levels 0–3), micro relief kept at half height on the low ground of shores,
+/// a snow line that wanders by ±25 m, climbs on crests and reaches down the gullies with ribs
+/// of rock between them and a band of scree of wandering depth below it, frayed beaches that
+/// are missing on about a quarter of the shores, and fringes of mud or gravel on flat shores
+/// without a beach. Re-pinned because the generator's output changed on purpose (version 4 →
+/// 5); the chunks of levels 7–20 are unchanged.
+/// Version 6 (beauty review E2, round 5): the relief of the mountains (spurs and gullies of
+/// 128 and 64 m, crags of 16 m on the high mountains), a shelf that lays the last metres
+/// of a shore level with the water, fringes of gravel or mud on every flat shore without a
+/// beach, tilted strata of rock, a patchy lower edge of the snow with windows of rock and scree,
+/// snow and rock decided by the unsettled height, an alpine band that stays on high ground,
+/// beaches steep by the coarse field, and cherries in orchards. Re-pinned because the
+/// generator's output changed on purpose (version 5 → 6); the chunks of levels 8–20 are
+/// unchanged.
+/// Version 7 (beauty review E2, round 6): snow and rock in the snow band decided by the slope
+/// of level 3, ribs of rock in blobs, strata of varying thickness folded from massif to massif,
+/// and fringes of shores whose width wanders more. Re-pinned because the generator's output
+/// changed on purpose (version 6 → 7): of the pinned chunks only a shore of level 5 changed
+/// (none reaches the snow band or bare rock of a mountain face); the identity's stable hash
+/// was re-pinned with the version.
 const PINNED_HILLS: &[u64] = &[
-    0x9fb2_7500_9099_4b2e,
-    0xdfea_5de4_b20e_01fc,
-    0x3f07_92aa_316a_ba4d,
-    0xc27f_b762_0ca4_b7a4,
-    0xa903_859d_3194_cf52,
-    0xf2a6_efe0_0c5f_2531,
-    0xf39e_b1d7_db9b_36f3,
-    0x0327_4f8f_56de_437d,
-    0x826a_699c_001c_b17f,
-    0x8524_299a_4e8a_22de,
-    0xd923_d2d9_65ed_5388,
-    0x671b_556e_b2ed_189a,
+    0x2a18_070d_855f_7520,
+    0x4a52_cc4c_da7b_08e4,
+    0x782d_af77_e427_aed4,
+    0xd6b4_a7cc_8233_01f2,
+    0x726d_ae41_6585_ecbe,
+    0x6a70_33da_f79d_0fbc,
+    0xe7cd_5878_70ac_72d2,
+    0x85d9_4ba9_cb50_1809,
+    0xb704_60eb_d896_463e,
+    0x1e42_5abe_bfa7_eed8,
+    0x9321_1b85_1a5b_9bee,
+    0xb2fe_29be_bff5_a807,
     // Levels 4–20.
-    0x419a_192a_5394_c3e7,
-    0x9f46_e9b6_010c_1819,
-    0xedc6_5e93_1c4e_8192,
-    0x779e_d420_2173_edcb,
+    0x2a4b_d7f3_94bf_26ca,
+    0x6d89_f1d1_6dfd_6d8d,
+    0x3b9f_f973_1c83_361d,
+    0xbe3b_f6eb_80c0_ccf5,
     0xaf1f_2176_6790_f1ba,
-    0x4f4d_383b_a2d7_c8d5,
-    0xba37_99f1_a2e0_a69e,
+    0x65cc_336b_f7ca_cc84,
+    0xd1b6_2c1f_fca5_4f08,
     0xc556_b130_e20e_547b,
     0xc556_b130_e20e_547b,
     0xc556_b130_e20e_547b,
@@ -274,7 +295,7 @@ fn hills_output_is_pinned() {
     let source = hills(42);
     assert_eq!(
         (source.identity().key.as_str(), source.identity().version),
-        (HillsSource::KEY, 4),
+        (HillsSource::KEY, 7),
         "re-pin the hashes together with the version"
     );
     let actual = hashes(&source, HILLS_KEYS);
@@ -327,12 +348,13 @@ fn identities_are_pinned() {
     // (the key hash covers every role; the flat and structure cells did not change) and the
     // hills became version 2 (beauty review E2, round 1). The hills' stable hash was re-pinned
     // when they became version 3 (beauty review E2, round 2; the version enters it, the
-    // parameter hash did not change), and again when they became version 4 (round 3).
+    // parameter hash did not change), again when they became version 4 (round 3) and again
+    // when they became version 5 (round 4), version 6 (round 5) and version 7 (round 6).
     let pinned = [
         0x0dd5_eaed_5871_509a,
         0x77d4_a2ab_6d5e_4240,
         0x3823_ef77_eff8_607b,
-        0x0c82_d9a6_4243_2933,
+        0x164b_dde9_e5fd_1a76,
         0xb0dd_8661_62fd_6a50,
         0x42ab_49d3_16fd_f1ed,
     ];

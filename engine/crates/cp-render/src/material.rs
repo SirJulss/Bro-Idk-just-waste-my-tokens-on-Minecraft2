@@ -48,12 +48,26 @@ pub mod variation {
     /// passes through leaves) and gives it no sky reflection.
     pub const FOLIAGE: u32 = 1 << 2;
     /// The material is ground that may be covered: [`COVER_LAYERS`] more texture layers follow
-    /// its variants (flowers, blossoms, fallen leaves, straw, in this order), which the
-    /// G-buffer pass lays on the tops of its cells by the ground map
+    /// its variants (flowers, blossoms, fallen leaves, straw, heather, in this order), which
+    /// the G-buffer pass lays on the tops of its cells by the ground map
     /// ([`crate::voxel::GroundMap`]).
     pub const GROUND_COVER: u32 = 1 << 3;
     /// Number of ground cover layers of a material with [`GROUND_COVER`].
-    pub const COVER_LAYERS: u32 = 4;
+    pub const COVER_LAYERS: u32 = 5;
+    /// The texture runs on along its up axis (the bark of a log): the G-buffer pass picks its
+    /// variant, its mirror image and a vertical offset of whole texels per column of cells
+    /// along that axis instead of per cell, so that a trunk shows no seam every metre.
+    pub const COLUMN: u32 = 1 << 4;
+    /// The material is natural ground (rock, soil, sand, snow, grass): from a distance the
+    /// lighting pass shades the sides of its one-metre steps as part of the slope they make
+    /// up, so that a hillside does not draw a contour line or a brick grid per step.
+    pub const TERRAIN: u32 = 1 << 5;
+    /// The material is the side of a block whose top shows another texture
+    /// ([`super::GpuMaterial::top_layer`]: the side of a grass block): from a few metres on
+    /// the G-buffer pass fades the side into its top's texture, a little darker towards the
+    /// foot, so that the banks of a hillside read as grass instead of the stripes of a fringe
+    /// stretched over the face.
+    pub const TOP_LAYER: u32 = 1 << 6;
     /// First bit of the number of extra texture layers (variants) in bits 8–11.
     pub const VARIANT_SHIFT: u32 = 8;
     /// Most extra texture layers a material may have.
@@ -78,15 +92,19 @@ pub struct GpuMaterial {
     /// Tint class, below [`TINT_CLASS_COUNT`].
     pub tint_class: u32,
     /// Variation flags ([`variation`]): the [`TextureTurn`] in bits 0–1, [`variation::FOLIAGE`]
-    /// in bit 2, [`variation::GROUND_COVER`] in bit 3, the number of extra texture layers in
-    /// bits 8–11; every other bit is zero.
+    /// in bit 2, [`variation::GROUND_COVER`] in bit 3, [`variation::COLUMN`] in bit 4,
+    /// [`variation::TERRAIN`] in bit 5, [`variation::TOP_LAYER`] in bit 6, the number of extra
+    /// texture layers in bits 8–11; every other bit is zero.
     pub variation: u32,
     /// First of the extra texture layers (variants of the texture painted with other seeds,
     /// one of which or the texture itself each cell shows, then the ground cover layers);
     /// ignored without variants and cover.
     pub variant_layer: u32,
+    /// With [`variation::TOP_LAYER`]: the texture layer of the top of the block whose side this
+    /// material is; zero otherwise.
+    pub top_layer: u32,
     /// Zero.
-    pub reserved: [u32; 2],
+    pub reserved: u32,
 }
 
 impl GpuMaterial {
@@ -145,16 +163,26 @@ impl GpuMaterial {
         let known = variation::TURN_MASK
             | variation::FOLIAGE
             | variation::GROUND_COVER
+            | variation::COLUMN
+            | variation::TERRAIN
+            | variation::TOP_LAYER
             | (variation::MAX_VARIANTS << variation::VARIANT_SHIFT);
         if self.variation & !known != 0 {
             return out_of_range(
                 "variation",
                 format!("{:#x}", self.variation),
-                "bits 0-3 and 8-11",
+                "bits 0-6 and 8-11",
             );
         }
-        if self.reserved != [0, 0] {
-            return out_of_range("reserved", format!("{:?}", self.reserved), "zero");
+        if self.variation & variation::TOP_LAYER == 0 && self.top_layer != 0 {
+            return out_of_range(
+                "top_layer",
+                self.top_layer.to_string(),
+                "zero without the top layer bit",
+            );
+        }
+        if self.reserved != 0 {
+            return out_of_range("reserved", self.reserved.to_string(), "zero");
         }
         Ok(())
     }
@@ -321,7 +349,8 @@ mod tests {
             tint_class: 0,
             variation: GpuMaterial::variation_bits(TextureTurn::Free, false, 2),
             variant_layer: 40,
-            reserved: [0, 0],
+            top_layer: 0,
+            reserved: 0,
         }
     }
 
@@ -366,6 +395,7 @@ mod tests {
             ("tint_class", offset_of!(GpuMaterial, tint_class)),
             ("variation", offset_of!(GpuMaterial, variation)),
             ("variant_layer", offset_of!(GpuMaterial, variant_layer)),
+            ("top_layer", offset_of!(GpuMaterial, top_layer)),
             ("reserved", offset_of!(GpuMaterial, reserved)),
         ]
         .map(|(name, offset)| (name.to_owned(), u32::try_from(offset).unwrap()));
@@ -395,7 +425,10 @@ mod tests {
             variation::MAX_VARIANTS
         );
         assert_eq!(variation::GROUND_COVER, 8);
-        assert_eq!(variation::COVER_LAYERS, 4);
+        assert_eq!(variation::COVER_LAYERS, 5);
+        assert_eq!(variation::COLUMN, 16);
+        assert_eq!(variation::TERRAIN, 32);
+        assert_eq!(variation::TOP_LAYER, 64);
         let source = ShaderLibrary::builtin()
             .file("common/material.wgsl")
             .unwrap()
@@ -407,8 +440,12 @@ mod tests {
             "const TURN_UPRIGHT: u32 = 3u;",
             "const VARIATION_FOLIAGE: u32 = 4u;",
             "const VARIATION_GROUND_COVER: u32 = 8u;",
+            "const VARIATION_COLUMN: u32 = 16u;",
+            "const VARIATION_TERRAIN: u32 = 32u;",
+            "const VARIATION_TOP_LAYER: u32 = 64u;",
             "const VARIANT_SHIFT: u32 = 8u;",
-            "const COVER_LAYERS: u32 = 4u;",
+            "const COVER_LAYERS: u32 = 5u;",
+            "const COVER_HEATHER: u32 = 5u;",
         ] {
             assert!(source.contains(line), "{line}");
         }
@@ -438,7 +475,7 @@ mod tests {
     #[test]
     fn entries_outside_their_ranges_are_rejected() {
         assert_eq!(stone().validate(0), Ok(()));
-        let cases: [(&str, Spoil); 9] = [
+        let cases: [(&str, Spoil); 10] = [
             ("average_color", |m| m.average_color[1] = 1.5),
             ("average_color", |m| m.average_color[2] = f32::NAN),
             ("roughness", |m| m.roughness = -0.1),
@@ -447,7 +484,8 @@ mod tests {
             ("metallic", |m| m.metallic = 2.0),
             ("tint_class", |m| m.tint_class = 4),
             ("variation", |m| m.variation = 1 << 12),
-            ("reserved", |m| m.reserved = [0, 7]),
+            ("top_layer", |m| m.top_layer = 5),
+            ("reserved", |m| m.reserved = 7),
         ];
         for (field, spoil) in cases {
             let mut material = stone();
@@ -469,9 +507,11 @@ mod tests {
             metallic: 1.0,
             texture_layer: u32::MAX,
             tint_class: 3,
-            variation: GpuMaterial::variation_bits(TextureTurn::Upright, true, 15),
+            variation: GpuMaterial::variation_bits(TextureTurn::Upright, true, 15)
+                | variation::TOP_LAYER,
             variant_layer: u32::MAX,
-            reserved: [0, 0],
+            top_layer: u32::MAX,
+            reserved: 0,
         };
         assert_eq!(edge.validate(0), Ok(()));
         let message = MaterialError::OutOfRange {

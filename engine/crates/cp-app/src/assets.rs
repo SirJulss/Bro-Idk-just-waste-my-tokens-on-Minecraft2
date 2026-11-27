@@ -19,10 +19,10 @@
 //! own layers. They are render data only: the content registry does not know them.
 //!
 //! **Ground cover.** Behind the variants of `grass_top` follow its ground covers (the same
-//! texture with the styles `flowers`, `blossoms`, `litter` and `straw`,
+//! texture with the styles `flowers`, `blossoms`, `litter`, `straw` and `heather`,
 //! [`cp_render::material::variation::GROUND_COVER`]), which the renderer lays on the tops of
 //! grass cells by the scene's ground map: fallen leaves under trees, straw in dry meadows,
-//! patches of flowers in the open.
+//! clumps of heather in the driest heaths, patches of flowers in the open.
 
 use std::path::{Path, PathBuf};
 
@@ -63,7 +63,7 @@ pub fn texture_turn(recipe: &str) -> TextureTurn {
 /// ([`cp_render::material::variation::GROUND_COVER`]); none for recipes without cover.
 pub fn cover_styles(recipe: &str) -> &'static [&'static str] {
     match recipe {
-        "grass_top" => &["flowers", "blossoms", "litter", "straw"],
+        "grass_top" => &["flowers", "blossoms", "litter", "straw", "heather"],
         _ => &[],
     }
 }
@@ -78,6 +78,35 @@ pub fn variant_count(recipe: &str) -> u32 {
         "leaves" | "log_side" => 2,
         _ => 0,
     }
+}
+
+/// Whether a texture of `recipe` runs on along its up axis ([`cp_render::material::variation::COLUMN`]):
+/// the bark of a log, whose furrows broke off at every metre when each cell picked its own
+/// variant and mirror image (beauty review E2, round 5).
+pub fn runs_along_its_axis(recipe: &str) -> bool {
+    recipe == "log_side"
+}
+
+/// Whether a material with a texture of `recipe` is natural ground
+/// ([`cp_render::material::variation::TERRAIN`]): soil, grass, sand, gravel, rock and snow,
+/// whose one-metre steps the lighting pass shades as one slope from a distance. Cut and laid
+/// materials (planks, cobble, bricks) keep their own shading.
+pub fn is_terrain(recipe: &str) -> bool {
+    matches!(
+        recipe,
+        "dirt"
+            | "grass_top"
+            | "grass_side"
+            | "gravel"
+            | "sand"
+            | "snow"
+            | "stone"
+            | "clay"
+            | "slate"
+            | "limestone"
+            | "sandstone"
+            | "basalt"
+    )
 }
 
 /// The extra texture layers of one texture of the pack.
@@ -201,12 +230,14 @@ impl Assets {
     }
 
     /// The material table entries, indexed by [`cp_core::ids::MaterialId`]: the texture's
-    /// linear average albedo (what far LOD levels draw; of a `grass_side` texture the average
-    /// of its fringe rows, `top_rows_average`), roughness = the material's factor
+    /// linear average albedo (what far LOD levels draw; of the side of a grass block the
+    /// average of its top's texture, without a top the average of its fringe rows,
+    /// `top_rows_average`), roughness = the material's factor
     /// times the texture's mean roughness, emission = the material's factor times the share of
     /// glowing texels times [`EMISSIVE_SCALE`], metalness, texture layer, tint class, and the
-    /// variation: how its texture may turn ([`texture_turn`]), its variants, and whether it is
-    /// foliage (cutout materials and foliage-tinted ones).
+    /// variation: how its texture may turn ([`texture_turn`]), its variants, whether it is
+    /// foliage (cutout materials and foliage-tinted ones), whether its texture runs on along
+    /// its up axis ([`runs_along_its_axis`]) and whether it is natural ground ([`is_terrain`]).
     pub fn gpu_materials(&self) -> Vec<GpuMaterial> {
         // The first layer behind the pack's of each texture's variants.
         let mut next = self.textures.len() as u32;
@@ -215,24 +246,28 @@ impl Assets {
             first_variant[variants.layer] = (next, variants.seeds, variants.cover);
             next += variants.textures.len() as u32;
         }
+        let tops = self.top_layers();
         self.registry
             .materials()
             .iter()
-            .map(|material| {
+            .enumerate()
+            .map(|(id, material)| {
                 let layer = material.texture.index();
                 let texture = &self.textures[layer];
                 let recipe = match &self.registry.textures()[layer].source {
                     TextureSource::Procedural { recipe, .. } => recipe.as_str(),
                     TextureSource::File { .. } => "",
                 };
-                // The far levels draw the side of a grass cell in the colour of its fringe, as
-                // the textured levels do beyond 80 m (the G-buffer shader squeezes the fringe
-                // over the face): from afar the one-metre steps of a hillside are grass, not
-                // brown contour lines.
-                let average = if recipe == "grass_side" {
-                    top_rows_average(texture)
-                } else {
-                    cp_proctex::average_color(texture)
+                // The far levels draw the side of a grass cell in the colour of its top, as the
+                // textured levels do from 18 m on (cp-render's TOP_LAYER bit), or of its fringe
+                // without a top: from afar the one-metre steps of a hillside are grass, not
+                // brown contour lines, and not the pale dashes of a lighter fringe on every
+                // step either (beauty review E2, round 6).
+                let top = tops[id].filter(|_| recipe == "grass_side");
+                let average = match top {
+                    Some(top) => cp_proctex::average_color(&self.textures[top as usize]),
+                    None if recipe == "grass_side" => top_rows_average(texture),
+                    None => cp_proctex::average_color(texture),
                 }
                 .map(|c| c.clamp(0.0, 1.0));
                 let foliage = material.flags.contains(MaterialFlags::CUTOUT)
@@ -240,6 +275,23 @@ impl Assets {
                 let (variant_layer, variants, cover) = first_variant[layer];
                 let cover_bit = if cover {
                     cp_render::material::variation::GROUND_COVER
+                } else {
+                    0
+                };
+                let column_bit = if runs_along_its_axis(recipe) {
+                    cp_render::material::variation::COLUMN
+                } else {
+                    0
+                };
+                let terrain_bit = if is_terrain(recipe) {
+                    cp_render::material::variation::TERRAIN
+                } else {
+                    0
+                };
+                // The side of a grass block fades into the texture of its top from a few
+                // metres on (cp-render's TOP_LAYER bit).
+                let top_bit = if top.is_some() {
+                    cp_render::material::variation::TOP_LAYER
                 } else {
                     0
                 };
@@ -252,12 +304,36 @@ impl Assets {
                     texture_layer: material.texture.0.into(),
                     tint_class: material.tint as u32,
                     variation: GpuMaterial::variation_bits(texture_turn(recipe), foliage, variants)
-                        | cover_bit,
+                        | cover_bit
+                        | column_bit
+                        | terrain_bit
+                        | top_bit,
                     variant_layer,
-                    reserved: [0, 0],
+                    top_layer: top.unwrap_or(0),
+                    reserved: 0,
                 }
             })
             .collect()
+    }
+
+    /// Per material id: the texture layer of the top of the first block (in registry order)
+    /// that uses the material on a side and another texture on its top (`+Y`), if any.
+    fn top_layers(&self) -> Vec<Option<u32>> {
+        let materials = self.registry.materials();
+        let mut tops = vec![None; materials.len()];
+        for block in self.registry.blocks() {
+            let Some(faces) = block.faces else {
+                continue;
+            };
+            let top = materials[faces[2].index()].texture;
+            for side in [0, 1, 4, 5] {
+                let material = faces[side].index();
+                if tops[material].is_none() && materials[material].texture != top {
+                    tops[material] = Some(u32::from(top.0));
+                }
+            }
+        }
+        tops
     }
 
     /// The material table on the GPU.
@@ -525,6 +601,45 @@ mod tests {
         assert_eq!(variants("cubeplanet:planks_oak"), 0);
         assert!(foliage("cubeplanet:leaves_oak") && foliage("cubeplanet:leaves_cherry"));
         assert!(!foliage("cubeplanet:grass_top"));
+        // Bark runs on along the trunk; natural ground is terrain, cut wood and leaves not.
+        let bit = |key: &str, bit: u32| materials[id(key)].variation & bit != 0;
+        assert!(bit("cubeplanet:log_oak_side", variation::COLUMN));
+        assert!(!bit("cubeplanet:log_oak_top", variation::COLUMN));
+        assert!(!bit("cubeplanet:grass_side", variation::COLUMN));
+        for key in [
+            "cubeplanet:grass_top",
+            "cubeplanet:grass_side",
+            "cubeplanet:stone",
+            "cubeplanet:snow",
+            "cubeplanet:sand",
+        ] {
+            assert!(bit(key, variation::TERRAIN), "{key}");
+        }
+        for key in [
+            "cubeplanet:planks_oak",
+            "cubeplanet:leaves_oak",
+            "cubeplanet:log_oak_side",
+        ] {
+            assert!(!bit(key, variation::TERRAIN), "{key}");
+        }
+        // The side of a grass block knows the texture of its top; nothing else does.
+        let side = materials[id("cubeplanet:grass_side")];
+        assert!(bit("cubeplanet:grass_side", variation::TOP_LAYER));
+        assert_eq!(
+            side.top_layer,
+            materials[id("cubeplanet:grass_top")].texture_layer
+        );
+        for key in [
+            "cubeplanet:grass_top",
+            "cubeplanet:log_oak_side",
+            "cubeplanet:stone",
+        ] {
+            assert!(!bit(key, variation::TOP_LAYER), "{key}");
+            assert_eq!(materials[id(key)].top_layer, 0, "{key}");
+        }
+        for material in &materials {
+            assert_eq!(material.validate(0), Ok(()));
+        }
         // The variants follow the pack's layers in the texture array, each where its
         // material points.
         let layers = assets.registry().textures().len() as u32;
@@ -541,6 +656,25 @@ mod tests {
             }
         }
         assert!(total >= 30, "{total}");
+        // Ground cover: as many styles as the renderer has cover layers, heather last
+        // (COVER_HEATHER), each a texture behind the seed variants of the grass top.
+        let styles = cover_styles("grass_top");
+        assert_eq!(styles.len(), variation::COVER_LAYERS as usize);
+        assert_eq!(styles.last(), Some(&"heather"));
+        let grass_top = assets
+            .registry()
+            .texture("cubeplanet:grass_top")
+            .expect("grass top");
+        let covered = assets
+            .variants
+            .iter()
+            .find(|v| v.layer == grass_top.index())
+            .expect("the grass top has variants");
+        assert!(covered.cover);
+        assert_eq!(
+            covered.textures.len() as u32,
+            covered.seeds + variation::COVER_LAYERS
+        );
     }
 
     #[test]

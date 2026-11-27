@@ -20,7 +20,8 @@ fn tinted_textures_are_fully_neutral_where_they_are_tinted() {
                     entry.label
                 );
                 // ... and only the side of a grass block and the ground covers (flowers,
-                // fallen leaves, straw in the turf) have texels that keep their colour.
+                // fallen leaves, straw and heather in the turf) have texels that keep their
+                // colour.
                 let cover = entry.recipe == "grass_top"
                     && entry
                         .params
@@ -53,7 +54,8 @@ fn tinted_textures_are_fully_neutral_where_they_are_tinted() {
             "flowers_grass_top",
             "blossoms_grass_top",
             "litter_grass_top",
-            "straw_grass_top"
+            "straw_grass_top",
+            "heather_grass_top"
         ]
     );
     // A baked colour is not neutral: cherry leaves would come out wrong if they were tinted,

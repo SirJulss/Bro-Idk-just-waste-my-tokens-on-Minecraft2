@@ -55,7 +55,7 @@ pub fn view_direction(yaw: f64, pitch: f64) -> DVec3 {
 /// Extinction of direct sunlight per unit air mass, per channel (linear Rec.709): Rayleigh and
 /// a light aerosol load, enough to warm the sun towards the horizon and to keep a noon sun a
 /// warm white.
-const EXTINCTION: [f64; 3] = [0.075, 0.13, 0.30];
+const EXTINCTION: [f64; 3] = [0.075, 0.14, 0.30];
 /// Sun illuminance above the atmosphere, in the units of `Lighting::sun_color`.
 const SUN_TOP: f64 = 4.0;
 /// Fog density at the sea level (1/m): 22 % of the light is lost to haze over 1 km, 63 % over
@@ -94,17 +94,38 @@ fn air_mass(degrees: f64) -> f64 {
     )
 }
 
-/// How much the ambient light falls at dusk (the share it loses at the horizon): a little, so
-/// that the sides a low sun lights glow against the others, not so much that the land turns
-/// to mud under a bright sky.
-const DUSK_AMBIENT_FALL: f64 = 0.15;
-/// How much the exposure rises at dusk, as an eye adapts.
-const DUSK_EXPOSURE_RISE: f64 = 1.4;
+/// How much the ambient light falls at dusk (the share it loses at the horizon) while the
+/// exposure rises (`1 + DUSK_EXPOSURE_RISE · dusk`, as an eye adapts): the land under a low sun
+/// is lit by the sun against a dim sky, so that the meadow it lights glows against shade that
+/// takes the cool light of the zenith (with the fall of earlier rounds the lit meadow had no
+/// more contrast to its shade than at noon, beauty review E2, round 6). Less than the 0.55 of
+/// round 6, which drowned the shade under the trees of a dusk scene (round 7).
+const DUSK_AMBIENT_FALL: f64 = 0.45;
+/// The sky light of a surface facing up under a low sun: the zenith's share of the dome
+/// (`0.35 + DUSK_ZENITH_RISE · low`) and the colourfulness kept (`0.6 + DUSK_SATURATION_RISE ·
+/// low`). With 0.55 and 0.4 (round 6) level shade saw almost nothing but the dim blue of the
+/// zenith and sank into teal and lilac beside the warm light (beauty review E2, round 7); with
+/// 0.4 and 0.2 the long shadow of a tree on an open meadow turned from a cool green into olive.
+const DUSK_ZENITH_RISE: f64 = 0.5;
+/// See [`DUSK_ZENITH_RISE`].
+const DUSK_SATURATION_RISE: f64 = 0.3;
+/// The mean of the sky's horizon colour over every compass direction, as a mix from the colour
+/// away from the sun towards the colour below it: the mean of cp-render's weight
+/// `((1 + cos θ) / 2)³` over a full turn (5/16). Under a low sun the band of the horizon that a
+/// level surface sees all around holds that much of the glow below the sun.
+const HORIZON_SUNSET_MEAN: f64 = 0.3125;
+/// See [`DUSK_AMBIENT_FALL`].
+const DUSK_EXPOSURE_RISE: f64 = 3.5;
+/// How much brighter the low sun is than the extinction alone makes it, at full dusk
+/// (`1 + DUSK_SUN_BOOST · dusk`): the light of golden hour is the sun against a dim sky; with the
+/// extinction alone the lit meadow of a dusk scene had no more contrast to its shade than at
+/// noon (a ratio of 1.5) and read as khaki rather than gold (beauty review E2, round 6).
+const DUSK_SUN_BOOST: f64 = 1.5;
 /// How much the sky's own brightness is held back at dusk against the land's
 /// ([`Lighting::sky_gain`] = `1 / (1 + DUSK_SKY_HOLD · dusk)`): the exposure rises for the land,
 /// and the sky, which keeps its brightness longer, would glare over a dark landscape (with
-/// these values the sky ends up about as bright as with a tenth more exposure).
-const DUSK_SKY_HOLD: f64 = 1.1;
+/// these values the sky of an 8-degree sun ends up as bright as before the exposure rose).
+const DUSK_SKY_HOLD: f64 = 3.1;
 
 /// The light of a clear day for `sun`, with `+Y` up and the haze based at the sea level
 /// `y = 0`.
@@ -113,8 +134,10 @@ const DUSK_SKY_HOLD: f64 = 1.1;
 /// sun the band turns warm (orange, then pink above the earth's shadow on the other side),
 /// while the zenith darkens into a dusk blue. By day the ambient light is the sky's brightness
 /// more than its colour, plus the warm bounce of the sun off the ground, so shadows stay
-/// neutral instead of cyan; at dusk it keeps more of the sky's colour and of the zenith's blue,
-/// so that shade turns cool against the warm light of the low sun. A low sun lowers the
+/// neutral instead of cyan; under a low sun it keeps more of the sky's colour and mostly the
+/// zenith's blue (the upper sky lights a level surface; the pink band at the horizon lights
+/// the walls), so that shade turns clearly cool against the warm light of the low sun instead
+/// of the same olive as the lit grass (beauty review E2, round 5). A low sun lowers the
 /// ambient a little, so that the sides it lights glow against the ones it does not, and the
 /// exposure rises, as an eye adapts at dusk, while the sky's own brightness is held back.
 pub fn daylight(sun: Sun) -> Lighting {
@@ -123,7 +146,8 @@ pub fn daylight(sun: Sun) -> Lighting {
     // Fades the sun out over the last degrees above the horizon.
     let above = smooth(-1.0, 3.0, elevation);
     let transmit = EXTINCTION.map(|k| det::exp(-k * mass));
-    let sun_color = transmit.map(|t| SUN_TOP * t * above);
+    let dusk = 1.0 - smooth(0.0, 15.0, elevation);
+    let sun_color = transmit.map(|t| SUN_TOP * t * above * (1.0 + DUSK_SUN_BOOST * dusk));
     // How much of the day the sky has: dim at dusk, full from about 20 degrees.
     let day = smooth(-6.0, 20.0, elevation);
     let low = 1.0 - smooth(2.0, 25.0, elevation);
@@ -148,12 +172,16 @@ pub fn daylight(sun: Sun) -> Lighting {
     let vec = |c: [f64; 3]| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32);
     let srgb_tint = |rgb: [u8; 3]| vec(rgb.map(|c| srgb_to_linear(f64::from(c) / 255.0)));
     let direction = sun.direction();
-    let dusk = 1.0 - smooth(0.0, 15.0, elevation);
+    // At dusk the shade takes more of the zenith's cool blue: the warm band at the horizon
+    // lights the walls that face it (cp-render's lighting pass), the upper sky most of what
+    // looks up, which still sees the band all around the horizon, the glow below the sun
+    // included.
+    let horizon_mean = mix(sky_horizon, sky_sunset, HORIZON_SUNSET_MEAN * low);
     let sky_light = Lighting::sky_light_from(
-        vec(sky_horizon),
+        vec(horizon_mean),
         vec(sky_zenith),
-        (0.35 + 0.15 * dusk) as f32,
-        (0.6 + 0.25 * dusk) as f32,
+        (0.35 + DUSK_ZENITH_RISE * low) as f32,
+        (0.6 + DUSK_SATURATION_RISE * low) as f32,
     );
     Lighting {
         up: Vec3::Y,

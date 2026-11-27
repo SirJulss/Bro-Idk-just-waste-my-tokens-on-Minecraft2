@@ -1,6 +1,8 @@
 //! Tests of the voxel shading against the real GPU, through the public API only: the per-texel
 //! tint weight of tinted textures (the convention of `cp_proctex::tint_weight`), the
-//! screen-space sun shadows and the ambient obscurance of the lighting pass.
+//! screen-space sun shadows and the ambient obscurance of the lighting pass (also along the
+//! border of the image), and the light of far steps of natural ground from the relief of the
+//! ground map.
 //!
 //! Every test skips with a log line when the machine has no GPU adapter (contract §2.7). The
 //! images are written to `engine/target/render-tests/` for inspection.
@@ -11,6 +13,7 @@ mod png;
 use std::path::PathBuf;
 use std::sync::Once;
 
+use cp_core::det;
 use cp_core::face::Face;
 use cp_core::ids::MaterialId;
 use cp_core::math::{DVec3, IAabb, IVec3, Vec3};
@@ -18,11 +21,12 @@ use cp_core::quad::PackedQuad;
 use cp_render::debug_view::DebugView;
 use cp_render::gpu::{GpuContext, GpuError, GpuOptions};
 use cp_render::headless::{HeadlessTarget, RgbaImage};
+use cp_render::material::variation;
 use cp_render::material::{GpuMaterial, MaterialTable};
 use cp_render::texture::{TextureArray, TextureArrayBuilder, TextureArrayKind};
 use cp_render::voxel::{
-    Camera, ChunkUpload, FrameInput, GridPose, LayerCounts, Lighting, ObjectDesc, VoxelRenderer,
-    VoxelRendererConfig, storage_slot,
+    Camera, ChunkUpload, FrameInput, GridPose, GroundMap, LayerCounts, Lighting, ObjectDesc,
+    VoxelRenderer, VoxelRendererConfig, storage_slot,
 };
 use cp_render::wgpu;
 
@@ -327,5 +331,244 @@ fn a_pillar_shades_the_ground_behind_and_at_its_foot() {
     assert!(
         foot < 0.95 * along,
         "the foot of the pillar is obscured: {foot:.1} against {along:.1}"
+    );
+}
+
+/// The mean luma of the 5 x 5 pixels around the pixel that shows `point`.
+fn luma_around(image: &RgbaImage, camera: &Camera, point: DVec3) -> f64 {
+    let (width, height) = (image.width, image.height);
+    let clip = camera.frame_to_clip(width as f32 / height as f32) * point.extend(1.0);
+    let ndc = clip.truncate() / clip.w;
+    let x = ((ndc.x + 1.0) * 0.5 * f64::from(width)) as i64;
+    let y = ((1.0 - ndc.y) * 0.5 * f64::from(height)) as i64;
+    let mut sum = 0.0;
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let px = (x + dx).clamp(0, i64::from(width) - 1) as u32;
+            let py = (y + dy).clamp(0, i64::from(height) - 1) as u32;
+            sum += luma(image.pixel(px, py));
+        }
+    }
+    sum / 25.0
+}
+
+#[test]
+fn the_ambient_obscurance_draws_no_lighter_band_along_the_border() {
+    let test = "the_ambient_obscurance_draws_no_lighter_band_along_the_border";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    let albedo = texture_array(&gpu, |_, _| [180, 180, 180, 255]);
+    let material = GpuMaterial {
+        average_color: [0.46, 0.46, 0.46],
+        roughness: 1.0,
+        texture_layer: 0,
+        ..GpuMaterial::default()
+    };
+    let mut renderer = renderer(&gpu, material, albedo);
+    // A floor with its top at y = 1 and a wall one cell high and thick along x at z = 14: the
+    // floor along the wall's south face is obscured alike all along it.
+    add_chunk(&mut renderer, |x, y, z| {
+        let board = (0..32).contains(&x) && (0..32).contains(&z);
+        board && (y == 0 || (y == 1 && z == 14))
+    });
+    // Ambient light alone, no fog. The camera has no roll, so the points of the floor at one z
+    // lie in one row of the image at one depth, where the radius of the obscurance is the same
+    // (about 14 pixels).
+    let lighting = Lighting {
+        sun_color: Vec3::ZERO,
+        fog_density: 0.0,
+        ..Lighting::default()
+    };
+    let camera = Camera::look_at(
+        DVec3::new(16.0, 13.0, 23.0),
+        DVec3::new(16.0, 1.0, 15.0),
+        DVec3::Y,
+        60.0_f32.to_radians(),
+    );
+    let image = render(&mut renderer, &gpu, &camera, &lighting, (256, 256));
+    save("obscurance_border.png", &image);
+    // The floor a quarter of a metre in front of the wall: once three pixels from the left
+    // border of its row (x = 7.53 lies on the border), then further inside.
+    let along = |x: f64| luma_around(&image, &camera, DVec3::new(x, 1.0, 15.25));
+    let border = along(7.75);
+    let inner = [along(10.0), along(12.0), along(14.0)];
+    let open = luma_around(&image, &camera, DVec3::new(12.0, 1.0, 18.5));
+    let mean = inner.iter().sum::<f64>() / 3.0;
+    log::info!(
+        "{test}: along the wall at the border {border:.1}, inside {inner:?}, open {open:.1}"
+    );
+    assert!(
+        mean < 0.95 * open,
+        "the floor along the wall is obscured: {mean:.1} against {open:.1} in the open"
+    );
+    assert!(
+        inner
+            .iter()
+            .all(|&value| (value - mean).abs() < 0.03 * mean),
+        "the floor along the wall is obscured alike: {inner:?}"
+    );
+    assert!(
+        (border - mean).abs() < 0.03 * mean,
+        "the floor at the border is as dark as further in: {border:.1} against {mean:.1}"
+    );
+}
+
+#[test]
+fn far_steps_of_natural_ground_take_the_light_of_the_relief() {
+    let test = "far_steps_of_natural_ground_take_the_light_of_the_relief";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    // Grass: natural ground that takes the relief's light in full from a few tens of metres.
+    let material = GpuMaterial {
+        average_color: [0.46, 0.46, 0.46],
+        roughness: 1.0,
+        texture_layer: 0,
+        tint_class: 1,
+        variation: variation::TERRAIN,
+        ..GpuMaterial::default()
+    };
+    // A hillside of natural ground rising towards -z, one metre up every two metres: risers
+    // facing +z one metre high, treads two metres deep; its smoothed normal is (0, 2, 1) / √5.
+    let top = |z: i32| 16 - z / 2;
+    let hillside =
+        |x: i32, y: i32, z: i32| (0..32).contains(&x) && (0..32).contains(&z) && y < top(z);
+    // The sun 35 degrees above the south (+z), which the hillside faces; no fog.
+    let lighting = Lighting {
+        sun_direction: Vec3::new(0.0, 0.574, 0.819),
+        fog_density: 0.0,
+        ..Lighting::default()
+    };
+    // About 70 metres away, from the south and above.
+    let camera = Camera::look_at(
+        DVec3::new(16.0, 40.0, 76.0),
+        DVec3::new(16.0, 8.0, 16.0),
+        DVec3::Y,
+        60.0_f32.to_radians(),
+    );
+    // The riser between z = 15 and 16 and the tread in front of it.
+    let riser = DVec3::new(16.5, f64::from(top(16)) + 0.5, 16.0);
+    let tread = DVec3::new(16.5, f64::from(top(16)), 17.0);
+    let mut lumas = Vec::new();
+    for relief in [false, true] {
+        let albedo = texture_array(&gpu, |_, _| [180, 180, 180, 255]);
+        let mut renderer = renderer(&gpu, material, albedo);
+        add_chunk(&mut renderer, hillside);
+        let map = GroundMap {
+            origin: [-32.0, -32.0],
+            texel_metres: 16.0,
+            size: 6,
+            texels: vec![[128, 0, 0, 255]; 36],
+            relief: if relief {
+                vec![GroundMap::relief_texel([0.0, 2.0, 1.0], 0.0); 36]
+            } else {
+                Vec::new()
+            },
+        };
+        renderer
+            .set_ground_map(&gpu, &map)
+            .expect("set the ground map");
+        let image = render(&mut renderer, &gpu, &camera, &lighting, (512, 512));
+        save(
+            if relief {
+                "relief_steps.png"
+            } else {
+                "relief_steps_none.png"
+            },
+            &image,
+        );
+        let (r, t) = (
+            luma(pixel_at(&image, &camera, riser)),
+            luma(pixel_at(&image, &camera, tread)),
+        );
+        log::info!("{test}: relief {relief}: riser {r:.1}, tread {t:.1}");
+        lumas.push((r, t));
+    }
+    let [(_, level), (riser, tread)] = [lumas[0], lumas[1]];
+    // With the relief the hillside is lit as a slope facing the sun, brighter than the level
+    // ground the far steps were tilted towards without it, and a riser takes the light of its
+    // tread.
+    assert!(
+        tread > 1.04 * level,
+        "a hillside facing the sun is lit as one: {tread:.1} against {level:.1} level"
+    );
+    assert!(
+        (riser - tread).abs() < 0.02 * tread,
+        "a riser and its tread take the same light: {riser:.1} and {tread:.1}"
+    );
+}
+
+#[test]
+fn a_far_step_of_natural_ground_shades_neither_itself_nor_its_foot() {
+    let test = "a_far_step_of_natural_ground_shades_neither_itself_nor_its_foot";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    // Grass: natural ground whose faces take the light of the relief from a few metres on.
+    let material = GpuMaterial {
+        average_color: [0.46, 0.46, 0.46],
+        roughness: 1.0,
+        texture_layer: 0,
+        tint_class: 1,
+        variation: variation::TERRAIN,
+        ..GpuMaterial::default()
+    };
+    // Level ground with its top at y = 8 and a terrace one metre higher towards -z: the riser
+    // between z = 15 and 16 faces +z. The sun stands 50 degrees high behind the step (towards
+    // -z), so that its march from the riser runs into the terrace, and the one from the ground
+    // at the step's foot (0.84 m deep) into the riser; no fog.
+    let top = |z: i32| if z < 16 { 9 } else { 8 };
+    let terrace =
+        |x: i32, y: i32, z: i32| (0..32).contains(&x) && (0..32).contains(&z) && y < top(z);
+    let lighting = Lighting {
+        sun_direction: Vec3::new(0.0, 0.766, -0.643),
+        fog_density: 0.0,
+        ..Lighting::default()
+    };
+    // About fifty metres away, from the side of the riser and a little above it.
+    let camera = Camera::look_at(
+        DVec3::new(16.0, 20.0, 64.0),
+        DVec3::new(16.0, 8.5, 16.0),
+        DVec3::Y,
+        40.0_f32.to_radians(),
+    );
+    let albedo = texture_array(&gpu, |_, _| [180, 180, 180, 255]);
+    let mut renderer = renderer(&gpu, material, albedo);
+    add_chunk(&mut renderer, terrace);
+    // A level land: the relief's normal is up.
+    let map = GroundMap {
+        origin: [-32.0, -32.0],
+        texel_metres: 16.0,
+        size: 6,
+        texels: vec![[128, 0, 0, 255]; 36],
+        relief: vec![GroundMap::relief_texel([0.0, 1.0, 0.0], 0.0); 36],
+    };
+    renderer
+        .set_ground_map(&gpu, &map)
+        .expect("set the ground map");
+    let image = render(&mut renderer, &gpu, &camera, &lighting, (512, 512));
+    save("far_step_self_shadow.png", &image);
+    let at = |x: f64, y: f64, z: f64| luma(pixel_at(&image, &camera, DVec3::new(x, y, z)));
+    // The level ground well in front of the step, the riser, and the ground at its foot inside
+    // the reach of the step's own shadow, each at a few places along the step.
+    let mut tread = 0.0;
+    let mut darkest: f64 = f64::MAX;
+    for x in [12.5, 15.5, 18.5] {
+        tread += at(x, 8.0, 21.5) / 3.0;
+        for (y, z) in [
+            (8.25, 16.0),
+            (8.5, 16.0),
+            (8.75, 16.0),
+            (8.0, 16.3),
+            (8.0, 16.6),
+        ] {
+            darkest = det::min(darkest, at(x, y, z));
+        }
+    }
+    log::info!("{test}: tread {tread:.1}, darkest pixel along the step {darkest:.1}");
+    assert!(
+        darkest >= 0.85 * tread,
+        "a far step draws a dark line: {darkest:.1} against {tread:.1} on its tread"
     );
 }

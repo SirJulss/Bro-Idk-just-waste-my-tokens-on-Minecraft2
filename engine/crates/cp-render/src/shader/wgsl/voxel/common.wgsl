@@ -36,7 +36,7 @@ struct Object {
     reserved: u32,
 }
 
-// The per-frame uniform of every voxel pass (464 bytes).
+// The per-frame uniform of every voxel pass (480 bytes).
 struct Frame {
     render_to_clip: mat4x4<f32>,
     clip_to_render: mat4x4<f32>,
@@ -76,6 +76,9 @@ struct Frame {
     // rgb: the sky's light on a surface facing up, before the ambient intensity; w: the gain
     // of the sky's own brightness (sky, clouds, fog, mirrored sky) against the land's.
     sky_light: vec4<f32>,
+    // The lighting pass's view of the ground map: render-space x and z (m) of its corner, 1
+    // when it carries relief (0 otherwise), zero.
+    ground_view: vec4<f32>,
 }
 
 const LOD_LEVELS: u32 = 21u;
@@ -90,6 +93,15 @@ const CULL_MARGIN: f32 = 1e-4;
 const FADE_FULL: u32 = 255u;
 const OVERLAP_STRETCH_MAX: f32 = 256.0;
 const OVERLAP_SLIDE_MAX_PX: f32 = 0.75;
+
+// The shade of a closed canopy (the ground map's canopy, `canopy` = smoothstep(0.6, 0.95,
+// canopy) times the map's weight, 0 in the open and 1 under a closed canopy): the G-buffer pass
+// stores the openness of a place to the sky, 1 - CANOPY_SHADE * canopy, and the lighting pass
+// takes the canopy back from it. The sky light keeps 1 - CANOPY_SHADE under a closed canopy;
+// the sun, where the screen-space shadow march cannot tell (its march leaves the image, as it
+// does at noon under crowns above the frame), 1 - SUN_CANOPY_SHADE.
+const CANOPY_SHADE: f32 = 0.5;
+const SUN_CANOPY_SHADE: f32 = 0.75;
 
 fn item_level(item: DrawItem) -> u32 {
     return item.lod_flags & 31u;

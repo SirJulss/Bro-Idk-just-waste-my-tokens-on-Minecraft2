@@ -70,7 +70,7 @@ const SPRUCE_WOOD: &str = "#8e6c48";
 const CHERRY_BARK: &str = "#6e4842";
 const CHERRY_WOOD: &str = "#d89a86";
 
-static PRESETS: [Preset; 24] = [
+static PRESETS: [Preset; 25] = [
     preset(
         "oak_log_side",
         "log_side",
@@ -173,8 +173,9 @@ static PRESETS: [Preset; 24] = [
         ],
     ),
     preset("coal_ore", "ore", &[("ore", "#38363e"), ("style", "lumps")]),
-    // Ground cover: turf with flowers, a forest floor and a dry heath. Their grass takes the
-    // tint of the place; flowers, fallen leaves and straw keep their own colour.
+    // Ground cover: turf with flowers, a forest floor, a dry heath and heather. Their grass
+    // takes the tint of the place; flowers, fallen leaves, straw and heather keep their own
+    // colour.
     grass(preset(
         "flowers_grass_top",
         "grass_top",
@@ -195,11 +196,16 @@ static PRESETS: [Preset; 24] = [
         "grass_top",
         &[("style", "straw")],
     )),
+    grass(preset(
+        "heather_grass_top",
+        "grass_top",
+        &[("style", "heather")],
+    )),
 ];
 
 /// Parameter sets for the base game's four tree species (oak, birch, spruce, cherry: bark,
-/// log end, planks, leaves), four ores (copper, tin, iron, coal) and four kinds of ground
-/// cover (`grass_top` with flowers, blossoms, fallen leaves or straw).
+/// log end, planks, leaves), four ores (copper, tin, iron, coal) and five kinds of ground
+/// cover (`grass_top` with flowers, blossoms, fallen leaves, straw or heather).
 ///
 /// ```
 /// use cp_proctex::{generate, presets};

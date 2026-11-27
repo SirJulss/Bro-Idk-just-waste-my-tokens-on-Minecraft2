@@ -18,12 +18,16 @@ struct Material {
     // Tint class: 0 none, 1 grass, 2 foliage, 3 water.
     tint_class: u32,
     // Bits 0-1: how the texture may turn from cell to cell (TURN_*); bit 2: foliage; bit 3:
-    // ground cover (COVER_LAYERS more layers follow the variants); bits 8-11: number of extra
-    // texture layers (variants).
+    // ground cover (COVER_LAYERS more layers follow the variants); bit 4: the texture runs on
+    // along its up axis (variant, mirror image and a vertical offset per column of cells);
+    // bit 5: natural ground (terrain); bit 6: the side of a block whose top has the texture
+    // layer top_layer; bits 8-11: number of extra texture layers (variants).
     variation: u32,
     // First extra texture layer.
     variant_layer: u32,
-    reserved: vec2<u32>,
+    // With VARIATION_TOP_LAYER: the texture layer of the block's top.
+    top_layer: u32,
+    reserved: u32,
 }
 
 const TINT_NONE: u32 = 0u;
@@ -37,10 +41,15 @@ const TURN_AXIAL: u32 = 2u;
 const TURN_UPRIGHT: u32 = 3u;
 const VARIATION_FOLIAGE: u32 = 4u;
 const VARIATION_GROUND_COVER: u32 = 8u;
+const VARIATION_COLUMN: u32 = 16u;
+const VARIATION_TERRAIN: u32 = 32u;
+const VARIATION_TOP_LAYER: u32 = 64u;
 const VARIANT_SHIFT: u32 = 8u;
-// Ground cover layers behind the variants, in this order: flowers, blossoms, litter, straw.
-const COVER_LAYERS: u32 = 4u;
+// Ground cover layers behind the variants, in this order: flowers, blossoms, litter, straw,
+// heather.
+const COVER_LAYERS: u32 = 5u;
 const COVER_FLOWERS: u32 = 1u;
 const COVER_BLOSSOMS: u32 = 2u;
 const COVER_LITTER: u32 = 3u;
 const COVER_STRAW: u32 = 4u;
+const COVER_HEATHER: u32 = 5u;
