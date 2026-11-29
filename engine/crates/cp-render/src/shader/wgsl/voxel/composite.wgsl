@@ -67,7 +67,9 @@ fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
     var encoded = false;
     var lit = false;
     switch frame.mode.x {
-        case DEBUG_VIEW_ALBEDO: {
+        // The Holes view shows the unlit albedo, magenta where a back face shows through
+        // (docs/STREAMING.md §6.10).
+        case DEBUG_VIEW_ALBEDO, DEBUG_VIEW_HOLES: {
             color = textureLoad(albedo_texture, pixel, 0).rgb;
         }
         case DEBUG_VIEW_NORMAL: {
@@ -92,8 +94,9 @@ fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
             encoded = true;
         }
         default: {
-            // Off, LOD level, draw path and chunk bounds show the lit image (the G-buffer pass
-            // replaced the albedo for the LOD and path views).
+            // Off, LOD level, draw path, chunk bounds and the streaming views (fade, residency,
+            // walls, occlusion, LOD lag) show the lit image (the G-buffer pass replaced the
+            // albedo for the views that colour items).
             // The grade of golden hour while the sun stands low (less than about 15 degrees
             // above the horizon, gone a few degrees below it).
             let height = dot(frame.sun_direction.xyz, frame.up.xyz);

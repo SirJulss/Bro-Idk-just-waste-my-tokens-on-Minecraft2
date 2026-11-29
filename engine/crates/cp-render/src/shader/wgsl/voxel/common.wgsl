@@ -5,11 +5,12 @@
 // include this file whatever it binds. cp_render::voxel::cull repeats the culling functions on
 // the CPU operation for operation (draw path B and the direct path).
 
-// One drawable layer of one chunk (64 bytes).
+// One drawable layer of one chunk (64 bytes; docs/STREAMING.md §6.2).
 struct DrawItem {
     // Min corner of the chunk in level-0 voxels of its grid.
     origin: vec3<i32>,
-    // Bits 0-4 LOD level, 5-6 mesh layer, 8-13 wall mask in storage-slot order.
+    // Bits 0-4 LOD level, 5-6 mesh layer, 8-13 wall mask in storage-slot order, 14-16 up mode
+    // (0 legacy +Y, 1-6 face index + 1, 7 per cell).
     lod_flags: u32,
     // Inclusive cell bounds: min x, y, z in bits 0-4, 5-9, 10-14; max x, y, z in 15-29.
     cell_bounds: u32,
@@ -19,8 +20,11 @@ struct DrawItem {
     counts: array<u32, 6>,
     // Index into the object table.
     object: u32,
-    // Dithered cross-fade: coverage in bits 0-7 (255 = every pixel), bit 8 = complement.
+    // The fade (cp_render::voxel::Fade): bits 0-4 start level s0 (0..16), 5 role (0 child, 1
+    // parent), 6-7 ramp (0 static, 1 up, 2 down), 8-15 debug byte (LodLag heat), 16-31 ramp
+    // duration (ms).
     fade: u32,
+    // [0]: ramp start, [1]: the frame clock when the mesh became resident (ms, wrapping).
     reserved: array<u32, 2>,
 }
 
@@ -33,6 +37,7 @@ struct Object {
     flags: u32,
     // Camera position in local space, metres.
     camera_local: vec3<f32>,
+    // The object's lattice centre o (level-0 voxels, every axis) as the bits of an i32.
     reserved: u32,
 }
 
@@ -42,10 +47,13 @@ struct Frame {
     clip_to_render: mat4x4<f32>,
     // xyz direction to the sun, w cosine of its angular radius.
     sun_direction: vec4<f32>,
+    // rgb: sun illuminance; w: opacity of the clouds (1 by default).
     sun_color: vec4<f32>,
     sky_zenith: vec4<f32>,
     sky_horizon: vec4<f32>,
     ground: vec4<f32>,
+    // xyz: the local up direction; w: 1 when path A culls in two phases against the Hi-Z
+    // pyramid this frame.
     up: vec4<f32>,
     // Per tint class: none, grass, foliage, water.
     tints: array<vec4<f32>, 4>,
@@ -56,29 +64,37 @@ struct Frame {
     // Item count, block count, blocks per segment row, draw slots per class.
     cull: vec4<u32>,
     // Scratch offset of the block sums, scratch offset of the segment totals, frame index,
-    // zero.
+    // frame clock (ms) of the fades.
     scratch: vec4<u32>,
-    // Debug view, draw mode (0 A, 1 B, 2 direct), output is sRGB, zero.
+    // Debug view, draw mode (0 A, 1 B, 2 direct), output is sRGB, ground-map mode (0 plane,
+    // 1 faces).
     mode: vec4<u32>,
     // Block texture width and height in texels, focal length in pixels (pixels per metre
     // across the view ray at 1 m depth), edge overlap of the quads in pixels.
     raster: vec4<f32>,
-    // rgb: sky at the horizon below the sun.
+    // rgb: sky at the horizon below the sun; w: the space factor (0 on the ground, 1 in space).
     sky_sunset: vec4<f32>,
     // Fog falloff with height (1/m), camera altitude above the fog's reference level (m),
     // start and end of the fade into the sky (m).
     atmosphere: vec4<f32>,
-    // xyz: camera position in its frame modulo the cloud anchor period (m); w: 1 when the
-    // frame is accumulated by temporal anti-aliasing.
+    // xyz: camera position in its frame modulo the cloud anchor period (m); w: 0 when the
+    // frame is not accumulated by temporal anti-aliasing, otherwise 1 plus the distance the
+    // camera moved since the last frame (m).
     anchor: vec4<f32>,
-    // The ground map: grid x and z (m) of its corner, 1 / extent (1/m), side in texels.
+    // Plane mode: the ground map's grid x and z (m) of its corner, 1 / extent (1/m), side in
+    // texels. Face mode: the half edge R (m), 1 / (size * texel) (1/m), texel (m), side.
     ground_map: vec4<f32>,
     // rgb: the sky's light on a surface facing up, before the ambient intensity; w: the gain
     // of the sky's own brightness (sky, clouds, fog, mirrored sky) against the land's.
     sky_light: vec4<f32>,
     // The lighting pass's view of the ground map: render-space x and z (m) of its corner, 1
-    // when it carries relief (0 otherwise), zero.
+    // when it carries relief (0 otherwise), the uniform dither threshold plus one of the crack
+    // checks (0: the ordered pattern).
     ground_view: vec4<f32>,
+    // A cube body (VoxelRenderer::set_cube_body): xyz the camera's position in the body frame
+    // (m, the render frame's axes), w the distance of the sea level from the centre along a
+    // face axis, R + sea level (m). w = 0: a plane world, heights are measured along `up`.
+    body: vec4<f32>,
 }
 
 const LOD_LEVELS: u32 = 21u;
@@ -86,11 +102,18 @@ const DRAW_CLASSES: u32 = 2u;
 const SEGMENTS: u32 = 42u;
 const SLOTS: u32 = 12u;
 const LAYER_CUTOUT: u32 = 1u;
+const LAYER_FLUID: u32 = 2u;
 const TEXTURED_LEVELS: u32 = 2u;
 const CULL_GROUP: u32 = 256u;
 const COUNTER_QUADS: u32 = 2u;
+const COUNTER_IN_FRUSTUM: u32 = 3u;
+const COUNTER_LATE_DRAWS: u32 = 4u;
+const COUNTER_HIZ_CULLED: u32 = 6u;
+const COUNTER_EARLY_ITEMS: u32 = 7u;
 const CULL_MARGIN: f32 = 1e-4;
-const FADE_FULL: u32 = 255u;
+const FADE_LEVELS: u32 = 16u;
+const UP_LEGACY: u32 = 0u;
+const UP_PER_CELL: u32 = 7u;
 const OVERLAP_STRETCH_MAX: f32 = 256.0;
 const OVERLAP_SLIDE_MAX_PX: f32 = 0.75;
 
@@ -119,10 +142,103 @@ fn item_cell_size(item: DrawItem) -> i32 {
     return 1i << item_level(item);
 }
 
-// 1 for the cutout pipeline (cutout layer and every fading item), 0 for the opaque one.
+// The up mode: 0 legacy (+Y, the E2 shading), 1-6 the face of index mode - 1, 7 per cell.
+fn item_up_mode(item: DrawItem) -> u32 {
+    return (item.lod_flags >> 14u) & 7u;
+}
+
+// The start level of a fade word, 0..16 (larger values count as 16).
+fn fade_start_level(fade: u32) -> u32 {
+    return min(fade & 31u, FADE_LEVELS);
+}
+
+// Whether a fade word is a parent's (keeps the thresholds at or above its level).
+fn fade_is_parent(fade: u32) -> bool {
+    return ((fade >> 5u) & 1u) == 1u;
+}
+
+// The ramp of a fade word: 0 static, 1 up, 2 down (a code of 3 counts as static).
+fn fade_ramp(fade: u32) -> u32 {
+    let ramp = (fade >> 6u) & 3u;
+    return select(ramp, 0u, ramp == 3u);
+}
+
+// The level (0..16) at the frame clock `clock` (ms) of the fade word `fade` whose ramp started
+// at `start` (ms): cp_render::voxel::Fade::level_at, operation for operation.
+fn fade_level_at(fade: u32, start: u32, clock: u32) -> u32 {
+    let s0 = fade_start_level(fade);
+    let ramp = fade_ramp(fade);
+    if ramp == 0u {
+        return s0;
+    }
+    var elapsed = clock - start;
+    if elapsed >= 0x80000000u {
+        elapsed = 0u;
+    }
+    let duration = fade >> 16u;
+    var steps = FADE_LEVELS;
+    if duration > 0u {
+        steps = min(FADE_LEVELS, FADE_LEVELS * min(elapsed, duration) / duration);
+    }
+    if ramp == 1u {
+        return min(FADE_LEVELS, s0 + steps);
+    }
+    return s0 - min(s0, steps);
+}
+
+// Whether a fade of role `parent` at `level` keeps at least one threshold.
+fn fade_keeps_any(parent: bool, level: u32) -> bool {
+    return select((level > 0u), (level < FADE_LEVELS), parent);
+}
+
+// The fade code of a G-buffer pixel (the albedo's alpha in 255ths): FADE_CODE_FULL for an item that keeps every threshold,
+// 1 + level for a fading child, 1 + FADE_CODE_ROLE + level for a fading parent (level 0..16 at
+// the frame clock), 0 without geometry.
+const FADE_CODE_FULL: u32 = 255u;
+const FADE_CODE_ROLE: u32 = 17u;
+
+// The fade code stored in the alpha `alpha`.
+fn fade_code_of(alpha: f32) -> u32 {
+    return u32(clamp(alpha, 0.0, 1.0) * 255.0 + 0.5);
+}
+
+// Whether a fade code is a fading item's.
+fn fade_code_fading(code: u32) -> bool {
+    return code >= 1u && code <= 2u * FADE_CODE_ROLE;
+}
+
+// Whether a fading item's code is a parent's.
+fn fade_code_parent(code: u32) -> bool {
+    return code > FADE_CODE_ROLE;
+}
+
+// The fade level (0..16) of a fading item's code.
+fn fade_code_level(code: u32) -> u32 {
+    return (code - 1u) % FADE_CODE_ROLE;
+}
+
+// Whether a fade word is full: static and keeping every threshold.
+fn fade_is_full(fade: u32) -> bool {
+    let level = fade_start_level(fade);
+    let keeps_all = select(level == FADE_LEVELS, level == 0u, fade_is_parent(fade));
+    return fade_ramp(fade) == 0u && keeps_all;
+}
+
+// The level of the item's fade at the frame clock `clock` (ms).
+fn item_fade_level(item: DrawItem, clock: u32) -> u32 {
+    return fade_level_at(item.fade, item.reserved[0], clock);
+}
+
+// Whether the item keeps at least one dither threshold at the frame clock: items that keep
+// none are culled (docs/STREAMING.md §6.4).
+fn item_keeps_any(item: DrawItem, clock: u32) -> bool {
+    return fade_keeps_any(fade_is_parent(item.fade), item_fade_level(item, clock));
+}
+
+// 1 for the cutout pipeline (cutout layer, and every item that is not full: a ramp or a static
+// level that does not keep every threshold), 0 for the opaque one.
 fn item_class(item: DrawItem) -> u32 {
-    let fading = (item.fade & 255u) != FADE_FULL;
-    return select(0u, 1u, item_layer(item) == LAYER_CUTOUT || fading);
+    return select(0u, 1u, item_layer(item) == LAYER_CUTOUT || !fade_is_full(item.fade));
 }
 
 fn item_segment(item: DrawItem) -> u32 {
@@ -208,9 +324,11 @@ fn faces_camera(face_slot: u32, bounds: LocalBounds, cell_size: f32, eye: vec3<f
 }
 
 // x: slots that hold quads facing the camera, of an item in the frustum (and, for wall slots,
-// with the face in the wall mask); y: slots that hold quads at all. Items of the cutout layer
-// are drawn from both sides (foliage), so all their slots count as facing the camera.
-fn slot_masks(item: DrawItem, object: Object) -> vec2<u32> {
+// with the face in the wall mask); y: slots that hold quads at all; z: 1 when the item's box
+// meets the frustum. Items of the cutout layer are drawn from both sides (foliage), so all
+// their slots count as facing the camera; with `two_sided_all` (the Holes view) every item's
+// do.
+fn slot_masks(item: DrawItem, object: Object, two_sided_all: bool) -> vec3<u32> {
     var nonempty = 0u;
     for (var slot = 0u; slot < SLOTS; slot += 1u) {
         if slot_quads(item.counts, slot) > 0u {
@@ -219,11 +337,11 @@ fn slot_masks(item: DrawItem, object: Object) -> vec2<u32> {
     }
     let bounds = item_bounds(item, object.anchor);
     if !bounds_in_frustum(object.local_to_clip, bounds) {
-        return vec2<u32>(0u, nonempty);
+        return vec3<u32>(0u, nonempty, 0u);
     }
     let cell_size = f32(item_cell_size(item));
     let walls = item_walls(item);
-    let two_sided = item_layer(item) == LAYER_CUTOUT;
+    let two_sided = item_layer(item) == LAYER_CUTOUT || two_sided_all;
     var visible = 0u;
     for (var slot = 0u; slot < SLOTS; slot += 1u) {
         let face_slot = slot % 6u;
@@ -234,7 +352,7 @@ fn slot_masks(item: DrawItem, object: Object) -> vec2<u32> {
             visible |= 1u << slot;
         }
     }
-    return vec2<u32>(visible, nonempty);
+    return vec3<u32>(visible, nonempty, 1u);
 }
 
 // Draws of an item: maximal runs of visible slots that no non-empty invisible slot interrupts

@@ -71,9 +71,15 @@ fn faces_camera(face_slot: usize, bounds: &LocalBounds, cell_size: f32, eye: Vec
     }
 }
 
-/// WGSL `slot_masks`: `(visible, nonempty)` bit masks over the twelve range slots. Items of the
-/// cutout layer are drawn from both sides, so every slot of theirs counts as facing the camera.
-pub(crate) fn slot_masks(item: &GpuDrawItem, object: &GpuObject) -> (u32, u32) {
+/// WGSL `slot_masks`: `(visible, nonempty)` bit masks over the twelve range slots and whether
+/// the item's box meets the frustum. Items of the cutout layer are drawn from both sides, so
+/// every slot of theirs counts as facing the camera; with `two_sided_all` (the Holes view)
+/// every item's slots do.
+pub(crate) fn slot_masks(
+    item: &GpuDrawItem,
+    object: &GpuObject,
+    two_sided_all: bool,
+) -> (u32, u32, bool) {
     let mut nonempty = 0;
     for slot in 0..RANGES_PER_LAYER {
         if item.slot_count(slot) > 0 {
@@ -83,12 +89,12 @@ pub(crate) fn slot_masks(item: &GpuDrawItem, object: &GpuObject) -> (u32, u32) {
     let bounds = item_bounds(item, object.anchor);
     let local_to_clip = Mat4::from_cols_array_2d(&object.local_to_clip);
     if !bounds_in_frustum(&local_to_clip, &bounds) {
-        return (0, nonempty);
+        return (0, nonempty, false);
     }
     let cell_size = item.cell_size() as f32;
     let walls = u32::from(item.walls().bits());
     let eye = Vec3::from_array(object.camera_local);
-    let two_sided = item.layer_index() == MeshLayer::Cutout as u32;
+    let two_sided = item.layer_index() == MeshLayer::Cutout as u32 || two_sided_all;
     let mut visible = 0;
     for slot in 0..RANGES_PER_LAYER {
         let face_slot = slot % 6;
@@ -99,7 +105,7 @@ pub(crate) fn slot_masks(item: &GpuDrawItem, object: &GpuObject) -> (u32, u32) {
             visible |= 1 << slot;
         }
     }
-    (visible, nonempty)
+    (visible, nonempty, true)
 }
 
 /// WGSL `count_runs`: the draws of an item.
@@ -154,6 +160,15 @@ pub(crate) fn for_each_run(item: &GpuDrawItem, visible: u32, mut emit: impl FnMu
     }
 }
 
+/// What the cull of one frame needs besides the items and objects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CullParams {
+    /// The frame clock (ms) at which the fades are evaluated.
+    pub(crate) clock_ms: u32,
+    /// Every item counts as two-sided (the Holes view).
+    pub(crate) two_sided_all: bool,
+}
+
 /// The compacted draws of one frame, as path A writes them to the GPU: per draw class the
 /// indirect arguments and the buckets `(draw item, first quad)` of its slots. The draw at
 /// position `k` of class `c` uses draw slot `c * class_capacity + k` as `first_instance`.
@@ -163,29 +178,54 @@ pub(crate) struct DrawList {
     pub(crate) buckets: [Vec<[u32; 2]>; DRAW_CLASSES as usize],
     /// Quads in the visible ranges.
     pub(crate) visible_quads: u64,
+    /// Items whose box meets the frustum and that keep a dither threshold.
+    pub(crate) in_frustum_items: u32,
+    /// Items with at least one draw.
+    pub(crate) drawn_items: u32,
     /// Per item: visible mask, draws, segment.
     states: Vec<(u32, u32, u32)>,
 }
 
 impl DrawList {
-    /// Culls `items` against `objects` (indexed by `item.object`) and compacts the draws.
-    /// Items whose object is missing draw nothing.
+    /// [`Self::build_with`] at frame clock 0, without the Holes view.
+    #[cfg(test)]
     pub(crate) fn build(
         &mut self,
         items: &[GpuDrawItem],
         objects: &[GpuObject],
         class_capacity: u32,
     ) {
+        self.build_with(items, objects, class_capacity, CullParams::default());
+    }
+
+    /// Culls `items` against `objects` (indexed by `item.object`) and compacts the draws.
+    /// Items whose object is missing, and items that keep no dither threshold at the frame
+    /// clock, draw nothing.
+    pub(crate) fn build_with(
+        &mut self,
+        items: &[GpuDrawItem],
+        objects: &[GpuObject],
+        class_capacity: u32,
+        params: CullParams,
+    ) {
         self.visible_quads = 0;
+        self.in_frustum_items = 0;
+        self.drawn_items = 0;
         self.states.clear();
         let mut segment_draws = [0_u32; SEGMENTS as usize];
         for item in items {
-            let state = match objects.get(item.object as usize) {
+            let object = objects
+                .get(item.object as usize)
+                .filter(|_| item.fade().keeps_any(params.clock_ms));
+            let state = match object {
                 Some(object) => {
-                    let (visible, nonempty) = slot_masks(item, object);
+                    let (visible, nonempty, in_frustum) =
+                        slot_masks(item, object, params.two_sided_all);
                     let draws = count_runs(visible, nonempty);
+                    self.in_frustum_items += u32::from(in_frustum);
                     if draws > 0 {
                         self.visible_quads += u64::from(visible_quads(item, visible));
+                        self.drawn_items += 1;
                     }
                     (visible, draws, item.segment())
                 }
@@ -250,7 +290,8 @@ mod tests {
     use super::*;
     use crate::voxel::camera::{Camera, FrameCamera, GridPose, compose_object};
     use crate::voxel::layout::{
-        FACE_STORAGE_ORDER, Fade, GpuDrawItem, MAX_ITEM_DRAWS, MeshLayer, WallMask,
+        FACE_STORAGE_ORDER, Fade, FadeRamp, FadeRole, GpuDrawItem, MAX_ITEM_DRAWS, MeshLayer,
+        WallMask,
     };
 
     /// A small xorshift generator; the tests need varied but repeatable data.
@@ -310,7 +351,7 @@ mod tests {
             quad_base: random.below(1 << 20) as u32,
             counts,
             object,
-            fade: fade.pack(),
+            fade: fade.pack()[0],
             reserved: [0; 2],
         }
     }
@@ -395,7 +436,7 @@ mod tests {
             let object = test_object(eye, target);
             for _ in 0..200 {
                 let item = random_item(&mut random, 0);
-                let (visible, nonempty) = slot_masks(&item, &object);
+                let (visible, nonempty, _) = slot_masks(&item, &object, false);
                 let bounds = item_bounds(&item, object.anchor);
                 // Nonempty: exactly the slots with quads.
                 for slot in 0..RANGES_PER_LAYER {
@@ -502,7 +543,7 @@ mod tests {
         let mut expected: Vec<(u32, u32, usize, u32, u32)> = Vec::new();
         let mut quads = 0_u64;
         for (index, item) in items.iter().enumerate() {
-            let (visible, _) = slot_masks(item, &object);
+            let (visible, _, _) = slot_masks(item, &object, false);
             for_each_run(item, visible, |first, count| {
                 expected.push((
                     item.draw_class(),
@@ -543,6 +584,68 @@ mod tests {
         // A missing object makes its items invisible instead of panicking.
         list.build(&items, &[], capacity);
         assert_eq!(list.draws(0) + list.draws(1), 0);
+    }
+
+    #[test]
+    fn items_that_keep_no_threshold_draw_nothing() {
+        let object = test_object(DVec3::new(0.5, 40.25, 0.75), DVec3::new(10.0, 0.0, -30.0));
+        let mut random = Random(99);
+        let mut items: Vec<GpuDrawItem> = (0..500).map(|_| random_item(&mut random, 0)).collect();
+        for item in &mut items {
+            item.fade = Fade::FULL.pack()[0];
+        }
+        let capacity = MAX_ITEM_DRAWS * items.len() as u32;
+        let mut list = DrawList::default();
+        list.build(&items, &[object], capacity);
+        let draws = list.draws(0) + list.draws(1);
+        let quads = list.visible_quads;
+        assert!(draws > 0 && list.in_frustum_items > 0);
+        assert!(list.drawn_items <= list.in_frustum_items);
+        // Hidden: nothing is drawn or counted.
+        for item in &mut items {
+            item.fade = Fade::HIDDEN.pack()[0];
+        }
+        list.build(&items, &[object], capacity);
+        assert_eq!(list.draws(0) + list.draws(1), 0);
+        assert_eq!((list.in_frustum_items, list.visible_quads), (0, 0));
+        // A child ramping up from 0 from clock 1000 keeps nothing at its start and everything
+        // a step later; a parent ramping down from 16 the same.
+        for role in [FadeRole::Child, FadeRole::Parent] {
+            let (ramp, level) = match role {
+                FadeRole::Child => (FadeRamp::Up, 0),
+                FadeRole::Parent => (FadeRamp::Down, 16),
+            };
+            let [word, start] = Fade::ramp(role, ramp, level, 1000, 160).pack();
+            for item in &mut items {
+                (item.fade, item.reserved[0]) = (word, start);
+            }
+            for (clock, expected) in [(1000, 0), (1009, 0), (1010, draws), (5000, draws)] {
+                let params = CullParams {
+                    clock_ms: clock,
+                    two_sided_all: false,
+                };
+                list.build_with(&items, &[object], capacity, params);
+                assert_eq!(
+                    list.draws(0) + list.draws(1),
+                    expected,
+                    "{role:?} at {clock}"
+                );
+                if expected > 0 {
+                    assert_eq!(list.visible_quads, quads);
+                    assert_eq!(list.draws(0), 0, "ramps are drawn by the cutout pipeline");
+                }
+            }
+        }
+        // The Holes view counts every slot as facing the camera.
+        for item in &mut items {
+            (item.fade, item.reserved[0]) = (Fade::FULL.pack()[0], 0);
+        }
+        let holes = CullParams {
+            clock_ms: 0,
+            two_sided_all: true,
+        };
+        list.build_with(&items, &[object], capacity, holes);
+        assert!(list.visible_quads > quads);
     }
 
     #[test]

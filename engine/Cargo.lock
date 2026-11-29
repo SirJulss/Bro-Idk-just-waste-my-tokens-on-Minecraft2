@@ -427,6 +427,7 @@ dependencies = [
  "cp-core",
  "cp-jobs",
  "cp-mesh",
+ "cp-save",
  "cp-voxel",
  "cp-worldgen",
  "crossbeam-channel",
@@ -461,6 +462,7 @@ version = "0.1.0"
 dependencies = [
  "cp-core",
  "cp-jobs",
+ "cp-mesh",
  "cp-voxel",
  "log",
  "serde",

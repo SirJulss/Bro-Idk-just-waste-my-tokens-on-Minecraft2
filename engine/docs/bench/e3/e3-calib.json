@@ -1,0 +1,701 @@
+{
+  "schema": 1,
+  "tool": "cpe bench",
+  "scene": "calib",
+  "build": "release",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "frames_per_sub_scene": 300,
+  "warm_up_frames": 30,
+  "method": "every frame is rendered alone (the CPU waits for the GPU after each frame); GPU times are timestamp queries per pass; statistics are mean and nearest-rank percentiles over the measured frames",
+  "sub_scenes": [
+    {
+      "name": "triangles_1m",
+      "description": "4,000 chunks / 4 M quads resident, 1.0 M visible triangles in 500 draws",
+      "draw_path": "a",
+      "chunks": 4000,
+      "draw_items": 4000,
+      "triangles": {
+        "count": 300,
+        "mean": 1000000,
+        "p50": 1000000,
+        "p95": 1000000,
+        "p99": 1000000,
+        "min": 1000000,
+        "max": 1000000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 500,
+        "p50": 500,
+        "p95": 500,
+        "p99": 500,
+        "min": 500,
+        "max": 500
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.123168853,
+          "p50": 0.121856,
+          "p95": 0.129024,
+          "p99": 0.14336,
+          "min": 0.120832,
+          "max": 0.14336
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.035009707,
+          "p50": 0.034816,
+          "p95": 0.036576,
+          "p99": 0.039072,
+          "min": 0.03392,
+          "max": 0.039616
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 1.36301472,
+          "p50": 1.35168,
+          "p95": 1.424384,
+          "p99": 1.567744,
+          "min": 1.332224,
+          "max": 1.61792
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 2.23702016,
+          "p50": 2.221056,
+          "p95": 2.330624,
+          "p99": 2.547712,
+          "min": 2.18112,
+          "max": 2.566144
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.3651632,
+          "p50": 0.362496,
+          "p95": 0.380928,
+          "p99": 0.416768,
+          "min": 0.3584,
+          "max": 0.41984
+        },
+        "total": {
+          "count": 300,
+          "mean": 4.12337664,
+          "p50": 4.092864,
+          "p95": 4.297568,
+          "p99": 4.713568,
+          "min": 4.038016,
+          "max": 4.739264
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.084758333,
+        "p50": 0.0691,
+        "p95": 0.1239,
+        "p99": 0.1784,
+        "min": 0.0552,
+        "max": 0.2639
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 1000000,
+      "expected_draws": 500,
+      "resident_chunks": 4000,
+      "resident_quads": 4000000
+    },
+    {
+      "name": "triangles_2m",
+      "description": "4,000 chunks / 4 M quads resident, 2.0 M visible triangles in 1,000 draws",
+      "draw_path": "a",
+      "chunks": 4000,
+      "draw_items": 4000,
+      "triangles": {
+        "count": 300,
+        "mean": 2000000,
+        "p50": 2000000,
+        "p95": 2000000,
+        "p99": 2000000,
+        "min": 2000000,
+        "max": 2000000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 1000,
+        "p50": 1000,
+        "p95": 1000,
+        "p99": 1000,
+        "min": 1000,
+        "max": 1000
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.122220267,
+          "p50": 0.121856,
+          "p95": 0.12288,
+          "p99": 0.12288,
+          "min": 0.121856,
+          "max": 0.12384
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.03485376,
+          "p50": 0.034848,
+          "p95": 0.035328,
+          "p99": 0.035456,
+          "min": 0.034272,
+          "max": 0.035552
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 1.832427307,
+          "p50": 1.831936,
+          "p95": 1.840128,
+          "p99": 1.8432,
+          "min": 1.81648,
+          "max": 1.847296
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 2.10567168,
+          "p50": 2.105344,
+          "p95": 2.11968,
+          "p99": 2.1248,
+          "min": 2.089984,
+          "max": 2.127872
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.364391573,
+          "p50": 0.362496,
+          "p95": 0.36352,
+          "p99": 0.364544,
+          "min": 0.360448,
+          "max": 0.733184
+        },
+        "total": {
+          "count": 300,
+          "mean": 4.459564587,
+          "p50": 4.457632,
+          "p95": 4.475072,
+          "p99": 4.480128,
+          "min": 4.438688,
+          "max": 4.830144
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.089732667,
+        "p50": 0.0724,
+        "p95": 0.124,
+        "p99": 0.2228,
+        "min": 0.0563,
+        "max": 0.2398
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 2000000,
+      "expected_draws": 1000,
+      "resident_chunks": 4000,
+      "resident_quads": 4000000
+    },
+    {
+      "name": "draws_5k",
+      "description": "1.0 M visible triangles in 5,000 indirect draws",
+      "draw_path": "a",
+      "chunks": 5000,
+      "draw_items": 5000,
+      "triangles": {
+        "count": 300,
+        "mean": 1000000,
+        "p50": 1000000,
+        "p95": 1000000,
+        "p99": 1000000,
+        "min": 1000000,
+        "max": 1000000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 5000,
+        "p50": 5000,
+        "p95": 5000,
+        "p99": 5000,
+        "min": 5000,
+        "max": 5000
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.122217173,
+          "p50": 0.121856,
+          "p95": 0.12288,
+          "p99": 0.12288,
+          "min": 0.121856,
+          "max": 0.123712
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.036000427,
+          "p50": 0.036,
+          "p95": 0.036576,
+          "p99": 0.036704,
+          "min": 0.035264,
+          "max": 0.036864
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 1.357491733,
+          "p50": 1.3568,
+          "p95": 1.362944,
+          "p99": 1.366016,
+          "min": 1.344512,
+          "max": 1.598432
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 1.721207467,
+          "p50": 1.721344,
+          "p95": 1.732608,
+          "p99": 1.739776,
+          "min": 1.698816,
+          "max": 1.965056
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.362007147,
+          "p50": 0.362496,
+          "p95": 0.36352,
+          "p99": 0.36352,
+          "min": 0.360448,
+          "max": 0.364544
+        },
+        "total": {
+          "count": 300,
+          "mean": 3.598923947,
+          "p50": 3.59728,
+          "p95": 3.610752,
+          "p99": 3.61712,
+          "min": 3.573184,
+          "max": 4.08544
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.082323,
+        "p50": 0.0691,
+        "p95": 0.1237,
+        "p99": 0.1262,
+        "min": 0.056,
+        "max": 0.2302
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 1000000,
+      "expected_draws": 5000,
+      "resident_chunks": 5000,
+      "resident_quads": 500000
+    },
+    {
+      "name": "draws_20k",
+      "description": "1.0 M visible triangles in 20,000 indirect draws",
+      "draw_path": "a",
+      "chunks": 20000,
+      "draw_items": 20000,
+      "triangles": {
+        "count": 300,
+        "mean": 1000000,
+        "p50": 1000000,
+        "p95": 1000000,
+        "p99": 1000000,
+        "min": 1000000,
+        "max": 1000000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 20000,
+        "p50": 20000,
+        "p95": 20000,
+        "p99": 20000,
+        "min": 20000,
+        "max": 20000
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.12347008,
+          "p50": 0.12288,
+          "p95": 0.123904,
+          "p99": 0.123904,
+          "min": 0.121856,
+          "max": 0.350208
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.051544747,
+          "p50": 0.051552,
+          "p95": 0.052128,
+          "p99": 0.052288,
+          "min": 0.050624,
+          "max": 0.052544
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 1.52342592,
+          "p50": 1.523712,
+          "p95": 1.531904,
+          "p99": 1.534976,
+          "min": 1.509312,
+          "max": 1.540096
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 1.664259413,
+          "p50": 1.662976,
+          "p95": 1.675264,
+          "p99": 1.683456,
+          "min": 1.64864,
+          "max": 1.856512
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.363029973,
+          "p50": 0.362496,
+          "p95": 0.364544,
+          "p99": 0.365568,
+          "min": 0.360448,
+          "max": 0.365568
+        },
+        "total": {
+          "count": 300,
+          "mean": 3.725730133,
+          "p50": 3.723104,
+          "p95": 3.741664,
+          "p99": 3.754144,
+          "min": 3.697664,
+          "max": 4.141984
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.088649333,
+        "p50": 0.0712,
+        "p95": 0.1259,
+        "p99": 0.2304,
+        "min": 0.0579,
+        "max": 0.253
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 1000000,
+      "expected_draws": 20000,
+      "resident_chunks": 20000,
+      "resident_quads": 500000
+    },
+    {
+      "name": "baseline_1",
+      "description": "one one-quad draw: the fixed cost of the G-buffer pass",
+      "draw_path": "a",
+      "chunks": 1,
+      "draw_items": 1,
+      "triangles": {
+        "count": 300,
+        "mean": 2,
+        "p50": 2,
+        "p95": 2,
+        "p99": 2,
+        "min": 2,
+        "max": 2
+      },
+      "draws": {
+        "count": 300,
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "min": 1,
+        "max": 1
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.12284032,
+          "p50": 0.12288,
+          "p95": 0.123904,
+          "p99": 0.123904,
+          "min": 0.121856,
+          "max": 0.123904
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.0246128,
+          "p50": 0.02464,
+          "p95": 0.02512,
+          "p99": 0.025216,
+          "min": 0.023936,
+          "max": 0.025312
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 0.03646272,
+          "p50": 0.036832,
+          "p95": 0.036864,
+          "p99": 0.037792,
+          "min": 0.035744,
+          "max": 0.037888
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 0.721097387,
+          "p50": 0.719872,
+          "p95": 0.73216,
+          "p99": 0.734208,
+          "min": 0.705536,
+          "max": 0.739328
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.44437472,
+          "p50": 0.443392,
+          "p95": 0.44544,
+          "p99": 0.447488,
+          "min": 0.438272,
+          "max": 0.635904
+        },
+        "total": {
+          "count": 300,
+          "mean": 1.349387947,
+          "p50": 1.347424,
+          "p95": 1.359584,
+          "p99": 1.36544,
+          "min": 1.331456,
+          "max": 1.541408
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.069991333,
+        "p50": 0.0587,
+        "p95": 0.1231,
+        "p99": 0.1254,
+        "min": 0.054,
+        "max": 0.1294
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 2,
+      "expected_draws": 1,
+      "resident_chunks": 1,
+      "resident_quads": 1
+    },
+    {
+      "name": "quads_5k",
+      "description": "5,000 one-quad draws: cost per draw",
+      "draw_path": "a",
+      "chunks": 5000,
+      "draw_items": 5000,
+      "triangles": {
+        "count": 300,
+        "mean": 10000,
+        "p50": 10000,
+        "p95": 10000,
+        "p99": 10000,
+        "min": 10000,
+        "max": 10000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 5000,
+        "p50": 5000,
+        "p95": 5000,
+        "p99": 5000,
+        "min": 5000,
+        "max": 5000
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.123015147,
+          "p50": 0.12288,
+          "p95": 0.123904,
+          "p99": 0.123904,
+          "min": 0.121856,
+          "max": 0.123904
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.035989547,
+          "p50": 0.036,
+          "p95": 0.036512,
+          "p99": 0.036608,
+          "min": 0.035296,
+          "max": 0.036704
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 0.26258272,
+          "p50": 0.262144,
+          "p95": 0.26624,
+          "p99": 0.2672,
+          "min": 0.258048,
+          "max": 0.26816
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 1.533494613,
+          "p50": 1.532928,
+          "p95": 1.544192,
+          "p99": 1.549312,
+          "min": 1.516544,
+          "max": 1.718272
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.540210347,
+          "p50": 0.540672,
+          "p95": 0.543744,
+          "p99": 0.544768,
+          "min": 0.533504,
+          "max": 0.544768
+        },
+        "total": {
+          "count": 300,
+          "mean": 2.495292373,
+          "p50": 2.494432,
+          "p95": 2.506688,
+          "p99": 2.511744,
+          "min": 2.475488,
+          "max": 2.679968
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.077157,
+        "p50": 0.0626,
+        "p95": 0.124,
+        "p99": 0.1812,
+        "min": 0.0555,
+        "max": 0.2426
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 10000,
+      "expected_draws": 5000,
+      "resident_chunks": 5000,
+      "resident_quads": 5000,
+      "ns_per_draw": 45.233046609,
+      "ns_per_draw_method": "(G-buffer mean - one-draw baseline mean) / (draws - 1)"
+    },
+    {
+      "name": "quads_20k",
+      "description": "20,000 one-quad draws: cost per draw",
+      "draw_path": "a",
+      "chunks": 20000,
+      "draw_items": 20000,
+      "triangles": {
+        "count": 300,
+        "mean": 40000,
+        "p50": 40000,
+        "p95": 40000,
+        "p99": 40000,
+        "min": 40000,
+        "max": 40000
+      },
+      "draws": {
+        "count": 300,
+        "mean": 20000,
+        "p50": 20000,
+        "p95": 20000,
+        "p99": 20000,
+        "min": 20000,
+        "max": 20000
+      },
+      "gpu_ms": {
+        "composite": {
+          "count": 300,
+          "mean": 0.123104427,
+          "p50": 0.12288,
+          "p95": 0.123904,
+          "p99": 0.123904,
+          "min": 0.12288,
+          "max": 0.123904
+        },
+        "cull": {
+          "count": 300,
+          "mean": 0.051564267,
+          "p50": 0.051552,
+          "p95": 0.052128,
+          "p99": 0.052384,
+          "min": 0.050752,
+          "max": 0.052864
+        },
+        "gbuffer": {
+          "count": 300,
+          "mean": 0.45713824,
+          "p50": 0.457728,
+          "p95": 0.464896,
+          "p99": 0.466944,
+          "min": 0.443392,
+          "max": 0.47104
+        },
+        "lighting": {
+          "count": 300,
+          "mean": 1.55784192,
+          "p50": 1.557504,
+          "p95": 1.567744,
+          "p99": 1.57184,
+          "min": 1.543168,
+          "max": 1.575936
+        },
+        "taa": {
+          "count": 300,
+          "mean": 0.43828448,
+          "p50": 0.438272,
+          "p95": 0.442368,
+          "p99": 0.443392,
+          "min": 0.428032,
+          "max": 0.44544
+        },
+        "total": {
+          "count": 300,
+          "mean": 2.627933333,
+          "p50": 2.627872,
+          "p95": 2.641344,
+          "p99": 2.645376,
+          "min": 2.60368,
+          "max": 2.652544
+        }
+      },
+      "cpu_frame_ms": {
+        "count": 300,
+        "mean": 0.085878667,
+        "p50": 0.0644,
+        "p95": 0.124,
+        "p99": 0.2352,
+        "min": 0.0565,
+        "max": 2.239
+      },
+      "cpu_cull_ms": null,
+      "frames_without_timings": 0,
+      "expected_triangles": 40000,
+      "expected_draws": 20000,
+      "resident_chunks": 20000,
+      "resident_quads": 20000,
+      "ns_per_draw": 21.034827741,
+      "ns_per_draw_method": "(G-buffer mean - one-draw baseline mean) / (draws - 1)"
+    }
+  ],
+  "startup": []
+}

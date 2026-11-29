@@ -103,6 +103,11 @@ pub const EDGE_OVERLAP_PX: f32 = 0.05;
 /// surface at the baseline's snapping; the corners of such slivers slide along their edges by
 /// up to this many overlaps on screen, inside a wedge at most two overlaps wide. The bound
 /// keeps the corners of edge-on quads from travelling far along their plane.
+///
+/// Moved corners leave their item's cell box and come up to √2 times that distance (about
+/// 1.9 % of their depth at 1080p and 60°) nearer to the eye; the Hi-Z box test brings the box's
+/// nearest depth that much nearer (`hiz_occluded`, `voxel/cull.wgsl`), so that it culls no item
+/// whose moved edges would show.
 pub const OVERLAP_STRETCH_MAX: f32 = 256.0;
 
 /// Most a corner may slide along an edge of its quad on screen, in pixels, whatever the
@@ -116,12 +121,31 @@ pub const OVERLAP_STRETCH_MAX: f32 = 256.0;
 /// bound costs nothing where cracks occur.
 pub const OVERLAP_SLIDE_MAX_PX: f32 = 0.75;
 
-/// Words of the counter buffer: draws of class 0 and class 1 (the count buffer of path A),
-/// quads in visible ranges, and one reserved word.
-pub const COUNTER_WORDS: usize = 4;
+/// Words of the counter buffer of path A (docs/STREAMING.md §6.2): `[0]`, `[1]` draws of
+/// class 0 and 1 in the early phase (the count buffer of its indirect draws), `[2]` quads in
+/// visible ranges of both phases, `[3]` in-frustum items that keep a dither threshold, `[4]`,
+/// `[5]` draws of class 0 and 1 in the late phase (Hi-Z), `[6]` items the Hi-Z test culled,
+/// `[7]` items drawn in the early phase.
+pub const COUNTER_WORDS: usize = 8;
 
 /// Index of the visible-quads counter in the counter buffer.
 pub const COUNTER_QUADS: usize = 2;
+
+/// Index of the in-frustum item counter in the counter buffer.
+pub const COUNTER_IN_FRUSTUM: usize = 3;
+
+/// Index of the first late-phase draw counter (class 0; class 1 follows).
+pub const COUNTER_LATE_DRAWS: usize = 4;
+
+/// Index of the counter of items the Hi-Z test culled.
+pub const COUNTER_HIZ_CULLED: usize = 6;
+
+/// Index of the counter of items drawn in the early phase.
+pub const COUNTER_EARLY_ITEMS: usize = 7;
+
+/// Dither thresholds of a fade: the 16 values of the 4 × 4 Bayer matrix, `0..16`
+/// (docs/STREAMING.md §6.3). A fade level counts thresholds, `0..=FADE_LEVELS`.
+pub const FADE_LEVELS: u8 = 16;
 
 /// One of the mesh layers of a chunk (contract §5.2). The discriminant is the storage order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -159,9 +183,9 @@ impl MeshLayer {
     }
 }
 
-/// The faces of a chunk whose wall ranges are drawn (contract §5.3): the faces towards a
-/// neighbour of another LOD level, or between an edited and an unedited chunk of the same
-/// level. Bit `k` is face `FACE_STORAGE_ORDER[k]`.
+/// The faces of a chunk whose wall ranges are drawn (contract §5.3, docs/STREAMING.md §5.3):
+/// the faces towards a node of another LOD level that is not opaque. Bit `k` is face
+/// `FACE_STORAGE_ORDER[k]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WallMask(u8);
 
@@ -213,17 +237,53 @@ impl WallMask {
     }
 }
 
-/// The dithered cross-fade of an item (contract §6 `cp-stream`): a chunk that appears covers
-/// `coverage` of its pixels with an ordered-dither pattern that rotates every frame; the chunk
-/// it replaces draws the complement pattern with the remaining coverage, so the two together
-/// cover every pixel exactly once.
+/// Which side of a fading family an item is on (docs/STREAMING.md §6.3). A child keeps the
+/// dither thresholds below its level, a parent those at or above it: a child and a parent
+/// with the same level, or the same ramp, keep every threshold exactly once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FadeRole {
+    /// Keeps the thresholds `b < level` (the chunks that appear in a split; every item that
+    /// does not fade).
+    #[default]
+    Child = 0,
+    /// Keeps the thresholds `b >= level` (the chunk that is replaced in a split).
+    Parent = 1,
+}
+
+/// The direction of a GPU-timed ramp of a fade level (docs/STREAMING.md §6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FadeRamp {
+    /// The level rises from its start level towards [`FADE_LEVELS`].
+    Up = 1,
+    /// The level falls from its start level towards 0.
+    Down = 2,
+}
+
+/// The dithered fade of an item (docs/STREAMING.md §6.3): an integer level `0..=16` of the 16
+/// thresholds of the dither pattern, either static or ramping with the frame clock on the GPU
+/// (2 CPU writes per member and transition instead of a write per frame), and a
+/// [`FadeRole`] that says which thresholds the level keeps.
 ///
-/// Fading items are drawn by the cutout pipeline (draw class 1), which has the `discard` the
-/// dither needs; fully covered items keep the early depth test of the opaque pipeline.
+/// The level at frame clock `T` (milliseconds, [`VoxelRenderer::set_clock_ms`]): static →
+/// the start level `s0`; a ramp → `elapsed = T − start` (wrapping; values ≥ 2^31 count as 0),
+/// `steps = min(16, ⌊16 · min(elapsed, duration) / duration⌋)` (16 for a duration of 0), up →
+/// `min(16, s0 + steps)`, down → `s0 − min(s0, steps)`. A child keeps threshold `b` iff
+/// `b < level`, a parent iff `b >= level`, so a child and a parent with the same start level,
+/// ramp, start and duration partition the thresholds exactly in every frame.
+///
+/// Items that are not full (a ramp, or a static level that does not keep every threshold) are
+/// drawn by the cutout pipeline (draw class 1), which has the `discard` the dither needs; full
+/// items keep the early depth test of the opaque pipeline. Items that keep no threshold at the
+/// frame clock are culled and draw nothing.
+///
+/// [`VoxelRenderer::set_clock_ms`]: super::VoxelRenderer::set_clock_ms
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fade {
-    coverage: u8,
-    complement: bool,
+    role: FadeRole,
+    ramp: Option<FadeRamp>,
+    start_level: u8,
+    start_ms: u32,
+    duration_ms: u16,
 }
 
 impl Default for Fade {
@@ -233,61 +293,279 @@ impl Default for Fade {
 }
 
 impl Fade {
-    /// Every pixel is drawn (no fade).
-    pub const FULL: Self = Self {
-        coverage: 255,
-        complement: false,
-    };
+    /// Every pixel is drawn: a child at the static level 16.
+    pub const FULL: Self = Self::level(FadeRole::Child, FADE_LEVELS);
 
-    /// A fade that draws `coverage` (`0..=1`, quantised to 1/255; NaN counts as 0) of the
-    /// pixels, with the complement pattern when `complement` is set.
+    /// No pixel is drawn: a child at the static level 0 (the item is culled).
+    pub const HIDDEN: Self = Self::level(FadeRole::Child, 0);
+
+    /// A static fade at `level` (clamped to `0..=16`).
+    #[must_use]
+    pub const fn level(role: FadeRole, level: u8) -> Self {
+        Self {
+            role,
+            ramp: None,
+            start_level: if level > FADE_LEVELS {
+                FADE_LEVELS
+            } else {
+                level
+            },
+            start_ms: 0,
+            duration_ms: 0,
+        }
+    }
+
+    /// A fade whose level runs from `start_level` (clamped to `0..=16`) in direction `ramp`
+    /// over `duration_ms` milliseconds of frame clock from `start_ms` (frame clock, wrapping).
+    #[must_use]
+    pub const fn ramp(
+        role: FadeRole,
+        ramp: FadeRamp,
+        start_level: u8,
+        start_ms: u32,
+        duration_ms: u16,
+    ) -> Self {
+        Self {
+            ramp: Some(ramp),
+            start_ms,
+            duration_ms,
+            ..Self::level(role, start_level)
+        }
+    }
+
+    /// A static fade that keeps `coverage` (`0..=1`; NaN counts as 0) of the thresholds: a
+    /// child at level `round(16 · coverage)`, or with `complement` a parent at level
+    /// `16 − round(16 · coverage)` (it keeps the same number of thresholds from the top).
     #[must_use]
     pub fn new(coverage: f32, complement: bool) -> Self {
         let scaled = if coverage.is_nan() {
             0.0
         } else {
-            (coverage * 255.0).round()
+            (coverage * f32::from(FADE_LEVELS)).round()
         };
-        let coverage = if scaled <= 0.0 {
+        let kept = if scaled <= 0.0 {
             0
-        } else if scaled >= 255.0 {
-            255
+        } else if scaled >= f32::from(FADE_LEVELS) {
+            FADE_LEVELS
         } else {
-            // In 1..255 here.
+            // In 1..16 here.
             scaled as u8
         };
-        Self {
-            coverage,
-            complement,
+        if complement {
+            Self::level(FadeRole::Parent, FADE_LEVELS - kept)
+        } else {
+            Self::level(FadeRole::Child, kept)
         }
     }
 
-    /// Coverage in 1/255 units; 255 draws every pixel.
+    /// The role.
     #[inline]
     #[must_use]
-    pub const fn coverage_bits(self) -> u8 {
-        self.coverage
+    pub const fn role(self) -> FadeRole {
+        self.role
     }
 
-    /// Whether the item draws the complement pattern (the chunk that is being replaced).
+    /// The ramp, `None` for a static fade.
     #[inline]
     #[must_use]
-    pub const fn complement(self) -> bool {
-        self.complement
+    pub const fn ramp_dir(self) -> Option<FadeRamp> {
+        self.ramp
     }
 
-    /// True when every pixel is drawn.
+    /// The start level `s0`, `0..=16` (the level of a static fade).
     #[inline]
+    #[must_use]
+    pub const fn start_level(self) -> u8 {
+        self.start_level
+    }
+
+    /// Frame clock (ms) at which the ramp starts; 0 for a static fade.
+    #[inline]
+    #[must_use]
+    pub const fn start_ms(self) -> u32 {
+        self.start_ms
+    }
+
+    /// Length of the ramp in ms of frame clock; 0 for a static fade.
+    #[inline]
+    #[must_use]
+    pub const fn duration_ms(self) -> u16 {
+        self.duration_ms
+    }
+
+    /// Whether the level is static (no ramp).
+    #[inline]
+    #[must_use]
+    pub const fn is_static(self) -> bool {
+        self.ramp.is_none()
+    }
+
+    /// The level `0..=16` at frame clock `clock_ms` (see the type's documentation); the
+    /// shaders compute the same in `voxel/common.wgsl` (`fade_level_at`).
+    #[must_use]
+    pub const fn level_at(self, clock_ms: u32) -> u8 {
+        let Some(ramp) = self.ramp else {
+            return self.start_level;
+        };
+        let elapsed = clock_ms.wrapping_sub(self.start_ms);
+        let elapsed = if elapsed >= 1 << 31 { 0 } else { elapsed };
+        let duration = self.duration_ms as u32;
+        let steps = if duration == 0 {
+            FADE_LEVELS as u32
+        } else {
+            let run = if elapsed < duration {
+                elapsed
+            } else {
+                duration
+            };
+            let steps = FADE_LEVELS as u32 * run / duration;
+            if steps > FADE_LEVELS as u32 {
+                FADE_LEVELS as u32
+            } else {
+                steps
+            }
+        };
+        // At most 16, so the casts below are exact.
+        let steps = steps as u8;
+        match ramp {
+            FadeRamp::Up => {
+                let level = self.start_level + steps;
+                if level > FADE_LEVELS {
+                    FADE_LEVELS
+                } else {
+                    level
+                }
+            }
+            FadeRamp::Down => {
+                self.start_level
+                    - if steps < self.start_level {
+                        steps
+                    } else {
+                        self.start_level
+                    }
+            }
+        }
+    }
+
+    /// Whether threshold `threshold` (`0..16`) is kept at frame clock `clock_ms`: a child
+    /// keeps `threshold < level`, a parent `threshold >= level`.
+    #[must_use]
+    pub const fn keeps(self, threshold: u8, clock_ms: u32) -> bool {
+        let level = self.level_at(clock_ms);
+        match self.role {
+            FadeRole::Child => threshold < level,
+            FadeRole::Parent => threshold >= level,
+        }
+    }
+
+    /// Whether at least one threshold is kept at frame clock `clock_ms`; an item that keeps
+    /// none is culled.
+    #[must_use]
+    pub const fn keeps_any(self, clock_ms: u32) -> bool {
+        let level = self.level_at(clock_ms);
+        match self.role {
+            FadeRole::Child => level > 0,
+            FadeRole::Parent => level < FADE_LEVELS,
+        }
+    }
+
+    /// True for a static fade that keeps every threshold ([`Fade::FULL`], or a parent at
+    /// level 0): the item is drawn by the opaque pipeline.
     #[must_use]
     pub const fn is_full(self) -> bool {
-        self.coverage == 255
+        self.ramp.is_none()
+            && match self.role {
+                FadeRole::Child => self.start_level >= FADE_LEVELS,
+                FadeRole::Parent => self.start_level == 0,
+            }
     }
 
-    /// The `fade` word of a [`GpuDrawItem`]: coverage in bits 0–7, complement in bit 8.
-    #[inline]
+    /// The words of a [`GpuDrawItem`]: the `fade` word (start level in bits 0–4, role in bit
+    /// 5, ramp in bits 6–7: 0 static, 1 up, 2 down; debug byte bits 8–15 zero; duration in
+    /// ms in bits 16–31, 0 when static) and the ramp start (frame clock ms) for
+    /// `reserved[0]`.
     #[must_use]
-    pub const fn pack(self) -> u32 {
-        self.coverage as u32 | (self.complement as u32) << 8
+    pub const fn pack(self) -> [u32; 2] {
+        let ramp = match self.ramp {
+            None => 0,
+            Some(FadeRamp::Up) => 1,
+            Some(FadeRamp::Down) => 2,
+        };
+        let (start, duration) = match self.ramp {
+            None => (0, 0),
+            Some(_) => (self.start_ms, self.duration_ms as u32),
+        };
+        [
+            self.start_level as u32 | (self.role as u32) << 5 | ramp << 6 | duration << 16,
+            start,
+        ]
+    }
+
+    /// The fade of a packed `fade` word and ramp start, as the shaders read them: a start
+    /// level above 16 counts as 16, a ramp code of 3 as static; the debug byte is ignored.
+    #[must_use]
+    pub const fn unpack(word: u32, start_ms: u32) -> Self {
+        let level = (word & 31) as u8;
+        let role = if (word >> 5) & 1 == 1 {
+            FadeRole::Parent
+        } else {
+            FadeRole::Child
+        };
+        let duration = (word >> 16) as u16;
+        match (word >> 6) & 3 {
+            1 => Self::ramp(role, FadeRamp::Up, level, start_ms, duration),
+            2 => Self::ramp(role, FadeRamp::Down, level, start_ms, duration),
+            _ => Self::level(role, level),
+        }
+    }
+}
+
+/// Which face of an item's cells counts as up for its shading (docs/STREAMING.md §6.8): the
+/// plane of the tint, ground-cover and grass patterns, the faces that get ground cover (the up
+/// face) and the grass fringe (faces whose axis is not the up axis).
+///
+/// Items with a [`UpMode::Face`] or [`UpMode::PerCell`] mode also take every per-cell and
+/// per-texel choice from integers relative to their object's lattice centre
+/// ([`VoxelScene::set_object_lattice_centre`]) plus a small interpolated offset (§6.7), so that
+/// their patterns are exact at any coordinate; [`UpMode::Legacy`] items keep the E2 shading
+/// bit for bit (absolute grid positions in `f32`).
+///
+/// [`VoxelScene::set_object_lattice_centre`]: super::VoxelScene::set_object_lattice_centre
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UpMode {
+    /// The E2 behaviour: `+Y` is up, the plane coordinates are the grid's x and z.
+    #[default]
+    Legacy,
+    /// The given face is up for every cell of the item.
+    Face(Face),
+    /// Each cell's up face is the face that owns it: the dominant axis of its centre minus the
+    /// object's lattice centre, ties to the smaller axis, a zero component positive (contract
+    /// §2.3).
+    PerCell,
+}
+
+impl UpMode {
+    /// The 3-bit code of `lod_flags` bits 14–16: 0 legacy, `Face::index() + 1`, 7 per cell.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        match self {
+            Self::Legacy => 0,
+            Self::Face(face) => face.index() as u32 + 1,
+            Self::PerCell => 7,
+        }
+    }
+
+    /// The mode of the low three bits of `bits`.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        match bits & 7 {
+            0 => Self::Legacy,
+            7 => Self::PerCell,
+            code => match Face::from_index(code as usize - 1) {
+                Some(face) => Self::Face(face),
+                None => Self::Legacy,
+            },
+        }
     }
 }
 
@@ -368,20 +646,24 @@ impl CellBounds {
     }
 }
 
-/// One drawable layer of one chunk: the 64-byte draw item of contract §5.3, WGSL `DrawItem`.
+/// One drawable layer of one chunk: the 64-byte draw item of contract §5.3, WGSL `DrawItem`
+/// (docs/STREAMING.md §6.2).
 ///
 /// `origin` is the chunk's min corner in level-0 voxels of its grid. `lod_flags` holds the LOD
-/// level in bits 0–4, the [`MeshLayer`] in bits 5–6 and the [`WallMask`] in bits 8–13.
-/// `cell_bounds` is a packed [`CellBounds`] of every quad the item can draw. The item's quads
-/// start at pool index `quad_base` and follow the twelve range slots without gaps; `counts[k]`
-/// holds the regular count of storage slot `k` in bits 0–15 and its wall count in bits
-/// 16–31. `object` indexes the object table, `fade` is a packed [`Fade`].
+/// level in bits 0–4, the [`MeshLayer`] in bits 5–6, the [`WallMask`] in bits 8–13 and the
+/// [`UpMode`] in bits 14–16 (bits 7 and 17–31 are zero). `cell_bounds` is a packed
+/// [`CellBounds`] of every quad the item can draw. The item's quads start at pool index
+/// `quad_base` and follow the twelve range slots without gaps; `counts[k]` holds the regular
+/// count of storage slot `k` in bits 0–15 and its wall count in bits 16–31. `object` indexes
+/// the object table. `fade` is the first word of [`Fade::pack`] with the debug byte (the
+/// LodLag heat, docs/STREAMING.md §6.10) in bits 8–15; `reserved[0]` is the ramp start and
+/// `reserved[1]` the frame clock (ms) at which the item's mesh became resident.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
 pub struct GpuDrawItem {
     /// Min corner of the chunk, level-0 voxels, grid-local.
     pub origin: [i32; 3],
-    /// Level, layer and wall mask.
+    /// Level, layer, wall mask and up mode.
     pub lod_flags: u32,
     /// Packed inclusive cell bounds.
     pub cell_bounds: u32,
@@ -391,20 +673,60 @@ pub struct GpuDrawItem {
     pub counts: [u32; 6],
     /// Object index.
     pub object: u32,
-    /// Packed fade.
+    /// Packed fade and debug byte.
     pub fade: u32,
-    /// Zero; pads the item to 64 bytes.
+    /// Ramp start and resident-since time, frame clock ms.
     pub reserved: [u32; 2],
 }
 
 const _: () = assert!(size_of::<GpuDrawItem>() == 64);
 
 impl GpuDrawItem {
-    /// The `lod_flags` word for `level`, `layer` and `walls`.
+    /// The `lod_flags` word for `level`, `layer` and `walls` with the legacy up mode.
     #[inline]
     #[must_use]
     pub const fn pack_lod_flags(level: u8, layer: MeshLayer, walls: WallMask) -> u32 {
-        (level as u32 & 31) | (layer as u32) << 5 | (walls.bits() as u32) << 8
+        Self::pack_lod_flags_up(level, layer, walls, UpMode::Legacy)
+    }
+
+    /// The `lod_flags` word for `level`, `layer`, `walls` and `up`.
+    #[inline]
+    #[must_use]
+    pub const fn pack_lod_flags_up(
+        level: u8,
+        layer: MeshLayer,
+        walls: WallMask,
+        up: UpMode,
+    ) -> u32 {
+        (level as u32 & 31) | (layer as u32) << 5 | (walls.bits() as u32) << 8 | up.bits() << 14
+    }
+
+    /// The up mode.
+    #[inline]
+    #[must_use]
+    pub const fn up_mode(&self) -> UpMode {
+        UpMode::from_bits(self.lod_flags >> 14)
+    }
+
+    /// The fade (without the debug byte).
+    #[inline]
+    #[must_use]
+    pub const fn fade(&self) -> Fade {
+        Fade::unpack(self.fade, self.reserved[0])
+    }
+
+    /// The debug byte (LodLag heat).
+    #[inline]
+    #[must_use]
+    pub const fn debug_byte(&self) -> u8 {
+        (self.fade >> 8) as u8
+    }
+
+    /// Frame clock (ms) at which the item's mesh became resident.
+    #[inline]
+    #[must_use]
+    pub const fn resident_since_ms(&self) -> u32 {
+        self.reserved[1]
     }
 
     /// LOD level, `0..=20`.
@@ -435,12 +757,13 @@ impl GpuDrawItem {
         1 << self.level()
     }
 
-    /// The draw class: 1 (cutout pipeline) for the cutout layer and for fading items, else 0.
+    /// The draw class (docs/STREAMING.md §6.4): 1 (the cutout pipeline, which can discard) for
+    /// the cutout layer and for items that are not full (a ramp, or a static level that does
+    /// not keep every threshold), else 0.
     #[inline]
     #[must_use]
     pub const fn draw_class(&self) -> u32 {
-        let faded = self.fade & 255 != 255;
-        if self.layer_index() == MeshLayer::Cutout as u32 || faded {
+        if self.layer_index() == MeshLayer::Cutout as u32 || !self.fade().is_full() {
             1
         } else {
             0
@@ -499,7 +822,9 @@ pub struct GpuObject {
     pub flags: u32,
     /// Camera position in local space, metres.
     pub camera_local: [f32; 3],
-    /// Zero.
+    /// The object's lattice centre `o` (level-0 voxels, the same on every axis) as the bits of
+    /// an `i32` (docs/STREAMING.md §6.2; [`super::VoxelScene::set_object_lattice_centre`]);
+    /// 0 for objects without one.
     pub reserved: u32,
 }
 
@@ -519,7 +844,8 @@ pub struct GpuFrame {
     pub clip_to_render: [[f32; 4]; 4],
     /// xyz: direction to the sun; w: cosine of the sun's angular radius.
     pub sun_direction: [f32; 4],
-    /// rgb: sun illuminance colour; w: zero.
+    /// rgb: sun illuminance colour; w: opacity of the cloud layer (1 by default,
+    /// [`super::VoxelRenderer::set_space`]).
     pub sun_color: [f32; 4],
     /// rgb: sky colour at the zenith.
     pub sky_zenith: [f32; 4],
@@ -527,7 +853,8 @@ pub struct GpuFrame {
     pub sky_horizon: [f32; 4],
     /// rgb: colour of the ground hemisphere for ambient light.
     pub ground: [f32; 4],
-    /// xyz: the local up direction (away from gravity).
+    /// xyz: the local up direction (away from gravity); w: 1 when path A culls in two phases
+    /// against the Hi-Z pyramid this frame, 0 otherwise.
     pub up: [f32; 4],
     /// rgb per tint class: none, grass, foliage, water.
     pub tints: [[f32; 4]; 4],
@@ -538,25 +865,30 @@ pub struct GpuFrame {
     /// Item count, block count, blocks per segment row, draw slots per class.
     pub cull: [u32; 4],
     /// Scratch offset of the block sums, scratch offset of the segment totals, frame index,
-    /// zero.
+    /// frame clock in ms (the clock of the fades, [`super::VoxelRenderer::set_clock_ms`]).
     pub scratch: [u32; 4],
-    /// Debug view, draw mode (0 A, 1 B, 2 direct), output is sRGB (1) or unorm (0), zero.
+    /// Debug view, draw mode (0 A, 1 B, 2 direct), output is sRGB (1) or unorm (0), ground-map
+    /// mode (0 plane, 1 faces).
     pub mode: [u32; 4],
     /// Width and height of the block texture layers in texels; focal length in pixels (pixels
     /// per metre across the view ray at a depth of 1 m: half the output height times
     /// `1 / tan(fov_y / 2)`); the edge overlap of the quads in pixels ([`EDGE_OVERLAP_PX`]).
     pub raster: [f32; 4],
-    /// rgb: sky colour at the horizon below the sun; w: zero.
+    /// rgb: sky colour at the horizon below the sun; w: the space factor (0 on the ground, 1
+    /// in space; [`super::VoxelRenderer::set_space`]).
     pub sky_sunset: [f32; 4],
     /// Fog falloff with height (1/m), camera altitude above the fog's reference level (m),
     /// start and end of the fade into the sky (m; equal values disable it).
     pub atmosphere: [f32; 4],
-    /// xyz: camera position in its reference frame modulo the cloud anchor period (m); w: 1
-    /// when the frame is accumulated by temporal anti-aliasing (dither patterns may then
-    /// change from frame to frame), 0 otherwise.
+    /// xyz: camera position in its reference frame modulo the cloud anchor period (m); w: 0
+    /// when the frame is not accumulated by temporal anti-aliasing, otherwise 1 (dither
+    /// patterns may then change from frame to frame) plus the distance the camera moved since
+    /// the last frame (m, at most 10 km).
     pub anchor: [f32; 4],
-    /// The ground map ([`super::GroundMap`]): grid x and z (m) of its corner, `1 / extent`
-    /// (1/m) and its side in texels.
+    /// Plane mode: the ground map ([`super::GroundMap`]), grid x and z (m) of its corner,
+    /// `1 / extent` (1/m) and its side in texels. Face mode ([`super::FaceGroundMaps`]): the
+    /// half edge `R` (m), `1 / (size · texel)` (1/m; `1 / (2R)` for maps that span the face),
+    /// the texel edge (m) and the side in texels.
     pub ground_map: [f32; 4],
     /// rgb: the light of the sky on a surface facing up, before the ambient intensity
     /// ([`super::Lighting::sky_light`]); w: the gain of the sky's own brightness
@@ -566,9 +898,14 @@ pub struct GpuFrame {
     /// origin less the camera's position in its frame), 1 when it carries relief (0
     /// otherwise), zero.
     pub ground_view: [f32; 4],
+    /// A cube body ([`super::VoxelRenderer::set_cube_body`]): xyz the camera's position in the
+    /// body frame (m; the render frame has the body's axes), w the distance of the sea level
+    /// from the body's centre along a face axis, `R + sea level` (m). `w = 0` (the default): a
+    /// plane world, whose heights are measured along `up`.
+    pub body: [f32; 4],
 }
 
-const _: () = assert!(size_of::<GpuFrame>() == 480);
+const _: () = assert!(size_of::<GpuFrame>() == 496);
 
 #[cfg(test)]
 mod tests {
@@ -678,8 +1015,9 @@ mod tests {
             ("ground_map", offset_of!(GpuFrame, ground_map)),
             ("sky_light", offset_of!(GpuFrame, sky_light)),
             ("ground_view", offset_of!(GpuFrame, ground_view)),
+            ("body", offset_of!(GpuFrame, body)),
         ]);
-        assert_eq!(layouts["Frame"], (frame, 480));
+        assert_eq!(layouts["Frame"], (frame, 496));
     }
 
     #[test]
@@ -697,6 +1035,12 @@ mod tests {
             format!("const TEXTURED_LEVELS: u32 = {TEXTURED_LEVELS}u;"),
             format!("const CULL_GROUP: u32 = {CULL_WORKGROUP}u;"),
             format!("const COUNTER_QUADS: u32 = {COUNTER_QUADS}u;"),
+            format!("const COUNTER_IN_FRUSTUM: u32 = {COUNTER_IN_FRUSTUM}u;"),
+            format!("const COUNTER_LATE_DRAWS: u32 = {COUNTER_LATE_DRAWS}u;"),
+            format!("const COUNTER_HIZ_CULLED: u32 = {COUNTER_HIZ_CULLED}u;"),
+            format!("const COUNTER_EARLY_ITEMS: u32 = {COUNTER_EARLY_ITEMS}u;"),
+            format!("const FADE_LEVELS: u32 = {FADE_LEVELS}u;"),
+            format!("const UP_PER_CELL: u32 = {}u;", UpMode::PerCell.bits()),
             "const CULL_MARGIN: f32 = 1e-4;".to_owned(),
             "const OVERLAP_STRETCH_MAX: f32 = 256.0;".to_owned(),
             "const OVERLAP_SLIDE_MAX_PX: f32 = 0.75;".to_owned(),
@@ -731,14 +1075,211 @@ mod tests {
         assert_eq!(WallMask::from_bits(0xFF), WallMask::ALL);
         assert!(WallMask::NONE.is_empty());
 
-        assert_eq!(Fade::FULL.pack(), 255);
+        // The words of docs/STREAMING.md §6.2.
+        assert_eq!(Fade::FULL.pack(), [16, 0]);
         assert!(Fade::FULL.is_full());
-        assert_eq!(Fade::new(0.5, true).pack(), 128 | 256);
-        assert_eq!(Fade::new(-1.0, false).coverage_bits(), 0);
-        assert_eq!(Fade::new(f32::NAN, false).coverage_bits(), 0);
+        assert_eq!(Fade::HIDDEN.pack(), [0, 0]);
+        assert!(!Fade::HIDDEN.keeps_any(0));
+        let ramp = Fade::ramp(FadeRole::Parent, FadeRamp::Down, 13, 0xDEAD_BEEF, 250);
+        assert_eq!(ramp.pack(), [13 | 1 << 5 | 2 << 6 | 250 << 16, 0xDEAD_BEEF]);
+        assert_eq!(
+            Fade::unpack(ramp.pack()[0] | 0xAB << 8, ramp.pack()[1]),
+            ramp
+        );
+        let up = Fade::ramp(FadeRole::Child, FadeRamp::Up, 0, 7, 66);
+        assert_eq!(up.pack(), [1 << 6 | 66 << 16, 7]);
+        assert_eq!(Fade::unpack(up.pack()[0], up.pack()[1]), up);
+        // Static fades carry no start or duration.
+        assert_eq!(Fade::level(FadeRole::Parent, 99).pack(), [16 | 1 << 5, 0]);
+        assert_eq!(
+            Fade::unpack(31 | 3 << 6, 5),
+            Fade::level(FadeRole::Child, 16)
+        );
+        // The coverage constructor: a child keeps round(16 c), a parent keeps as many from
+        // the top.
+        assert_eq!(Fade::new(0.5, false), Fade::level(FadeRole::Child, 8));
+        assert_eq!(Fade::new(0.5, true), Fade::level(FadeRole::Parent, 8));
+        assert_eq!(Fade::new(0.25, true), Fade::level(FadeRole::Parent, 12));
+        assert_eq!(Fade::new(-1.0, false), Fade::HIDDEN);
+        assert_eq!(Fade::new(f32::NAN, false), Fade::HIDDEN);
         assert_eq!(Fade::new(7.0, false), Fade::FULL);
-        assert!(Fade::new(1.0, true).is_full());
+        assert!(
+            Fade::new(1.0, true).is_full(),
+            "a parent at level 0 keeps everything"
+        );
+        assert!(!Fade::new(0.5, true).is_full());
         assert_eq!(Fade::default(), Fade::FULL);
+        for (fade, kept) in [
+            (Fade::new(0.25, false), 4),
+            (Fade::new(0.25, true), 4),
+            (Fade::FULL, 16),
+            (Fade::HIDDEN, 0),
+        ] {
+            assert_eq!(
+                (0..16).filter(|&b| fade.keeps(b, 0)).count(),
+                kept,
+                "{fade:?}"
+            );
+        }
+    }
+
+    /// The level of a fade the slow way: the formula of docs/STREAMING.md §6.3 in `u64`.
+    fn reference_level(s0: u8, ramp: Option<FadeRamp>, elapsed: u64, duration: u64) -> u8 {
+        let Some(ramp) = ramp else {
+            return s0;
+        };
+        let elapsed = if elapsed >= 1 << 31 { 0 } else { elapsed };
+        let steps = (16 * elapsed.min(duration))
+            .checked_div(duration)
+            .map_or(16, |steps| steps.min(16));
+        match ramp {
+            FadeRamp::Up => (u64::from(s0) + steps).min(16) as u8,
+            FadeRamp::Down => u64::from(s0).saturating_sub(steps) as u8,
+        }
+    }
+
+    #[test]
+    fn fade_levels_follow_the_ramp_formula() {
+        let durations = [0_u16, 1, 15, 16, 17, 66, 250, 1000, 65_535];
+        let elapsed_values = [
+            0_u32,
+            1,
+            7,
+            15,
+            16,
+            33,
+            65,
+            66,
+            67,
+            124,
+            125,
+            249,
+            250,
+            251,
+            999,
+            65_535,
+            65_536,
+            (1 << 31) - 1,
+            1 << 31,
+            u32::MAX,
+        ];
+        for s0 in 0..=16_u8 {
+            for ramp in [None, Some(FadeRamp::Up), Some(FadeRamp::Down)] {
+                for &duration in &durations {
+                    for &start in &[0_u32, 12_345, u32::MAX - 3] {
+                        for &elapsed in &elapsed_values {
+                            let fade = match ramp {
+                                None => Fade::level(FadeRole::Child, s0),
+                                Some(ramp) => {
+                                    Fade::ramp(FadeRole::Child, ramp, s0, start, duration)
+                                }
+                            };
+                            let clock = start.wrapping_add(elapsed);
+                            assert_eq!(
+                                fade.level_at(clock),
+                                reference_level(s0, ramp, u64::from(elapsed), u64::from(duration)),
+                                "s0 {s0} {ramp:?} start {start} elapsed {elapsed} duration \
+                                 {duration}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Monotone in time and ending at the ends.
+        let up = Fade::ramp(FadeRole::Child, FadeRamp::Up, 3, 1000, 250);
+        let down = Fade::ramp(FadeRole::Parent, FadeRamp::Down, 16, 1000, 250);
+        let mut last = (0, 16);
+        for clock in 1000..1300 {
+            let now = (up.level_at(clock), down.level_at(clock));
+            assert!(now.0 >= last.0 && now.1 <= last.1);
+            last = now;
+        }
+        assert_eq!(last, (16, 0));
+        // Before its start (a clock behind it wraps to ≥ 2^31) a ramp stays at its start.
+        assert_eq!(up.level_at(999), 3);
+    }
+
+    #[test]
+    fn parent_and_child_of_one_family_partition_the_thresholds() {
+        // Every threshold is kept by exactly one member for every start level, ramp and
+        // elapsed time, including a reversal: both members restart from the level they reached,
+        // in the opposite direction, in the same frame (docs/STREAMING.md §6.3).
+        let mut checked = 0_u64;
+        for s0 in 0..=16_u8 {
+            for ramp in [None, Some(FadeRamp::Up), Some(FadeRamp::Down)] {
+                for duration in [0_u16, 66, 250] {
+                    let start = 5_000_u32;
+                    let pair = |role| match ramp {
+                        None => Fade::level(role, s0),
+                        Some(ramp) => Fade::ramp(role, ramp, s0, start, duration),
+                    };
+                    let (child, parent) = (pair(FadeRole::Child), pair(FadeRole::Parent));
+                    for elapsed in 0..400_u32 {
+                        let clock = start + elapsed;
+                        for threshold in 0..16 {
+                            assert!(
+                                child.keeps(threshold, clock) != parent.keeps(threshold, clock),
+                                "s0 {s0} {ramp:?} duration {duration} elapsed {elapsed} \
+                                 threshold {threshold}"
+                            );
+                            checked += 1;
+                        }
+                        // A reversal at this clock keeps the partition and the level.
+                        if let Some(ramp) = ramp {
+                            let back = match ramp {
+                                FadeRamp::Up => FadeRamp::Down,
+                                FadeRamp::Down => FadeRamp::Up,
+                            };
+                            let level = child.level_at(clock);
+                            let child2 = Fade::ramp(FadeRole::Child, back, level, clock, duration);
+                            let parent2 =
+                                Fade::ramp(FadeRole::Parent, back, level, clock, duration);
+                            if duration > 0 {
+                                assert_eq!(child2.level_at(clock), level, "continuous reversal");
+                            }
+                            for later in [clock, clock + 10, clock + 130, clock + 300] {
+                                for threshold in 0..16 {
+                                    assert!(
+                                        child2.keeps(threshold, later)
+                                            != parent2.keeps(threshold, later)
+                                    );
+                                    checked += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000_000, "{checked}");
+    }
+
+    #[test]
+    fn up_modes_have_three_bit_codes() {
+        assert_eq!(UpMode::default(), UpMode::Legacy);
+        assert_eq!(UpMode::Legacy.bits(), 0);
+        assert_eq!(UpMode::PerCell.bits(), 7);
+        for face in Face::ALL {
+            let mode = UpMode::Face(face);
+            assert_eq!(mode.bits(), face.index() as u32 + 1);
+            assert_eq!(UpMode::from_bits(mode.bits()), mode);
+        }
+        assert_eq!(UpMode::from_bits(7 | 8), UpMode::PerCell);
+        let item = GpuDrawItem {
+            lod_flags: GpuDrawItem::pack_lod_flags_up(
+                9,
+                MeshLayer::Fluid,
+                WallMask::ALL,
+                UpMode::Face(Face::NegZ),
+            ),
+            ..GpuDrawItem::default()
+        };
+        assert_eq!(item.up_mode(), UpMode::Face(Face::NegZ));
+        assert_eq!((item.level(), item.layer_index()), (9, 2));
+        assert_eq!(item.walls(), WallMask::ALL);
+        assert_eq!(item.lod_flags >> 17, 0, "bits 17-31 stay zero");
+        assert_eq!(item.lod_flags & 1 << 7, 0, "bit 7 stays zero");
     }
 
     #[test]
@@ -755,7 +1296,7 @@ mod tests {
         );
         let mut item = GpuDrawItem {
             lod_flags: GpuDrawItem::pack_lod_flags(20, MeshLayer::Fluid, WallMask::ALL),
-            fade: Fade::FULL.pack(),
+            fade: Fade::FULL.pack()[0],
             ..GpuDrawItem::default()
         };
         assert_eq!(item.level(), 20);
@@ -768,8 +1309,16 @@ mod tests {
         assert_eq!(item.draw_class(), 1);
         assert_eq!(item.segment(), LOD_LEVELS + 3);
         item.lod_flags = GpuDrawItem::pack_lod_flags(3, MeshLayer::Opaque, WallMask::NONE);
-        item.fade = Fade::new(0.25, false).pack();
+        item.fade = Fade::new(0.25, false).pack()[0];
         assert_eq!(item.draw_class(), 1, "fading items use the cutout pipeline");
+        // A ramp is class 1 even while it keeps everything; a full parent is class 0.
+        let [word, start] = Fade::ramp(FadeRole::Child, FadeRamp::Up, 16, 0, 250).pack();
+        (item.fade, item.reserved[0]) = (word, start);
+        assert_eq!(item.draw_class(), 1);
+        item.fade = Fade::level(FadeRole::Parent, 0).pack()[0] | 0x55 << 8;
+        assert_eq!(item.draw_class(), 0);
+        assert_eq!(item.debug_byte(), 0x55);
+        item.fade = Fade::FULL.pack()[0];
         item.counts = [5 | 7 << 16, 0, 1, 0, 0, 65535 | 1024 << 16];
         assert_eq!(item.slot_count(0), 5);
         assert_eq!(item.slot_count(6), 7);

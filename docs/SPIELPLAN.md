@@ -76,6 +76,28 @@ Neue Energiequelle → neue Transportebene → **neue Reichweite** → Außenpos
 
 **Wer du bist.** Eine Siedlerin oder ein Siedler: ein normal großer Mensch mit Arbeitsstiefeln und einer **Kraxe** auf dem Rücken (ein Tragegestell aus Holz). Die Kraxe wächst mit den Zeitaltern: Korb, Lederpack, Werkzeugtornister, später Module für Lebenserhaltung und Schub. Sie bleibt immer am Körper. Das Markenzeichen der Figur sind ihre Hände: Man sieht sie an Kanten, an Leitern und beim Tragen. Sie ist bewusst keine Minecraft-Figur.
 
+**Aussehen (Owner-Vorschlag vom 29.11., angenommen).** Vorbild ist das Charakterblatt [`docs/img/kraxlerin-referenz.webp`](img/kraxlerin-referenz.webp), die Standardfigur „die Kraxlerin“:
+- dunkelbraune Locken, hochgesteckt, und Sommersprossen; eine Narbe quer über dem Nasenrücken (aus dem Prolog);
+- helles Leinenhemd mit gekrempelten Ärmeln, geschnürte Lederweste, braune Cargohose mit Umschlag, schwere Schnürstiefel;
+- Gürtel mit Tasche, Seilrolle, Lederarmbänder;
+- auf dem Rücken die hölzerne Kraxe mit Bündel, Seil und Blechbecher.
+
+Übernommen werden Silhouette, Farben, Kleidungsteile, Kraxe und Gesichtsausdruck. Die Figur wird aber **stilisiert statt fotorealistisch** gebaut: natürliche Proportionen, vereinfachte Formen (Haare als wenige große Strähnen) und sichtbares Pixelkorn, damit sie in die Blockwelt passt. Weitere Aussehen (Siedler, andere Gesichter) kommen später als Auswahl dazu. Die Maße bleiben für alle gleich.
+
+**Stil-Vorlage (29.11.):** [`docs/img/kraxlerin-stilisiert.webp`](img/kraxlerin-stilisiert.webp) ist das verbindliche Stilziel: handgemalte Flächen mit Pixelkorn, Haare in großen Locken, die Kraxe als geflochtener Korb im Holzgestell, das rote Tuch am Gürtel, Texturmuster für Leinen, Leder, Seil und Stoff. Für die Umsetzung gelten vier Regeln:
+- **Pixeldichte:** Figuren bekommen 64 Pixel pro Meter, viermal so viel wie die Welt. Bei 16 Pixeln pro Meter wäre ihr Gesicht nur drei Pixel breit. Das Korn bleibt sichtbar, damit sie trotzdem zur Welt passt.
+- **Kraxe:** Sie bleibt schmal genug, dass Körper und Kraxe zusammen in den Kasten von 0,5 m passen. Sonst ragt sie in engen Gängen, Türen und Leiterschächten durch die Wand.
+- **Erkennbarkeit:** Das rote Tuch ist die Signaturfarbe, denn in Braun und Ocker verschwände sie vor Steppe, Erde und Fels. Im Koop unterscheiden sich Spieler über diese Farbe.
+- **Pendelnde Teile:** Locken, Seil, Becher und Tuch pendeln beim Laufen mit. Das ist eine Ausbaustufe nach den Grund-Animationen.
+
+**Umsetzung.** Die Figur kommt mit E8. Dafür braucht die Engine einen eigenen Teil für Figuren:
+- Modell und Skelett;
+- Animationen für Gehen, Rennen, Ducken, Kriechen, Hochstemmen, Überspringen, Hängen, Klettern, Schwimmen und Tragen;
+- Hände, die beim Hochstemmen und Hängen genau an der Kante greifen;
+- in der Ich-Sicht Arme und Hände, in der Schulterkamera der ganze Körper.
+
+Wie Modell und Animationen entstehen (per Skript in Blender, mit einem 3D-Generator plus Nacharbeit oder als eigene Animationen), entscheidet der E8-Vertrag. Am meisten Arbeit machen gute Kletter- und Hochstemm-Animationen.
+
 **Maße.** 1,70 m groß, einen halben Block breit, Augen auf 1,55 m. Ein Block ist hüfthoch, eine Tür zwei Blöcke, ein bequemer Raum drei. Geduckt 1,25 m (durch 1,5 m hohe Durchgänge), kriechend 0,75 m (durch 1 m hohe Gänge und Fenster).
 
 **Bewegen.**
@@ -118,6 +140,111 @@ Neue Energiequelle → neue Transportebene → **neue Reichweite** → Außenpos
 - Interstellar: Exo-Rahmen, der das Gewicht der Ausrüstung trägt.
 
 Alle Maße und Werte stehen in `player.toml` und lassen sich ohne Programmieren ändern. Der Vertrag dazu steht in `engine/docs/PHYSIK.md`, Abschnitt „Characters and items“.
+
+### Geschichte (Owner, 29.11., Entwurf)
+
+**Kern.** Der eigentliche Antrieb des Spiels ist die **Rückkehr nach Hause**, nicht bloß Automatisierung. Man baut keine Rakete, weil sie im Technologiebaum als Nächstes kommt, sondern weil man herausfinden will, was mit einem passiert ist. Irgendwann stellt sich die Frage, ob man überhaupt noch zurück will, nachdem man sich auf diesem Planeten eine eigene Zivilisation aufgebaut hat.
+
+**Keine Amnesie.** Die Protagonistin weiß, wie eine moderne Zivilisation funktioniert. Ihr fehlen nur die Werkzeuge und die Infrastruktur, um diese Technik nachzubauen. Das erklärt, warum sie immer fortschrittlichere Maschinen entwickelt.
+
+#### Prolog
+
+**Szene 1: Die Flucht**
+- Schwarzer Bildschirm. Schweres Atmen, Schritte auf metallischem Boden, in der Ferne Alarmsirenen.
+- Die schwarze Vignette öffnet sich langsam: eine hochtechnologisierte Stadt im Regen, gewaltige Gebäude, futuristische Infrastruktur, künstliches Licht.
+- Wir laufen, wohin, wissen wir nicht. Sie: „Scheiße … scheiße …“ Hinter uns werden Stimmen lauter: „Da vorne!“
+- Schüsse fallen, Funken schlagen aus einer Wand. Ein Schuss trifft unser Bein. Sie: „ARGH!“
+- Wir stürzen. Die Kamera schlägt seitlich auf, die Sicht verschwimmt, eine rote Vignette pulsiert im Takt des Herzschlags.
+- Schwere Schritte kommen näher. Wir drehen uns auf den Rücken, eine undeutliche Gestalt steht über uns. Unbekannte Stimme: „Wir brauchen sie lebend.“
+- Ein Schlag mit dem Gewehrkolben ins Gesicht. Schwarz.
+
+**Szene 2: Das Labor**
+- Ein gleichmäßiges elektronisches Piepen. Wir öffnen kurz die Augen: Kalte Deckenbeleuchtung zieht über uns hinweg, wir liegen auf einem rollenden Laborwagen, umgeben von Menschen in Schutzkleidung. Sie: „Wo … bin ich?“ Schwarz.
+- Wir erwachen erneut. Unser Körper ist fixiert, durch eine Glasscheibe beobachten uns mehrere Personen. Stimme: „Die Vitalwerte stabilisieren sich.“ Sie: „Was macht ihr mit mir?!“ Schwarz.
+- Ein letzter Erinnerungsfetzen: eine gewaltige Maschine, elektrische Entladungen, ein tiefes Brummen. Stimme: „Wir sind bereit.“ Zweite Stimme: „Und wenn sie es nicht überlebt?“ Stille.
+- Ein greller weißer Lichtblitz. Alle Geräusche verstummen abrupt.
+
+**Szene 3: Eine fremde Welt**
+- Vogelgezwitscher, Wind in den Baumkronen, in der Nähe plätschert Wasser. Langsam öffnen wir die Augen.
+- Wir liegen im Gras, Sonnenstrahlen fallen durch die Blätter. Keine Gebäude, keine Maschinen, keine Menschen.
+- Wir betrachten unsere Hände, fassen uns an die Nase und versuchen aufzustehen. Sie: „Was zur Hölle …“ Wir schauen uns um. „Wo bin ich hier?“
+- Die Kamera fährt langsam hinter die Figur, zum ersten Mal sehen wir sie vollständig.
+- Die Steuerung wird freigegeben. Keine Questmarkierung, keine Erklärung. Nur die Natur.
+
+#### Die Geschichte im Takt der Zeitalter
+
+| Spielphase | Geschichte |
+|---|---|
+| Steinzeit | Überleben in einer unbekannten Welt |
+| Mechanisierung | erste Hinweise auf frühere Bewohner |
+| Dampfzeitalter | Entdeckung unerklärlicher Ruinen |
+| Elektrifizierung | Empfang mysteriöser Funksignale |
+| Raumfahrt | Entdeckung künstlicher Objekte im Sonnensystem |
+| Interplanetare Industrie | Hinweise auf das Experiment |
+| Interstellare Raumfahrt | Suche nach der ursprünglichen Heimat |
+
+#### Kleine Details mit langfristiger Bedeutung
+
+- Die Narbe auf der Nase bleibt das ganze Spiel über sichtbar.
+- Die Schussverletzung ist beim Erwachen auf unerklärliche Weise verheilt.
+- Die Maschine aus dem Labor hat ein eigenes Geräusch, das man viele Spielstunden später wiedererkennt.
+- Auf anderen Planeten finden sich Symbole, die schon im Labor zu sehen waren.
+- Die Musik des Prologs kehrt in späteren Schlüsselmomenten zurück.
+
+#### Die Jäger
+
+Gejagt wird sie von einer Art Polizei, eher einer staatlichen Organisation, die vielleicht sogar über dem Staat steht. Arbeitstitel: **das Direktorat**. Wie sie entkommen ist und was die Maschine mit ihr gemacht hat, erklärt sich erst im Verlauf der Geschichte.
+
+#### Vorschläge des Leads dazu (noch offen)
+
+- **Das Logbuch beginnt als ihr Tagebuch.** Am Anfang gibt es keine Markierungen und keine Erklärungen. Nach der ersten Nacht schreibt sie zum ersten Mal: was sie gesehen hat, was sie braucht und was sie bauen will. Daraus wird nach und nach das Logbuch mit Tech-Baum und Engpässen. Das Spiel führt so, ohne den stillen Anfang zu brechen.
+- **Zwei Enden:** Das Sternentor führt am Ende in ihre alte Welt. Sie kann hindurchgehen oder bleiben, und das Endspiel geht in beiden Fällen weiter.
+- **Die Würfelwelt verrät sich:** An der ersten Würfelkante merkt sie, dass diese Welt gebaut ist, passend zum Funksignal und den Ruinen der späteren Zeitalter.
+- **Die Verfolgung wird spielbar und ist zugleich die Bewegungs-Lehrstunde** (4 bis 6 Minuten). Nach dem Öffnen der Vignette folgen sechs Stationen:
+  1. Gänge mit Alarmlicht: Überspringen und Hochstemmen.
+  2. Lüftungsschacht mit vorbeischwebender Drohne: Kriechen.
+  3. Dächer im Regen über der Stadt: Hängen und Hinablassen.
+  4. Sprung auf eine fahrende Schwebebahn: Mitfahren, bis der Strom ausfällt.
+  5. Markt der Unterstadt, ihr Gesicht auf einem Fahndungsschild.
+  6. Eine Brücke vor der riesigen Anlage mit dem glühenden Ring und dem Symbol. Dort fällt der Schuss, weiter wie im Prolog.
+
+  Sie kämpft nicht. Wird man erwischt, geht es am letzten Punkt weiter. Der Schuss ist das feste Ende.
+- **Kurze Zwischensequenzen im Spiel** (15 bis 60 Sekunden, überspringbar, meist spricht sie mit sich selbst):
+  - erste Nacht: das Tagebuch am Lagerfeuer;
+  - erste Würfelkante: Rückfahrt der Kamera auf den Würfel, „Das ist nicht natürlich.“;
+  - Brennofen: Heimweh nach der Stadt;
+  - Mechanik: ein Stein mit dem Symbol;
+  - Dampf: die erste Ruine;
+  - Strom: im Rauschen des ersten Funkgeräts das Brummen der Labormaschine;
+  - Fernrohr: ein Objekt im Orbit, das sich zu ihr dreht;
+  - erste Rakete und Eintrittsplasma;
+  - Mondlandung: Heimat hängt als Würfel am Himmel;
+  - interplanetar: Aufzeichnungen über das Experiment;
+  - Sternentor: durch den Ring die Stadt im Regen, zurück oder bleiben.
+
+  Dazu selten stille Momente, etwa ein Satz beim Sonnenaufgang.
+- **Die Stadt am Ende betretbar:** Der Prolog-Schauplatz wird als echter Ort gebaut. Geht sie am Ende durch das Sternentor, kann man dort herumlaufen, Jahre später und vielleicht verändert.
+
+#### Was die Geschichte von der Engine braucht
+
+- **Ton:** Musik mit Übergängen und Leitmotiven, Raumklang (Schritte, Wind, Wasser, Vögel), wiedererkennbare Geräusche wie die Labormaschine und Stimmen. Ton ist in E0 bis E9 bisher nicht geplant; dafür gibt es jetzt E10 im Fahrplan.
+- **Zwischensequenzen:** Kamerafahrten, Überblendungen und Vignetten, Herzschlag-Effekt, gesprochene Zeilen mit Untertiteln.
+  - **Entscheidung 29.11.:** Sie laufen **in der Engine** und nicht als vorgerenderte Videos. So passt der Look, die Verfolgung bleibt spielbar, Änderungen kosten kein Neurendern, und die Stadt aus dem Prolog wird am Ende ein begehbarer Ort.
+  - Gebraucht wird dafür ein Sequenz-System in E10: eine Zeitleiste für Kamerapfade, Animationen, Ton, Überblendungen und Untertitel. Die festen Kamerarouten aus E3 sind schon ein Anfang.
+  - **Blender** dient für Vorvisualisierung, Storyboard und Teaser, die jetzt schon entstehen können, und für das Modell der Kraxlerin, das als glTF in die Engine kommt.
+- **Figuren außer der Spielerin:** die Verfolger und das Laborpersonal in Schutzkleidung. Sie nutzen denselben Figuren-Teil wie die Kraxlerin (E8).
+- **Der Prolog-Schauplatz:** eine Stadt im Regen und ein Labor. Gebaut wird beides aus Blöcken mit Leuchtflächen (E5) und Regen (E9), als eigener kleiner Ort vor Heimat.
+
+#### Wie das ohne Filmteam geht (Lead, 29.11.)
+
+Der Owner ist Regisseur, nicht Handwerker: Er entscheidet Geschichte, Stimmung und was gut ist. Die Agenten bauen, und die Menge an Material bleibt klein.
+- **Die Stadt entsteht aus einem Generator, nicht von Hand.** Wie beim Gelände erzeugt ein Stadt-Generator Türme, Fassaden mit beleuchteten Fenstern, Leuchtschilder, Straßen und Brücken aus rund 30 bis 40 Blocksorten (Metall, Glas, Beton, Leuchtplatten). Deren Texturen kommen aus dem eigenen Texturgenerator.
+- **Die meisten Figuren tragen Masken:** Verfolger mit Helm und Rüstung, Laborpersonal in Schutzanzügen. Ein Grundkörper und zwei Anzüge reichen, Gesichter braucht nur die Kraxlerin.
+- **Vieles spielt in der Ich-Sicht:** die Verfolgung, das Aufwachen auf dem Laborwagen, verschwommene Sicht, Deckenlichter. Man sieht dabei nur Hände und Arme, und Dunkelheit, Regen, Unschärfe und schnelle Schnitte verbergen Details.
+- **Bewegungen vor der Handykamera:** Der Owner spielt Klettern, Hochstemmen und Stürzen selbst vor, und ein Werkzeug macht daraus Animationen (Bewegungserfassung aus Video). Oder die Agenten bauen Animationen, die sich per Programm an Kanten und Hände anpassen.
+- **Zwischensequenzen sind Dateien:** Die Agenten übersetzen das Drehbuch in Sequenz-Dateien. Der Owner sieht sich die Vorschau als Video an und sagt, was anders sein soll („langsamer“, „mehr Regen“). Bewertet wird wie bei den Schönheitsrunden: Richter beurteilen Tempo, Bildaufbau und Wirkung, ein Verbesserer setzt es um.
+- **Ton im kleinen Umfang:** etwa 30 bis 50 Geräusche, aus freien Sammlungen mit passender Lizenz oder per Synthese erzeugt; drei bis vier Musikstücke; Stimmen vom Owner oder von Freunden mit einem guten Mikrofon, sonst Untertitel.
+- **Reihenfolge:** Der Prolog wird erst am Ende poliert, wenn Engine und Spiel stehen. Bis dahin reichen das Drehbuch und, wer will, ein Storyboard.
 
 ### Zeitalter
 
@@ -347,6 +474,7 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 | **E7** | Wolken, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit) |
 | **E8** | Simulationskern: Befehle, Takt, Spielerkörper, Kollision, Bauen/Abbauen, Speichern | laufen, graben, bauen auf allen sechs Seiten; Spielstand übersteht Neustart |
 | **E9** | Wetter, Effekte und Detail: Effekt-System (Partikel, Rauch, Feuer, Lichtstrahlen, Hitzeflimmern, Bildschirm-Effekte), Nässe, Schnee, Gras mit Wind | Vergleichsbilder im Budget: Schneesturm, Regen, Lagerfeuer bei Nacht mit Rauch und Funken, Dampfmaschine, Lichtstrahl im Nebel, Wasserspritzer, Eintrittsplasma einer Testkapsel |
+| **E10** | Ton und Musik: Raumklang, Musik mit Übergängen und Leitmotiven, Stimmen mit Untertiteln, Zwischensequenzen mit Kamerafahrten | Prolog-Szene 3 (Erwachen auf Heimat) mit Ton als Vorführung; Tonbudget gemessen |
 
 ## Phase II – Das Spiel auf der neuen Engine
 

@@ -3,7 +3,8 @@
 //! Responsibility: window, input, debug views, headless shots, benchmarks and tools. It glues
 //! content, textures and the renderer together and is the only crate that prints.
 //!
-//! Binding contract: `engine/docs/ARCHITEKTUR.md`, sections 4.5 and 5.4.
+//! Binding contracts: `engine/docs/ARCHITEKTUR.md`, sections 4.5 and 5.4, and for the cube
+//! scene of E3 `engine/docs/STREAMING.md` section 8.
 //!
 //! | command | module | what it does |
 //! |---|---|---|
@@ -11,8 +12,9 @@
 //! | `cpe proctex-sheet` | [`sheet`], [`pack_sheet`] | writes the contact sheet of the procedural textures, or of a pack's textures, as PNG |
 //! | `cpe content-check` | [`content_check`] | loads content packs, generates their textures, fills the material colours |
 //! | `cpe run` | [`run`](mod@run) | a window over a scene with a free-fly camera, HUD, debug views and draw paths |
-//! | `cpe shot` | [`shot`] | one headless frame of a scene camera as PNG |
-//! | `cpe bench` | [`bench`] | renderer measurements per sub-scene as JSON |
+//! | `cpe shot` | [`shot`] | one headless frame of a scene camera as PNG (cube: a settled showcase shot or a deterministic route replay) |
+//! | `cpe bench` | [`bench`] | renderer measurements per sub-scene as JSON; the cube scene's paced route benches, throughput and acceptance (schema 2) |
+//! | `cpe probe` | [`probe`] | the image probes of the cube scene: cracks, LOD pops, silhouettes, fades |
 //!
 //! The glue between the crates: [`assets`] turns content packs into the renderer's material
 //! table and texture array, cp-worldgen's palette and the tables of cp-voxel and cp-mesh;
@@ -38,6 +40,7 @@ pub mod json;
 pub mod logger;
 pub mod metrics;
 pub mod pack_sheet;
+pub mod probe;
 pub mod run;
 pub mod scene;
 pub mod sheet;
@@ -109,7 +112,11 @@ pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
             write_out(out, &report.to_string())
         }
         Command::Run(args) => {
-            let summary = run::run(args)?;
+            let cube = run::CubeRunOptions {
+                route: args.route,
+                generator: args.generator,
+            };
+            let summary = run::run_with(args, cube)?;
             write_out(out, &format!("{summary}\n"))
         }
         Command::Shot(args) => {
@@ -118,6 +125,10 @@ pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
         }
         Command::Bench(args) => {
             let info = bench::run(args)?;
+            write_out(out, &format!("{info}\n"))
+        }
+        Command::Probe(args) => {
+            let info = probe::run(args)?;
             write_out(out, &format!("{info}\n"))
         }
     }

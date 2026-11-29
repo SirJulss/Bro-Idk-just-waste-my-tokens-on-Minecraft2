@@ -7,14 +7,17 @@ use cp_core::det;
 use thiserror::Error;
 
 use super::camera::{Camera, FrameCamera, Lighting, cloud_anchor};
-use super::cull::DrawList;
-use super::ground::{GroundMap, GroundTexture};
+use super::cull::{CullParams, DrawList};
+use super::depth::{DepthImage, PendingDepth, encode_depth_copy, read_rows};
+use super::ground::{FaceGroundMaps, GroundMap, GroundTexture};
+use super::hiz::{HiZ, HiZLayouts};
 #[cfg(test)]
 use super::layout::COUNTER_WORDS;
 use super::layout::{
-    CULL_WORKGROUP, DRAW_CLASSES, EDGE_OVERLAP_PX, GpuDrawItem, GpuFrame, GpuObject,
-    MAX_ITEM_DRAWS, QUAD_BYTES, SEGMENTS,
+    COUNTER_LATE_DRAWS, CULL_WORKGROUP, DRAW_CLASSES, EDGE_OVERLAP_PX, GpuDrawItem, GpuFrame,
+    GpuObject, MAX_ITEM_DRAWS, QUAD_BYTES, SEGMENTS,
 };
+use super::memory::{MemoryReport, texture_bytes};
 use super::pipelines::{
     FrameBuffers, GraphIds, Layouts, Modules, PIPELINE_COUNT, Pipelines, ScratchLayout,
     ScreenUniforms, TransientBindings, bind_group, create_buffers, create_pipelines, graph_desc,
@@ -22,7 +25,7 @@ use super::pipelines::{
 };
 use super::scene::{SceneLimits, VoxelError, VoxelScene, pool_quads_for_bytes};
 use super::stats::{CountersReadback, FrameStats, VisibleCounts};
-use super::taa::{GpuTaa, History, is_cut, jitter_ndc};
+use super::taa::{CUT_DISTANCE, GpuTaa, History, is_cut, jitter_ndc};
 use crate::debug_view::{DebugView, DebugViewSet, DebugViewState};
 use crate::error::RenderError;
 use crate::frame_graph::{FrameGraph, FrameTimings};
@@ -205,6 +208,10 @@ pub struct VoxelRenderer {
     debug: DebugViewState,
     readback: CountersReadback,
     previous: Option<FrameCamera>,
+    /// Distance the camera moved between the last two frames (m, its frame's coordinates).
+    camera_travel: f32,
+    /// [`Self::set_still_travel`].
+    still_travel: Option<f32>,
     /// The history of temporal anti-aliasing (renderers with it only), at the output size.
     history: Option<History>,
     /// The debug view of the last frame: a new view starts a new history.
@@ -212,6 +219,32 @@ pub struct VoxelRenderer {
     startup_ms: f64,
     /// Edge overlap of the quads in pixels: [`EDGE_OVERLAP_PX`], or what a test set.
     edge_overlap_px: f32,
+    hiz_layouts: HiZLayouts,
+    /// The Hi-Z pyramid of the output size of the last frame that culled with it.
+    hiz: Option<HiZ>,
+    /// Whether path A culls in two phases against the Hi-Z pyramid.
+    hiz_enabled: bool,
+    /// The per-item history of Hi-Z culling must be reset before its next use.
+    hiz_reset: bool,
+    /// Draw items below which the two phases pause ([`VoxelRenderer::set_hiz_min_items`]).
+    hiz_min_items: u32,
+    /// Whether the last frame culled in two phases (the hysteresis of `hiz_min_items`).
+    hiz_active: bool,
+    /// The frame clock of the fades, ms.
+    clock_ms: u32,
+    /// The space factor and the cloud opacity of the interim orbit lighting.
+    space: f32,
+    cloud_opacity: f32,
+    /// `R + sea level` (m) of the cube body the camera's frame belongs to; 0 on a plane world.
+    cube_sea_radius: f32,
+    /// The dither threshold every pixel uses instead of the ordered pattern, plus one (0: the
+    /// pattern), see [`Self::set_uniform_dither`].
+    uniform_dither: u32,
+    /// The camera move (m) between two frames above which temporal anti-aliasing cuts.
+    taa_cut_distance: f64,
+    /// The next frame copies its depth for [`Self::take_depth`].
+    depth_requested: bool,
+    pending_depth: Option<PendingDepth>,
 }
 
 impl VoxelRenderer {
@@ -236,9 +269,10 @@ impl VoxelRenderer {
         let scene = VoxelScene::new(gpu, limits, config.upload_budget_bytes)?;
         let class_capacity = MAX_ITEM_DRAWS * config.max_draw_items;
         let scratch = ScratchLayout::new(config.max_draw_items);
-        let buffers = create_buffers(gpu, class_capacity, &scratch)?;
+        let buffers = create_buffers(gpu, class_capacity, &scratch, config.max_draw_items)?;
         let library = ShaderLibrary::builtin();
         let cull_module = library.create_module(gpu, "voxel/cull.wgsl")?;
+        let hiz_module = library.create_module(gpu, "voxel/hiz.wgsl")?;
         let gbuffer_module = library.create_module(gpu, "voxel/gbuffer.wgsl")?;
         let lighting_module = library.create_module(gpu, "voxel/lighting.wgsl")?;
         let taa_module = library.create_module(gpu, "voxel/taa.wgsl")?;
@@ -246,6 +280,7 @@ impl VoxelRenderer {
         let bounds_module = library.create_module(gpu, "voxel/bounds.wgsl")?;
         let modules = Modules {
             cull: &cull_module,
+            hiz: &hiz_module,
             gbuffer: &gbuffer_module,
             lighting: &lighting_module,
             taa: &taa_module,
@@ -275,6 +310,7 @@ impl VoxelRenderer {
                         buffers.args.as_entire_binding(),
                         buffers.buckets.as_entire_binding(),
                         buffers.counters.as_entire_binding(),
+                        buffers.history.as_entire_binding(),
                     ],
                 );
                 let geometry = bind_group(
@@ -330,10 +366,26 @@ impl VoxelRenderer {
             debug: DebugViewState::new(DebugViewSet::ALL),
             readback,
             previous: None,
+            camera_travel: 0.0,
+            still_travel: None,
             history: None,
             last_view: None,
             startup_ms: started.elapsed().as_secs_f64() * 1.0e3,
             edge_overlap_px: EDGE_OVERLAP_PX,
+            hiz_layouts: created.hiz_layouts,
+            hiz: None,
+            hiz_enabled: false,
+            hiz_reset: true,
+            hiz_min_items: 0,
+            hiz_active: false,
+            clock_ms: 0,
+            space: 0.0,
+            cloud_opacity: 1.0,
+            cube_sea_radius: 0.0,
+            uniform_dither: 0,
+            taa_cut_distance: CUT_DISTANCE,
+            depth_requested: false,
+            pending_depth: None,
         };
         log::info!(
             "voxel renderer: {PIPELINE_COUNT} pipelines in {:.1} ms, pool {} MiB ({} quads), \
@@ -378,15 +430,41 @@ impl VoxelRenderer {
     }
 
     /// Replaces the ground map that colours grass and leaves and lays ground cover (a new
-    /// renderer has an empty one, under which the shaders keep their defaults).
+    /// renderer has an empty one, under which the shaders keep their defaults); replaces face
+    /// maps as well.
     ///
     /// # Errors
     /// [`RenderError::Voxel`] with [`VoxelError::InvalidGroundMap`] for a map outside its
     /// ranges, [`RenderError::Wgpu`] when the GPU refuses the texture.
     pub fn set_ground_map(&mut self, gpu: &GpuContext, map: &GroundMap) -> Result<(), RenderError> {
         map.validate()?;
+        self.bind_ground(gpu, |device| GroundTexture::new(device, &gpu.queue, map))
+    }
+
+    /// Replaces the ground map by the per-face maps of a cube body (docs/STREAMING.md §6.8):
+    /// items with a [`UpMode::Face`](super::UpMode::Face) or
+    /// [`UpMode::PerCell`](super::UpMode::PerCell) mode sample the layer of their up face;
+    /// legacy items find no map.
+    ///
+    /// # Errors
+    /// [`RenderError::Voxel`] with [`VoxelError::InvalidGroundMap`] for maps outside their
+    /// ranges, [`RenderError::Wgpu`] when the GPU refuses the texture.
+    pub fn set_face_ground_maps(
+        &mut self,
+        gpu: &GpuContext,
+        maps: &FaceGroundMaps,
+    ) -> Result<(), RenderError> {
+        maps.validate()?;
+        self.bind_ground(gpu, |device| GroundTexture::faces(device, &gpu.queue, maps))
+    }
+
+    fn bind_ground(
+        &mut self,
+        gpu: &GpuContext,
+        make: impl FnOnce(&wgpu::Device) -> GroundTexture,
+    ) -> Result<(), RenderError> {
         let (ground, textures) = capture(gpu, "voxel ground map", |device| {
-            let ground = GroundTexture::new(device, &gpu.queue, map);
+            let ground = make(device);
             let textures = texture_bind_group(
                 device,
                 &self.texture_layout,
@@ -399,6 +477,261 @@ impl VoxelRenderer {
         self.ground = ground;
         self.texture_bind_group = textures;
         Ok(())
+    }
+
+    /// Sets the frame clock (ms, wrapping) of the next frames: the GPU-timed fades ramp with
+    /// it, and meshes that complete record it as their resident-since time
+    /// (docs/STREAMING.md §6.3). 0 by default.
+    pub fn set_clock_ms(&mut self, clock_ms: u32) {
+        self.clock_ms = clock_ms;
+        self.scene.set_clock_ms(clock_ms);
+    }
+
+    /// The frame clock of the next frame, ms.
+    pub fn clock_ms(&self) -> u32 {
+        self.clock_ms
+    }
+
+    /// Switches two-phase Hi-Z occlusion culling of path A on or off (docs/STREAMING.md §6.6).
+    /// Off by default: gate A8 makes it the default only if the GPU frame time's P95 with it is
+    /// at most the P95 without it on every E3 route, and at the E3 integration it was higher on
+    /// `flight` and `lowpass`. Paths B and direct and the Holes view cull by the frustum only.
+    pub fn set_hiz(&mut self, enabled: bool) {
+        if enabled && !self.hiz_enabled {
+            self.hiz_reset = true;
+        }
+        self.hiz_enabled = enabled;
+    }
+
+    /// Pauses two-phase Hi-Z culling while the scene has fewer than `items` draw items (0, the
+    /// default: never). The pyramid and the second culling pass cost the same GPU time for any
+    /// scene, so below some size they cost more than the draws they save: from orbit a body
+    /// has a few hundred items and nothing in front of them. The pause ends at `items` and
+    /// begins below three quarters of it; after it every history entry counts as visible, as
+    /// after a camera cut, so the images stay those of frustum culling.
+    pub fn set_hiz_min_items(&mut self, items: u32) {
+        self.hiz_min_items = items;
+    }
+
+    /// Whether two-phase Hi-Z culling is on (it runs on path A outside the Holes view).
+    pub fn hiz(&self) -> bool {
+        self.hiz_enabled
+    }
+
+    /// Sets the interim orbit lighting until E5 (docs/STREAMING.md §6.9): `space` (`0..=1`;
+    /// 0 on the ground, 1 above the atmosphere) fades the sky, its horizon band, the clouds
+    /// and the fog out and takes the hemisphere sky light down to a fifth, the sun disc stays;
+    /// `cloud_opacity` (`0..=1`) fades the cloud layer. The defaults (0, 1) keep the E2
+    /// image; values outside the ranges are clamped, NaN counts as the default.
+    pub fn set_space(&mut self, space: f32, cloud_opacity: f32) {
+        let unit = |value: f32, default: f32| {
+            if value.is_nan() {
+                default
+            } else {
+                det::clamp(value, 0.0, 1.0)
+            }
+        };
+        self.space = unit(space, 0.0);
+        self.cloud_opacity = unit(cloud_opacity, 1.0);
+    }
+
+    /// Tells the lighting pass that the camera's reference frame is the body frame of a cube
+    /// body whose sea level lies `sea_radius` metres from its centre along every face axis
+    /// (`R + sea level`): heights of the fog and of the thin air seen from orbit are then the
+    /// cube altitude `max(|x|, |y|, |z|) - sea_radius` of each point instead of its height
+    /// along `up`, the sky goes on below the horizon (past an edge there is air, not ground),
+    /// and the body gets a glow along its limb. `None` (the default; also any value that is
+    /// not finite and positive) keeps the plane world of E2, bit for bit.
+    pub fn set_cube_body(&mut self, sea_radius: Option<f32>) {
+        self.cube_sea_radius = match sea_radius {
+            Some(radius) if radius.is_finite() && radius > 0.0 => radius,
+            _ => 0.0,
+        };
+    }
+
+    /// For a still image of a moving camera (a tool renders the same pose for several
+    /// frames): the distance in metres the camera would move per frame. The lighting pass
+    /// fades what cannot be accumulated over frames that far apart (the ripples of a cube
+    /// body's sea) as it does in the moving image. `None` (the default; also a value that is
+    /// not finite or negative) measures the distance between the frames' cameras.
+    pub fn set_still_travel(&mut self, metres_per_frame: Option<f32>) {
+        self.still_travel = metres_per_frame.filter(|m| m.is_finite() && *m >= 0.0);
+    }
+
+    /// A tool switch for crack checks (docs/STREAMING.md §8.7): with `Some(threshold)`
+    /// (0..=15) every pixel compares its fades against this one dither threshold instead of
+    /// the 4 x 4 ordered pattern, so each fading family shows as its parent or as its children
+    /// over the whole image, with the wall masks of the frame. The sixteen images together
+    /// show every (pixel, threshold) pair of the frame, and none of them has the pattern's
+    /// stipple, which reads as holes wherever a parent's and its children's silhouettes
+    /// differ against the sky. `None` (the default) draws the ordered pattern.
+    ///
+    /// # Panics
+    /// If the threshold is above 15.
+    pub fn set_uniform_dither(&mut self, threshold: Option<u8>) {
+        self.uniform_dither = match threshold {
+            Some(threshold) => {
+                assert!(threshold < 16, "a dither threshold lies in 0..=15");
+                u32::from(threshold) + 1
+            }
+            None => 0,
+        };
+    }
+
+    /// `R + sea level` (m) of [`Self::set_cube_body`], `None` on a plane world.
+    pub fn cube_body(&self) -> Option<f32> {
+        (self.cube_sea_radius > 0.0).then_some(self.cube_sea_radius)
+    }
+
+    /// The space factor and the cloud opacity of [`Self::set_space`].
+    pub fn space(&self) -> (f32, f32) {
+        (self.space, self.cloud_opacity)
+    }
+
+    /// Sets how far (m) the camera may move between two frames before temporal anti-aliasing
+    /// drops its history (docs/STREAMING.md §6.9; cp-app passes `max(50 m, 0.1 · altitude)`).
+    /// [`CUT_DISTANCE`](super::CUT_DISTANCE) by default; a value that is not finite and
+    /// positive restores it.
+    pub fn set_taa_cut_distance(&mut self, metres: f64) {
+        self.taa_cut_distance = if metres.is_finite() && metres > 0.0 {
+            metres
+        } else {
+            CUT_DISTANCE
+        };
+    }
+
+    /// The camera move (m) above which temporal anti-aliasing cuts.
+    pub fn taa_cut_distance(&self) -> f64 {
+        self.taa_cut_distance
+    }
+
+    /// Whether rendering `camera` into an output of `target_size` next would start the
+    /// history of temporal anti-aliasing anew (a TAA cut, docs/STREAMING.md §3.3): the first
+    /// frame, a new output size or debug view, a [`Self::reset_temporal_history`] since the
+    /// last frame, a camera move beyond the cut distance, a turn beyond the cut angle or a new
+    /// lens. Always false without temporal anti-aliasing.
+    pub fn is_taa_cut(&self, camera: &Camera, target_size: (u32, u32)) -> bool {
+        if !self.config.temporal_aa {
+            return false;
+        }
+        let size = (target_size.0.max(1), target_size.1.max(1));
+        let Some(previous) = &self.previous else {
+            return true;
+        };
+        let now = FrameCamera {
+            camera: *camera,
+            aspect: size.0 as f32 / size.1 as f32,
+            jitter: [0.0, 0.0],
+        };
+        // No history to continue: none of this size, or one that was reset.
+        self.history
+            .as_ref()
+            .is_none_or(|history| history.size != size || history.frames.is_none())
+            || self.last_view != Some(self.debug.current())
+            || is_cut(&now, previous, self.taa_cut_distance)
+    }
+
+    /// Asks the next frame to copy its final depth for [`Self::take_depth`] (tools and probes,
+    /// docs/STREAMING.md §6.10).
+    pub fn request_depth_readback(&mut self) {
+        self.depth_requested = true;
+    }
+
+    /// The depth of the last frame that was asked for it with
+    /// [`Self::request_depth_readback`], `None` when no frame was. Waits for the GPU (tools
+    /// only).
+    ///
+    /// # Errors
+    /// [`RenderError::Device`] on a lost device, [`RenderError::Readback`] when the copy
+    /// cannot be mapped.
+    pub fn take_depth(&mut self, gpu: &GpuContext) -> Result<Option<DepthImage>, RenderError> {
+        match self.pending_depth.take() {
+            Some(pending) => pending.read(gpu).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The levels of the Hi-Z pyramid of the last frame that culled with it, mip 0 first, as
+    /// reversed-Z depth images; `None` before such a frame. Waits for the GPU (tests and
+    /// tools only).
+    ///
+    /// # Errors
+    /// [`RenderError::Device`] on a lost device, [`RenderError::Wgpu`] or
+    /// [`RenderError::Readback`] when the copy fails.
+    pub fn read_hiz_pyramid(
+        &self,
+        gpu: &GpuContext,
+    ) -> Result<Option<Vec<DepthImage>>, RenderError> {
+        let Some(hiz) = &self.hiz else {
+            return Ok(None);
+        };
+        let mut levels = Vec::new();
+        for (level, (width, height)) in (0..).zip(super::hiz::hiz_level_sizes(hiz.size)) {
+            let padded_row = crate::headless::padded_bytes_per_row(width);
+            let buffer = capture(gpu, "voxel hiz read-back", |device| {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("voxel hiz read-back"),
+                    size: u64::from(padded_row) * u64::from(height),
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &hiz.texture,
+                        mip_level: level,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded_row),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                gpu.queue.submit([encoder.finish()]);
+                buffer
+            })?;
+            let words = read_rows(gpu, &buffer, width, height, padded_row, "hiz pyramid")?;
+            levels.push(DepthImage {
+                width,
+                height,
+                depth: words.into_iter().map(f32::from_bits).collect(),
+            });
+        }
+        Ok(Some(levels))
+    }
+
+    /// The GPU memory of the resources the renderer created, in bytes (docs/STREAMING.md
+    /// §6.11).
+    pub fn memory(&self) -> MemoryReport {
+        let (lists, uniforms, hiz_history) = self.buffers.bytes();
+        MemoryReport {
+            pool: self.scene.pool_buffer().size(),
+            items: self.scene.items_buffer().size() + lists,
+            objects: self.scene.objects_buffer().size() + uniforms,
+            targets: self.graph.pool_stats().bytes,
+            history: self.history.as_ref().map_or(0, History::bytes),
+            hiz: self.hiz.as_ref().map_or(0, |hiz| hiz.bytes) + hiz_history,
+            textures: texture_bytes(self.albedo.texture()) + self.materials.buffer().size(),
+            ground_maps: self.ground.bytes,
+            staging: self.readback.bytes()
+                + self
+                    .pending_depth
+                    .as_ref()
+                    .map_or(0, |pending| pending.buffer.size()),
+            total: 0,
+        }
+        .summed()
     }
 
     /// The draw mode of the next frames.
@@ -467,8 +800,9 @@ impl VoxelRenderer {
     }
 
     /// Forgets the history of temporal anti-aliasing: the next frame stands alone, as after a
-    /// camera cut. The renderer does this itself when the output size or the debug view
-    /// changes and when the camera jumps.
+    /// camera cut, and is a TAA cut ([`Self::is_taa_cut`]; it resets the Hi-Z history as well,
+    /// docs/STREAMING.md §6.6). The renderer does this itself when the output size or the
+    /// debug view changes and when the camera jumps.
     pub fn reset_temporal_history(&mut self) {
         if let Some(history) = &mut self.history {
             history.reset();
@@ -507,6 +841,7 @@ impl VoxelRenderer {
         }
         self.readback.collect();
         let uploads = self.scene.flush_uploads(gpu);
+        let flush = self.scene.last_flush_cost();
         let aspect = size.0 as f32 / size.1 as f32;
         let debug = self.debug.current();
         let frame_index = self.graph.frames_begun();
@@ -521,6 +856,17 @@ impl VoxelRenderer {
             },
         };
         let prev = self.previous.unwrap_or(now);
+        let camera_cut = is_cut(&now, &prev, self.taa_cut_distance);
+        // How far the camera moved since the last frame (m), 0 across a cut.
+        self.camera_travel = match self.still_travel {
+            Some(travel) => travel,
+            None if camera_cut => 0.0,
+            None => (now.camera.position - prev.camera.position).length() as f32,
+        };
+        let view_changed = self.last_view != Some(debug);
+        // Whether this frame starts the TAA history anew (docs/STREAMING.md §3.3): what
+        // `is_taa_cut` told the caller, a reset_temporal_history() since the last frame included.
+        let mut taa_cut = false;
         if temporal {
             let resized = self
                 .history
@@ -529,21 +875,55 @@ impl VoxelRenderer {
             if resized {
                 self.history = Some(History::new(gpu, size)?);
             }
-            if self.last_view != Some(debug) || is_cut(&now, &prev) {
+            if view_changed || camera_cut {
                 self.reset_temporal_history();
             }
+            taa_cut = self
+                .history
+                .as_ref()
+                .is_some_and(|history| history.frames.is_none());
         }
         self.last_view = Some(debug);
+        let mode = self.mode;
+        // Two-phase Hi-Z culling: path A only, never in the Holes view (docs/STREAMING.md §6.6).
+        let scene_items = self.scene.items_cpu().len() as u32;
+        self.hiz_active = if self.hiz_active {
+            scene_items >= self.hiz_min_items - self.hiz_min_items / 4
+        } else {
+            scene_items >= self.hiz_min_items
+        };
+        let hiz =
+            self.hiz_enabled && self.hiz_active && mode == DrawMode::A && debug != DebugView::Holes;
+        let mut reset_history = false;
+        if hiz {
+            if self.hiz.as_ref().is_none_or(|pyramid| pyramid.size != size) {
+                self.hiz = Some(capture(gpu, "voxel hiz pyramid", |device| {
+                    HiZ::new(device, &self.hiz_layouts, size)
+                })?);
+                self.hiz_reset = true;
+            }
+            // After a resize, a TAA cut (a camera cut, or a reset the caller asked for), a new
+            // debug view or a pause of the pyramid, every entry of the history counts as
+            // visible again.
+            reset_history = self.hiz_reset || camera_cut || view_changed || taa_cut;
+            self.hiz_reset = false;
+        } else {
+            self.hiz_reset = true;
+        }
         self.scene.update_objects(gpu, &now, &prev);
         let item_count = self.scene.items_cpu().len() as u32;
-        let mode = self.mode;
+        let params = CullParams {
+            clock_ms: self.clock_ms,
+            two_sided_all: debug == DebugView::Holes,
+        };
         let mut cpu_cull_ms = None;
         if mode != DrawMode::A {
             let cull_started = Instant::now();
-            self.draw_list.build(
+            self.draw_list.build_with(
                 self.scene.items_cpu(),
                 self.scene.objects_cpu(),
                 self.class_capacity,
+                params,
             );
             for class in 0..DRAW_CLASSES {
                 let first = u64::from(class * self.class_capacity);
@@ -566,7 +946,7 @@ impl VoxelRenderer {
             }
             cpu_cull_ms = Some(cull_started.elapsed().as_secs_f64() * 1.0e3);
         }
-        let uniform = self.frame_uniform(input, &now, size, item_count, frame_index, debug);
+        let uniform = self.frame_uniform(input, &now, size, item_count, frame_index, debug, hiz);
         gpu.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&uniform));
         if let Some(history) = &self.history
@@ -622,6 +1002,9 @@ impl VoxelRenderer {
             frame
                 .encoder()
                 .clear_buffer(&self.buffers.counters, 0, None);
+            if reset_history {
+                frame.encoder().clear_buffer(&self.buffers.history, 0, None);
+            }
             if item_count > 0 {
                 let blocks = item_count.div_ceil(CULL_WORKGROUP);
                 let mut pass = frame.begin_compute_pass(ids.cull)?;
@@ -648,23 +1031,48 @@ impl VoxelRenderer {
                 bounds[class].min(u64::from(self.class_capacity)) as u32
             }),
         };
+        // The Holes view draws opaque and fluid items from both sides (docs/STREAMING.md
+        // §6.10).
+        let class_pipelines = [
+            if debug == DebugView::Holes {
+                &self.pipelines.gbuffer_holes
+            } else {
+                &self.pipelines.gbuffer_opaque
+            },
+            &self.pipelines.gbuffer_cutout,
+        ];
+        let gbuffer_pass = |phase: u32, load: bool| {
+            let color = |view| {
+                if load { loaded(view) } else { cleared(view) }
+            };
+            (
+                [
+                    Some(color(albedo)),
+                    Some(color(normal)),
+                    Some(color(material)),
+                ],
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if load {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(0.0)
+                        },
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                },
+                phase,
+            )
+        };
         {
+            let (colors, depth_attachment, phase) = gbuffer_pass(0, false);
             let mut pass = frame.begin_render_pass(
                 ids.gbuffer,
                 &wgpu::RenderPassDescriptor {
-                    color_attachments: &[
-                        Some(cleared(albedo)),
-                        Some(cleared(normal)),
-                        Some(cleared(material)),
-                    ],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
+                    color_attachments: &colors,
+                    depth_stencil_attachment: Some(depth_attachment),
                     ..Default::default()
                 },
             )?;
@@ -674,12 +1082,52 @@ impl VoxelRenderer {
                 &self.texture_bind_group,
             );
             for class in 0..DRAW_CLASSES {
-                pass.set_pipeline(if class == 0 {
-                    &self.pipelines.gbuffer_opaque
-                } else {
-                    &self.pipelines.gbuffer_cutout
-                });
-                draws.record(&mut pass, class);
+                pass.set_pipeline(class_pipelines[class as usize]);
+                draws.record(&mut pass, class, phase);
+            }
+        }
+        if hiz && let Some(pyramid) = &mut self.hiz {
+            let layouts = &self.hiz_layouts;
+            let depth_group = capture(gpu, "voxel hiz depth group", |device| {
+                pyramid.depth_group(device, layouts, depth).clone()
+            })?;
+            {
+                let mut pass = frame.begin_compute_pass(ids.hiz)?;
+                pyramid.encode(
+                    &mut pass,
+                    [&self.pipelines.hiz_depth, &self.pipelines.hiz_reduce],
+                    &depth_group,
+                );
+            }
+            if item_count > 0 {
+                let blocks = item_count.div_ceil(CULL_WORKGROUP);
+                let mut pass = frame.begin_compute_pass(ids.cull_late)?;
+                pass.set_bind_group(0, &self.cull_bind_group, &[]);
+                pass.set_bind_group(1, &pyramid.cull_group, &[]);
+                pass.set_pipeline(&self.pipelines.cull_count_late);
+                pass.dispatch_workgroups(blocks, 1, 1);
+                pass.set_pipeline(&self.pipelines.cull_scan);
+                pass.dispatch_workgroups(SEGMENTS, 1, 1);
+                pass.set_pipeline(&self.pipelines.cull_scatter_late);
+                pass.dispatch_workgroups(blocks, 1, 1);
+            }
+            let (colors, depth_attachment, phase) = gbuffer_pass(1, true);
+            let mut pass = frame.begin_render_pass(
+                ids.gbuffer_late,
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &colors,
+                    depth_stencil_attachment: Some(depth_attachment),
+                    ..Default::default()
+                },
+            )?;
+            draws.bind(
+                &mut pass,
+                &self.geometry_bind_group,
+                &self.texture_bind_group,
+            );
+            for class in 0..DRAW_CLASSES {
+                pass.set_pipeline(class_pipelines[class as usize]);
+                draws.record(&mut pass, class, phase);
             }
         }
         if debug == DebugView::Overdraw {
@@ -696,8 +1144,10 @@ impl VoxelRenderer {
                 &self.texture_bind_group,
             );
             pass.set_pipeline(&self.pipelines.overdraw);
-            for class in 0..DRAW_CLASSES {
-                draws.record(&mut pass, class);
+            for phase in 0..if hiz { 2 } else { 1 } {
+                for class in 0..DRAW_CLASSES {
+                    draws.record(&mut pass, class, phase);
+                }
             }
         }
         {
@@ -774,6 +1224,11 @@ impl VoxelRenderer {
             self.readback
                 .encode(frame.encoder(), &self.buffers.counters, slot);
         }
+        if self.depth_requested {
+            let texture = frame.texture(ids.depth);
+            self.pending_depth = Some(encode_depth_copy(gpu, frame.encoder(), &texture, size)?);
+            self.depth_requested = false;
+        }
         frame.submit()?;
         if let Some(slot) = readback_slot {
             self.readback.submitted(slot, frame_index);
@@ -790,7 +1245,11 @@ impl VoxelRenderer {
             DrawMode::B | DrawMode::Direct => Some(VisibleCounts {
                 frame: frame_index,
                 draws: [self.draw_list.draws(0), self.draw_list.draws(1)],
+                late_draws: [0, 0],
                 quads: self.draw_list.visible_quads,
+                in_frustum_items: self.draw_list.in_frustum_items,
+                early_items: self.draw_list.drawn_items,
+                hiz_culled_items: 0,
             }),
         };
         Ok(FrameStats {
@@ -803,9 +1262,17 @@ impl VoxelRenderer {
             cpu_cull_ms,
             cpu_frame_ms: started.elapsed().as_secs_f64() * 1.0e3,
             uploads,
+            hiz,
+            early_draws: visible.map(|counts| counts.draws),
+            late_draws: visible.map(|counts| counts.late_draws),
+            in_frustum_items: visible.map(|counts| counts.in_frustum_items),
+            hiz_culled_items: visible.map(|counts| counts.hiz_culled_items),
+            upload_ms: flush.upload_ms,
+            item_write_bytes: flush.item_write_bytes,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn frame_uniform(
         &self,
         input: &FrameInput<'_>,
@@ -814,6 +1281,7 @@ impl VoxelRenderer {
         item_count: u32,
         frame_index: u64,
         debug: DebugView,
+        hiz: bool,
     ) -> GpuFrame {
         let aspect = size.0 as f32 / size.1 as f32;
         // With this frame's jitter: the lighting pass reconstructs the points the G-buffer
@@ -822,6 +1290,7 @@ impl VoxelRenderer {
         let clip_to_render = render_to_clip.inverse();
         let light = input.lighting;
         let rgb = |v: cp_core::math::Vec3| [v.x, v.y, v.z, 0.0];
+        let rgbw = |v: cp_core::math::Vec3, w: f32| [v.x, v.y, v.z, w];
         let (width, height) = (size.0 as f32, size.1 as f32);
         // Pixels per metre across the view ray at 1 m depth; `y_axis.y` is 1 / tan(fov_y / 2).
         let focal_px = 0.5 * height * input.camera.projection(aspect).y_axis.y;
@@ -835,11 +1304,11 @@ impl VoxelRenderer {
             render_to_clip: render_to_clip.as_mat4().to_cols_array_2d(),
             clip_to_render: clip_to_render.as_mat4().to_cols_array_2d(),
             sun_direction: [sun.x, sun.y, sun.z, det::cos(light.sun_angular_radius)],
-            sun_color: rgb(light.sun_color),
+            sun_color: rgbw(light.sun_color, self.cloud_opacity),
             sky_zenith: rgb(light.sky_zenith),
             sky_horizon: rgb(light.sky_horizon),
             ground: rgb(light.ground),
-            up: rgb(up),
+            up: rgbw(up, if hiz { 1.0 } else { 0.0 }),
             tints: light.tints.map(rgb),
             viewport: [width, height, 1.0 / width, 1.0 / height],
             light: [
@@ -859,13 +1328,13 @@ impl VoxelRenderer {
                 self.scratch.total_base,
                 // The dither pattern only needs the low bits.
                 frame_index as u32,
-                0,
+                self.clock_ms,
             ],
             mode: [
                 debug.shader_value(),
                 self.mode.shader_value(),
                 u32::from(self.config.target_format.is_srgb()),
-                0,
+                self.ground.mode,
             ],
             raster: [
                 // Texture sides are at most the device's 2D limit, exact in f32.
@@ -874,7 +1343,7 @@ impl VoxelRenderer {
                 focal_px,
                 self.edge_overlap_px,
             ],
-            sky_sunset: rgb(light.sky_sunset),
+            sky_sunset: rgbw(light.sky_sunset, self.space),
             atmosphere: [
                 light.fog_falloff,
                 altitude as f32,
@@ -885,7 +1354,11 @@ impl VoxelRenderer {
                 anchor.x,
                 anchor.y,
                 anchor.z,
-                if temporal { 1.0 } else { 0.0 },
+                if temporal {
+                    1.0 + det::clamp(self.camera_travel, 0.0, 1.0e4)
+                } else {
+                    0.0
+                },
             ],
             ground_map: self.ground.uniform,
             sky_light: [
@@ -894,7 +1367,18 @@ impl VoxelRenderer {
                 light.sky_light.z,
                 light.sky_gain,
             ],
-            ground_view: self.ground.view_uniform(input.camera.position.to_array()),
+            ground_view: {
+                let mut view = self.ground.view_uniform(input.camera.position.to_array());
+                // Exact in f32 (0..=16).
+                view[3] = self.uniform_dither as f32;
+                view
+            },
+            body: [
+                input.camera.position.x as f32,
+                input.camera.position.y as f32,
+                input.camera.position.z as f32,
+                self.cube_sea_radius,
+            ],
         }
     }
 
@@ -920,10 +1404,14 @@ impl VoxelRenderer {
             let buckets = read_words(gpu, &self.buffers.buckets, first * 2, draws * 2)?;
             gpu_lists.push((args, buckets));
         }
-        self.draw_list.build(
+        self.draw_list.build_with(
             self.scene.items_cpu(),
             self.scene.objects_cpu(),
             self.class_capacity,
+            CullParams {
+                clock_ms: self.clock_ms,
+                two_sided_all: self.debug.current() == DebugView::Holes,
+            },
         );
         let cpu_lists = (0..DRAW_CLASSES as usize)
             .map(|class| {
@@ -1000,6 +1488,22 @@ impl VoxelRenderer {
     }
 }
 
+#[cfg(test)]
+impl VoxelRenderer {
+    /// The per-item history of Hi-Z culling as the GPU holds it (tests only).
+    pub(crate) fn read_hiz_history(&self, gpu: &GpuContext) -> Result<Vec<u32>, RenderError> {
+        let items = self.scene.items_cpu().len() as u64;
+        read_words(gpu, &self.buffers.history, 0, items)
+    }
+
+    /// The draw items as the GPU holds them (tests only).
+    pub(crate) fn read_items(&self, gpu: &GpuContext) -> Result<Vec<GpuDrawItem>, RenderError> {
+        let items = self.scene.items_cpu().len() as u64;
+        let words = read_words(gpu, self.scene.items_buffer(), 0, items * 16)?;
+        Ok(bytemuck::cast_slice(&words).to_vec())
+    }
+}
+
 /// The draw lists of both sides, for tests.
 #[cfg(test)]
 #[derive(Debug)]
@@ -1012,7 +1516,7 @@ pub(crate) struct DrawListPair {
 
 /// Reads `words` u32 from `buffer` at word `first` (blocking; tests only).
 #[cfg(test)]
-fn read_words(
+pub(crate) fn read_words(
     gpu: &GpuContext,
     buffer: &wgpu::Buffer,
     first: u64,
@@ -1084,9 +1588,10 @@ impl Draws<'_> {
         pass.set_index_buffer(self.buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
     }
 
-    /// The draws of `class` in the pass's current pipeline.
-    fn record(&self, pass: &mut wgpu::RenderPass<'_>, class: u32) {
-        let first_slot = class * self.capacity;
+    /// The draws of `class` of culling phase `phase` (0 early or the only one, 1 late; path A
+    /// only) in the pass's current pipeline.
+    fn record(&self, pass: &mut wgpu::RenderPass<'_>, class: u32, phase: u32) {
+        let first_slot = (phase * DRAW_CLASSES + class) * self.capacity;
         let args_offset = u64::from(first_slot) * 20;
         match self.mode {
             DrawMode::A => {
@@ -1096,7 +1601,7 @@ impl Draws<'_> {
                         &self.buffers.args,
                         args_offset,
                         &self.buffers.counters,
-                        u64::from(class) * 4,
+                        u64::from(phase * COUNTER_LATE_DRAWS as u32 + class) * 4,
                         max_count,
                     );
                 }
@@ -1191,7 +1696,8 @@ fn check_config(
         return invalid("max_draw_items must be in 1..=2^20");
     }
     let class_capacity = u64::from(MAX_ITEM_DRAWS) * u64::from(config.max_draw_items);
-    let args_bytes = u64::from(DRAW_CLASSES) * class_capacity * 20;
+    // The draw lists of both culling phases.
+    let args_bytes = 2 * u64::from(DRAW_CLASSES) * class_capacity * 20;
     let items_bytes = u64::from(config.max_draw_items) * size_of::<GpuDrawItem>() as u64;
     if args_bytes > binding || items_bytes > binding {
         return invalid("max_draw_items needs buffers beyond the storage binding limit");

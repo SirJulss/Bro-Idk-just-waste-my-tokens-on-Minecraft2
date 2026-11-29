@@ -13,6 +13,7 @@
 //! [`VoxelScene::replace_prepared`], which only reserve space and queue it, without a copy.
 
 use std::ops::Range;
+use std::time::Instant;
 
 use cp_core::face::Face;
 use cp_core::math::{IAabb, IVec3};
@@ -22,12 +23,76 @@ use thiserror::Error;
 use super::camera::{FrameCamera, GridPose, compose_object};
 use super::layout::{
     Fade, GpuDrawItem, GpuObject, MESH_LAYERS, POOL_UNIT_QUADS, QUAD_BYTES, RANGES_PER_LAYER,
-    WallMask,
+    UpMode, WallMask,
 };
 use super::state::{PreparedMesh, QuadWrite, SceneState, prepare_mesh};
 use crate::error::RenderError;
 use crate::gpu::GpuContext;
 use crate::scope::capture;
+
+/// The upload queue a mesh waits in (docs/STREAMING.md §6.5). Every flush serves the
+/// interactive lane before the streaming lane; groups ([`VoxelScene::apply_group`]) come
+/// before both and always complete in the next flush.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Lane {
+    /// What the player waits for (edits): uploaded before the streaming lane.
+    Interactive,
+    /// Streamed meshes: [`VoxelScene::insert_prepared`] and every replacement.
+    #[default]
+    Streaming,
+}
+
+/// How a chunk is drawn: its wall mask, its fade and the debug byte of the LodLag view
+/// (docs/STREAMING.md §6.10; 0 unless that view is on).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ChunkDisplay {
+    /// Faces whose wall ranges are drawn.
+    pub walls: WallMask,
+    /// The fade.
+    pub fade: Fade,
+    /// The LodLag heat byte.
+    pub debug: u8,
+}
+
+/// A chunk inserted by a group: its prepared mesh, its display and its up mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupInsert {
+    /// The mesh.
+    pub chunk: PreparedChunk,
+    /// Walls, fade and debug byte the chunk starts with.
+    pub display: ChunkDisplay,
+    /// The chunk's up mode.
+    pub up: UpMode,
+}
+
+/// Scene changes that become visible together (docs/STREAMING.md §6.5): applied by
+/// [`VoxelScene::apply_group`] with every reservation or none, uploaded in one flush whatever
+/// the budget, its removes and display changes taking effect in that flush.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UploadGroup {
+    /// New chunks.
+    pub inserts: Vec<GroupInsert>,
+    /// New meshes of existing chunks (same object, origin and level; each chunk at most once).
+    pub replaces: Vec<(ChunkId, PreparedChunk)>,
+    /// Chunks removed in the flush that completes the group.
+    pub removes: Vec<ChunkId>,
+    /// Display changes applied in that flush, after the uploads. A chunk named twice takes the
+    /// later display. Display changes of the same chunk made directly
+    /// ([`VoxelScene::set_display`], [`VoxelScene::set_wall_mask`], [`VoxelScene::set_fade`],
+    /// [`VoxelScene::set_debug_byte`]) after [`VoxelScene::apply_group`] and before that flush
+    /// come later and win: the flush applies the group's display with them on top.
+    pub displays: Vec<(ChunkId, ChunkDisplay)>,
+}
+
+/// An [`UploadGroup`] the scene refused, given back unchanged; nothing in the scene changed.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error("{error}")]
+pub struct RefusedGroup {
+    /// Why it was refused.
+    pub error: VoxelError,
+    /// The group (boxed, so that a refusal stays small).
+    pub group: Box<UploadGroup>,
+}
 
 /// A grid that is drawn (a body or a construct), by its slot in the object table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -267,6 +332,10 @@ pub struct SceneStats {
     pub pending_chunks: u32,
     /// Bytes waiting for upload.
     pub pending_bytes: u64,
+    /// Groups waiting for the next flush.
+    pub pending_groups: u32,
+    /// Draw item slots reserved by the meshes waiting for upload.
+    pub pending_items: u32,
 }
 
 /// The uploads of one call of [`VoxelScene::flush_uploads`].
@@ -280,6 +349,19 @@ pub struct UploadReport {
     pub pending_chunks: u32,
     /// Bytes still waiting.
     pub pending_bytes: u64,
+    /// Groups completed.
+    pub groups: u32,
+}
+
+/// What the last flush wrote and how long it took on the CPU (docs/STREAMING.md §6.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlushCost {
+    /// CPU time of the flush and the item writes, milliseconds.
+    pub upload_ms: f64,
+    /// Bytes of draw items written.
+    pub item_write_bytes: u64,
+    /// `write_buffer` calls for draw items.
+    pub item_writes: u32,
 }
 
 /// Why a scene operation was refused. Nothing changes when an operation fails, except that a
@@ -425,6 +507,12 @@ pub enum VoxelError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// An upload group that cannot be applied as given.
+    #[error("invalid upload group: {reason}")]
+    InvalidGroup {
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 /// The scene's buffers on the GPU and its bookkeeping. Owned by the
@@ -438,6 +526,8 @@ pub struct VoxelScene {
     objects_cpu: Vec<GpuObject>,
     upload_budget: u64,
     writes: Vec<QuadWrite>,
+    /// What the last flush and item write cost.
+    cost: FlushCost,
 }
 
 impl VoxelScene {
@@ -478,7 +568,14 @@ impl VoxelScene {
             objects_cpu: Vec::new(),
             upload_budget,
             writes: Vec::new(),
+            cost: FlushCost::default(),
         })
+    }
+
+    /// Sets the frame clock (ms) that meshes completing from now on record as their
+    /// resident-since time (the renderer does this with [`super::VoxelRenderer::set_clock_ms`]).
+    pub(crate) fn set_clock_ms(&mut self, clock_ms: u32) {
+        self.state.set_clock_ms(clock_ms);
     }
 
     /// The limits of the scene.
@@ -511,6 +608,22 @@ impl VoxelScene {
         Ok(self.state.object(id)?.desc)
     }
 
+    /// Sets the lattice centre `o` of a grid (level-0 voxels, the same on every axis; a body's
+    /// `grid_offset`, 0 by default): items with a [`UpMode::Face`] or [`UpMode::PerCell`] up
+    /// mode take their per-cell and per-texel patterns, their owner faces and their face
+    /// ground-map coordinates relative to it (docs/STREAMING.md §6.7, §6.8). Takes effect in
+    /// the next frame.
+    ///
+    /// # Errors
+    /// [`VoxelError::UnknownObject`].
+    pub fn set_object_lattice_centre(
+        &mut self,
+        id: ObjectId,
+        centre: i32,
+    ) -> Result<(), VoxelError> {
+        self.state.set_object_lattice_centre(id, centre)
+    }
+
     /// Removes a grid that has no chunks left.
     ///
     /// # Errors
@@ -539,6 +652,37 @@ impl VoxelScene {
     /// or [`VoxelError::PoolFull`]; the scene is unchanged and the chunk comes back.
     pub fn insert_prepared(&mut self, chunk: PreparedChunk) -> Result<ChunkId, RefusedChunk> {
         self.state.insert_prepared(chunk)
+    }
+
+    /// [`Self::insert_prepared`] into the upload queue of `lane` (`insert_prepared` is the
+    /// streaming lane): every flush completes the interactive lane's meshes first.
+    ///
+    /// # Errors
+    /// Those of [`Self::insert_prepared`].
+    pub fn insert_prepared_in(
+        &mut self,
+        chunk: PreparedChunk,
+        lane: Lane,
+    ) -> Result<ChunkId, RefusedChunk> {
+        self.state.insert_prepared_in(chunk, lane)
+    }
+
+    /// Applies a group of inserts, replaces, removes and display changes that must become
+    /// visible together (docs/STREAMING.md §6.5): every insert and replace gets its pool range
+    /// and item slots, or nothing changes. The group's meshes are uploaded in the next flush
+    /// whatever the budget, before every single upload, and its removes and display changes
+    /// take effect in that same flush, after the uploads. The scene keeps the order of the
+    /// calls: a direct display change of a chunk the group names, made after this call and
+    /// before the flush, is not overwritten by the group's (see [`UploadGroup::displays`]).
+    /// Returns the ids of the inserted chunks, in the order of `group.inserts`.
+    ///
+    /// # Errors
+    /// [`RefusedGroup`] with [`VoxelError::UnknownObject`], [`VoxelError::UnknownChunk`],
+    /// [`VoxelError::ReplaceChangesPlacement`], [`VoxelError::InvalidGroup`] (a chunk replaced
+    /// twice), [`VoxelError::TooManyDrawItems`] or [`VoxelError::PoolFull`]; the group comes
+    /// back unchanged and the scene is unchanged.
+    pub fn apply_group(&mut self, group: UploadGroup) -> Result<Vec<ChunkId>, RefusedGroup> {
+        self.state.apply_group(group)
     }
 
     /// Queues a new mesh for a chunk; the old one stays drawn until the new one is uploaded.
@@ -579,7 +723,9 @@ impl VoxelScene {
         self.state.remove_chunk(id)
     }
 
-    /// Sets the faces whose wall ranges are drawn (LOD borders, edited neighbours).
+    /// Sets the faces whose wall ranges are drawn (LOD borders). Stored on the chunk and baked
+    /// into its items, also when its mesh is still waiting for upload. Like every display
+    /// change it wins over the display of a group applied before it ([`UploadGroup::displays`]).
     ///
     /// # Errors
     /// [`VoxelError::UnknownChunk`].
@@ -587,12 +733,40 @@ impl VoxelScene {
         self.state.set_wall_mask(id, walls)
     }
 
-    /// Sets the cross-fade of a chunk; [`Fade::FULL`] ends it.
+    /// Sets the fade of a chunk; [`Fade::FULL`] ends it. A ramp runs on the GPU with the frame
+    /// clock, so a transition costs two calls per chunk (its start and its end).
     ///
     /// # Errors
     /// [`VoxelError::UnknownChunk`].
     pub fn set_fade(&mut self, id: ChunkId, fade: Fade) -> Result<(), VoxelError> {
         self.state.set_fade(id, fade)
+    }
+
+    /// Sets walls, fade and debug byte of a chunk at once (one item rebuild). It wins over the
+    /// display of a group applied before it, also when that group's flush comes later
+    /// ([`UploadGroup::displays`]).
+    ///
+    /// # Errors
+    /// [`VoxelError::UnknownChunk`].
+    pub fn set_display(&mut self, id: ChunkId, display: ChunkDisplay) -> Result<(), VoxelError> {
+        self.state.set_display(id, display)
+    }
+
+    /// Sets the up mode of a chunk (docs/STREAMING.md §6.8); [`UpMode::Legacy`] by default.
+    ///
+    /// # Errors
+    /// [`VoxelError::UnknownChunk`].
+    pub fn set_up_mode(&mut self, id: ChunkId, up: UpMode) -> Result<(), VoxelError> {
+        self.state.set_up_mode(id, up)
+    }
+
+    /// Sets the debug byte of a chunk: the LodLag heat `min(255, 64 · e_eye)` the LodLag view
+    /// shows (docs/STREAMING.md §6.10); 0 by default.
+    ///
+    /// # Errors
+    /// [`VoxelError::UnknownChunk`].
+    pub fn set_debug_byte(&mut self, id: ChunkId, debug: u8) -> Result<(), VoxelError> {
+        self.state.set_debug_byte(id, debug)
     }
 
     /// Whether the chunk's mesh is in the pool, so that it is drawn.
@@ -640,6 +814,7 @@ impl VoxelScene {
     }
 
     fn flush(&mut self, gpu: &GpuContext, budget: u64) -> UploadReport {
+        let started = Instant::now();
         self.writes.clear();
         let report = self.state.take_uploads(budget, &mut self.writes);
         for write in self.writes.drain(..) {
@@ -649,21 +824,38 @@ impl VoxelScene {
                 bytemuck::cast_slice(&write.quads),
             );
         }
-        self.write_items(gpu);
+        let (item_writes, item_write_bytes) = self.write_items(gpu);
+        self.cost = FlushCost {
+            upload_ms: started.elapsed().as_secs_f64() * 1.0e3,
+            item_write_bytes,
+            item_writes,
+        };
         report
     }
 
-    /// Writes the draw items changed since the last call.
-    pub(crate) fn write_items(&mut self, gpu: &GpuContext) {
+    /// What the last flush ([`Self::flush_uploads`], [`Self::flush_all_uploads`]) wrote and
+    /// how long it took on the CPU.
+    pub fn last_flush_cost(&self) -> FlushCost {
+        self.cost
+    }
+
+    /// Writes the draw items changed since the last call, nearby runs coalesced into one
+    /// write; returns the number of writes and their bytes.
+    pub(crate) fn write_items(&mut self, gpu: &GpuContext) -> (u32, u64) {
         let runs: Vec<Range<usize>> = self.state.take_dirty_items();
         let items = self.state.items();
-        for run in runs {
+        let mut bytes = 0;
+        for run in &runs {
+            let slice = &items[run.clone()];
+            bytes += std::mem::size_of_val(slice) as u64;
             gpu.queue.write_buffer(
                 &self.items,
                 (run.start * size_of::<GpuDrawItem>()) as u64,
-                bytemuck::cast_slice(&items[run]),
+                bytemuck::cast_slice(slice),
             );
         }
+        // Far fewer runs than items, which are bounded by u32.
+        (runs.len() as u32, bytes)
     }
 
     /// Composes and writes the object table for a frame seen by `now`, with `prev` and the
@@ -677,13 +869,17 @@ impl VoxelScene {
         self.objects_cpu.clear();
         for slot in self.state.object_slots() {
             self.objects_cpu.push(match slot {
-                Some(entry) => compose_object(
-                    &entry.desc.bounds,
-                    &entry.desc.pose,
-                    &entry.prev_pose,
-                    now,
-                    prev,
-                ),
+                Some(entry) => GpuObject {
+                    // The bits of the i32 (docs/STREAMING.md §6.2).
+                    reserved: entry.lattice_centre as u32,
+                    ..compose_object(
+                        &entry.desc.bounds,
+                        &entry.desc.pose,
+                        &entry.prev_pose,
+                        now,
+                        prev,
+                    )
+                },
                 None => GpuObject::default(),
             });
         }
@@ -700,6 +896,12 @@ impl VoxelScene {
 
     pub(crate) fn items_cpu(&self) -> &[GpuDrawItem] {
         self.state.items()
+    }
+
+    /// The chunk that draw item `index` belongs to (tests).
+    #[cfg(test)]
+    pub(crate) fn item_chunk(&self, index: usize) -> Option<ChunkId> {
+        self.state.item_chunk(index)
     }
 
     /// Per draw class, the most draws the items can produce in any frame.

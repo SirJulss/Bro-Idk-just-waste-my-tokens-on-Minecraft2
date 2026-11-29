@@ -66,10 +66,10 @@ pub struct StructureField {
 }
 
 /// A box of voxels relative to a layout copy's origin: `(min, max)`, half-open.
-type LayoutBox = ([i64; 3], [i64; 3]);
+pub(crate) type LayoutBox = ([i64; 3], [i64; 3]);
 
 /// One copy of the layout: each shape with its log boxes. The tree is added separately.
-const LAYOUT: [(StructureKind, &[LayoutBox]); 4] = [
+pub(crate) const LAYOUT: [(StructureKind, &[LayoutBox]); 4] = [
     (StructureKind::Pillar, &[([8, 0, 8], [9, 12, 9])]),
     (StructureKind::Wall, &[([27, 0, 8], [43, 8, 9])]),
     (
@@ -94,7 +94,7 @@ const LAYOUT: [(StructureKind, &[LayoutBox]); 4] = [
 ];
 /// The tree's trunk column relative to the copy's origin, its trunk height and crown radius in
 /// half metres.
-const LAYOUT_TREE: ([i64; 2], i64, i64) = ([125, 8], 6, 6);
+pub(crate) const LAYOUT_TREE: ([i64; 2], i64, i64) = ([125, 8], 6, 6);
 
 impl StructureField {
     /// Identity key of this generator.

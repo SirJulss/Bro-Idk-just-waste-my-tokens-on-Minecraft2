@@ -7,14 +7,19 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# Internal dependencies exactly as contract §3.1 (STREAMING.md §3.1): cp-save is the disk mesh
+# cache's pack store; cp-worldgen is a dev-dependency only (the Heimat tests).
 [dependencies]
 cp-core = { workspace = true }
 cp-jobs = { workspace = true }
 cp-mesh = { workspace = true }
+cp-save = { workspace = true }
 cp-voxel = { workspace = true }
-cp-worldgen = { workspace = true }
 
 crossbeam-channel = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
 rustc-hash = { workspace = true }
+
+[dev-dependencies]
+cp-worldgen = { workspace = true }

@@ -33,11 +33,27 @@ pub enum DebugView {
     ChunkBounds = 6,
     /// The draw path of every chunk (contract §5.3): path A, path B, direct draws.
     DrawPath = 7,
+    /// The fades (docs/STREAMING.md §6.10): children green, parents magenta, brightness = fade
+    /// level / 16; static items white.
+    Fade = 8,
+    /// The age of every chunk's mesh: resident for less than 0.25 s red, less than 1 s yellow,
+    /// then the colour of its LOD level, dimmed.
+    Residency = 9,
+    /// Wall quads orange, regular quads grey.
+    Walls = 10,
+    /// The draws of the late phase of Hi-Z culling cyan (the HUD shows the Hi-Z-culled count).
+    Occlusion = 11,
+    /// The LOD lag of every chunk by its debug byte `min(255, 64 · e_eye)`: green up to 64,
+    /// yellow up to 80, red from 96.
+    LodLag = 12,
+    /// Holes: path A without Hi-Z, every opaque and fluid item drawn from both sides; a back
+    /// face that wins the depth test is pure magenta `(1, 0, 1)`, the rest unlit albedo.
+    Holes = 13,
 }
 
 impl DebugView {
     /// Every view, ordered by number.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 14] = [
         Self::Off,
         Self::Albedo,
         Self::Normal,
@@ -46,6 +62,12 @@ impl DebugView {
         Self::Overdraw,
         Self::ChunkBounds,
         Self::DrawPath,
+        Self::Fade,
+        Self::Residency,
+        Self::Walls,
+        Self::Occlusion,
+        Self::LodLag,
+        Self::Holes,
     ];
 
     /// The number the shaders compare with the `DEBUG_VIEW_*` constants.
@@ -61,7 +83,8 @@ impl DebugView {
     }
 
     /// Stable lower-case name for command lines and reports: `off`, `albedo`, `normal`,
-    /// `depth`, `lod_level`, `overdraw`, `chunk_bounds`, `draw_path`.
+    /// `depth`, `lod_level`, `overdraw`, `chunk_bounds`, `draw_path`, `fade`, `residency`,
+    /// `walls`, `occlusion`, `lod_lag`, `holes`.
     pub const fn id(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -72,6 +95,12 @@ impl DebugView {
             Self::Overdraw => "overdraw",
             Self::ChunkBounds => "chunk_bounds",
             Self::DrawPath => "draw_path",
+            Self::Fade => "fade",
+            Self::Residency => "residency",
+            Self::Walls => "walls",
+            Self::Occlusion => "occlusion",
+            Self::LodLag => "lod_lag",
+            Self::Holes => "holes",
         }
     }
 
@@ -91,6 +120,12 @@ impl DebugView {
             Self::Overdraw => "overdraw per pixel",
             Self::ChunkBounds => "chunk bounds",
             Self::DrawPath => "draw path per chunk",
+            Self::Fade => "fade per chunk (child green, parent magenta)",
+            Self::Residency => "time since each mesh became resident",
+            Self::Walls => "wall quads orange, regular quads grey",
+            Self::Occlusion => "late Hi-Z draws cyan",
+            Self::LodLag => "LOD lag per chunk",
+            Self::Holes => "holes: back faces magenta",
         }
     }
 
@@ -236,7 +271,7 @@ mod tests {
     #[test]
     fn numbers_and_ids_are_stable_and_unique() {
         let numbers = DebugView::ALL.map(DebugView::shader_value);
-        assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
         let ids = DebugView::ALL.map(DebugView::id);
         assert_eq!(
             ids,
@@ -248,7 +283,13 @@ mod tests {
                 "lod_level",
                 "overdraw",
                 "chunk_bounds",
-                "draw_path"
+                "draw_path",
+                "fade",
+                "residency",
+                "walls",
+                "occlusion",
+                "lod_lag",
+                "holes"
             ]
         );
         for view in DebugView::ALL {
@@ -261,7 +302,7 @@ mod tests {
             assert!(!view.description().is_empty());
         }
         assert_eq!(DebugView::from_id("Albedo"), None);
-        assert_eq!(DebugView::from_shader_value(8), None);
+        assert_eq!(DebugView::from_shader_value(14), None);
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::LodLevel.wgsl_constant(), "DEBUG_VIEW_LOD_LEVEL");
     }

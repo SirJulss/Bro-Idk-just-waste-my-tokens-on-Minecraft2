@@ -147,39 +147,112 @@ impl GroundMap {
     }
 }
 
-/// The ground map on the GPU: two `Rgba8Unorm` textures of one mip level (the land and its
-/// relief; a 1 x 1 texel of [`GroundMap::NO_RELIEF`] for a map without relief) and their views.
+/// The ground maps of a cube body (docs/STREAMING.md §6.8): one square map per face, with the
+/// channels of [`GroundMap::texels`], texel `(i, j)` (i fastest) covering the face-local
+/// chart coordinates `a = q_u` and `b = q_v` (metres relative to the cube centre along the
+/// face's tangent axes `u = (n + 1) % 3`, `v = (n + 2) % 3`, contract §2.3) from
+/// `−half_edge_m + i · texel_m` and `−half_edge_m + j · texel_m`, one `texel_m` square.
+/// Items with a [`super::UpMode::Face`] or [`super::UpMode::PerCell`] mode sample the layer of
+/// their up face at `uv = ((a + R) / (size · texel), (b + R) / (size · texel))`; the lighting
+/// pass draws no ground-map patterns while face maps are bound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceGroundMaps {
+    /// Half the edge of the cube, `R` (m), finite and > 0.
+    pub half_edge_m: f64,
+    /// Edge of a texel (m), finite and > 0 (64 m for Heimat).
+    pub texel_m: f64,
+    /// Texels per side, `1..=GroundMap::MAX_SIZE` (640 for Heimat).
+    pub size: u32,
+    /// Per face in [`cp_core::face::Face::index`] order: `size * size` texels.
+    pub texels: [Vec<[u8; 4]>; 6],
+    /// Per face: the relief under the same texels, or empty. E3 validates it but draws faces
+    /// without it (§6.8 makes relief on faces optional); nothing is uploaded.
+    pub relief: [Vec<[u8; 4]>; 6],
+}
+
+impl FaceGroundMaps {
+    /// Checks the documented ranges.
+    ///
+    /// # Errors
+    /// [`VoxelError::InvalidGroundMap`] for a size out of range, a layer whose texel count
+    /// does not match it, or an edge or texel size that is not finite and positive.
+    pub fn validate(&self) -> Result<(), VoxelError> {
+        let invalid = |reason| Err(VoxelError::InvalidGroundMap { reason });
+        if self.size == 0 || self.size > GroundMap::MAX_SIZE {
+            return invalid("the side must be 1 to 4096 texels");
+        }
+        let count = (self.size as usize) * (self.size as usize);
+        if self.texels.iter().any(|layer| layer.len() != count) {
+            return invalid("every face map must hold size * size texels");
+        }
+        if self
+            .relief
+            .iter()
+            .any(|layer| !layer.is_empty() && layer.len() != count)
+        {
+            return invalid("a face relief must be empty or hold size * size texels");
+        }
+        if !(self.texel_m.is_finite() && self.texel_m > 0.0) {
+            return invalid("the texel edge must be finite and positive");
+        }
+        if !(self.half_edge_m.is_finite() && self.half_edge_m > 0.0) {
+            return invalid("the half edge must be finite and positive");
+        }
+        Ok(())
+    }
+
+    /// The four values of the frame uniform in face mode: `R` (m), `1 / (size · texel)`
+    /// (1/m), the texel edge (m) and the side in texels.
+    pub(crate) fn uniform(&self) -> [f32; 4] {
+        let extent = f64::from(self.size) * self.texel_m;
+        [
+            self.half_edge_m as f32,
+            (1.0 / extent) as f32,
+            self.texel_m as f32,
+            self.size as f32,
+        ]
+    }
+}
+
+/// The ground map on the GPU: two `Rgba8Unorm` texture arrays of one mip level (the land, one
+/// layer for a plane map and six for face maps, and the relief of a plane map; a 1 x 1 texel of
+/// [`GroundMap::NO_RELIEF`] without relief) and their array views.
 #[derive(Debug)]
 pub(crate) struct GroundTexture {
     pub(crate) view: wgpu::TextureView,
     pub(crate) relief_view: wgpu::TextureView,
     pub(crate) uniform: [f32; 4],
-    /// The map's origin in the grid (m), for the lighting pass's view of it.
+    /// The map's origin in the grid (m), for the lighting pass's view of it (plane maps).
     pub(crate) origin: [f64; 2],
-    /// Whether the map carries relief.
+    /// Whether the map carries relief the lighting pass reads.
     pub(crate) relief: bool,
+    /// 0 for a plane map, 1 for face maps (`GpuFrame::mode[3]`).
+    pub(crate) mode: u32,
+    /// Bytes of both textures.
+    pub(crate) bytes: u64,
 }
 
 /// Format of the ground map textures.
 pub(crate) const GROUND_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Creates a square `Rgba8Unorm` texture of `size` texels holding `texels` and returns its
-/// view.
+/// Creates a square `Rgba8Unorm` texture array of `size` texels with one layer per entry of
+/// `layers` and returns its array view and its bytes.
 fn upload(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
     size: u32,
-    texels: &[[u8; 4]],
-) -> wgpu::TextureView {
-    let extent = wgpu::Extent3d {
-        width: size,
-        height: size,
-        depth_or_array_layers: 1,
-    };
+    layers: &[&[[u8; 4]]],
+) -> (wgpu::TextureView, u64) {
+    // At most six layers.
+    let count = layers.len() as u32;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: extent,
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: count,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -187,39 +260,57 @@ fn upload(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        texels.as_flattened(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * size),
-            rows_per_image: Some(size),
-        },
-        extent,
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    for (layer, texels) in (0..).zip(layers) {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            texels.as_flattened(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * size),
+                rows_per_image: Some(size),
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (
+        view,
+        u64::from(size) * u64::from(size) * 4 * u64::from(count),
+    )
 }
 
 impl GroundTexture {
     /// Creates the textures of `map` (already validated) and uploads them.
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, map: &GroundMap) -> Self {
-        let view = upload(device, queue, "voxel ground map", map.size, &map.texels);
+        let (view, land_bytes) =
+            upload(device, queue, "voxel ground map", map.size, &[&map.texels]);
         let relief = !map.relief.is_empty();
-        let relief_view = if relief {
-            upload(device, queue, "voxel ground relief", map.size, &map.relief)
-        } else {
+        let (relief_view, relief_bytes) = if relief {
             upload(
                 device,
                 queue,
                 "voxel ground relief",
-                1,
-                &[GroundMap::NO_RELIEF],
+                map.size,
+                &[&map.relief],
             )
+        } else {
+            no_relief(device, queue)
         };
         Self {
             view,
@@ -227,12 +318,31 @@ impl GroundTexture {
             uniform: map.uniform(),
             origin: map.origin,
             relief,
+            mode: 0,
+            bytes: land_bytes + relief_bytes,
+        }
+    }
+
+    /// Creates the textures of the face maps `maps` (already validated) and uploads them.
+    pub(crate) fn faces(device: &wgpu::Device, queue: &wgpu::Queue, maps: &FaceGroundMaps) -> Self {
+        let layers: Vec<&[[u8; 4]]> = maps.texels.iter().map(Vec::as_slice).collect();
+        let (view, land_bytes) =
+            upload(device, queue, "voxel face ground maps", maps.size, &layers);
+        let (relief_view, relief_bytes) = no_relief(device, queue);
+        Self {
+            view,
+            relief_view,
+            uniform: maps.uniform(),
+            origin: [0.0, 0.0],
+            relief: false,
+            mode: 1,
+            bytes: land_bytes + relief_bytes,
         }
     }
 
     /// The lighting pass's view of the map for a camera at `camera` (m, in its reference
-    /// frame, whose x-z plane the map lies in): render-space x and z of the map's corner, 1
-    /// when the map carries relief (0 otherwise), and zero.
+    /// frame, whose x-z plane a plane map lies in): render-space x and z of the map's corner,
+    /// 1 when the map carries relief (0 otherwise), and zero.
     pub(crate) fn view_uniform(&self, camera: [f64; 3]) -> [f32; 4] {
         [
             (self.origin[0] - camera[0]) as f32,
@@ -241,6 +351,17 @@ impl GroundTexture {
             0.0,
         ]
     }
+}
+
+/// The one-texel relief of a map without relief.
+fn no_relief(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, u64) {
+    upload(
+        device,
+        queue,
+        "voxel ground relief",
+        1,
+        &[&[GroundMap::NO_RELIEF]],
+    )
 }
 
 #[cfg(test)]
@@ -290,6 +411,48 @@ mod tests {
         for map in bad {
             assert!(matches!(
                 map.validate(),
+                Err(VoxelError::InvalidGroundMap { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn face_maps_are_checked_and_scaled() {
+        let maps = FaceGroundMaps {
+            half_edge_m: 20_480.0,
+            texel_m: 64.0,
+            size: 640,
+            texels: std::array::from_fn(|_| vec![[128, 0, 0, 255]; 640 * 640]),
+            relief: Default::default(),
+        };
+        assert_eq!(maps.validate(), Ok(()));
+        // Heimat: R, 1 / (2R) for maps that span the face, the texel, the side.
+        assert_eq!(maps.uniform(), [20_480.0, 1.0 / 40_960.0, 64.0, 640.0]);
+        let mut bad = maps.clone();
+        bad.texels[3].pop();
+        assert!(bad.validate().is_err());
+        let mut bad = maps.clone();
+        bad.relief[2] = vec![[0; 4]; 7];
+        assert!(bad.validate().is_err());
+        let mut relief = maps.clone();
+        relief.relief[2] = vec![GroundMap::NO_RELIEF; 640 * 640];
+        assert_eq!(relief.validate(), Ok(()));
+        for bad in [
+            FaceGroundMaps {
+                size: 0,
+                ..maps.clone()
+            },
+            FaceGroundMaps {
+                texel_m: f64::NAN,
+                ..maps.clone()
+            },
+            FaceGroundMaps {
+                half_edge_m: -1.0,
+                ..maps.clone()
+            },
+        ] {
+            assert!(matches!(
+                bad.validate(),
                 Err(VoxelError::InvalidGroundMap { .. })
             ));
         }

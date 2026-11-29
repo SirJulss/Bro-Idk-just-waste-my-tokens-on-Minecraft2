@@ -1,0 +1,187 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "throughput",
+  "route": null,
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": true,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "off"
+  },
+  "method": "five teleports over S (eye level, 300 m, 3 km, 12 km, 40 km above its ground, looking along +u 16.7 degrees down), disk mesh cache off, Realtime mode with the standard worker policy, 60 Hz paced rendered frames, each place until the stream settles (at most 240 s); chunks/s = StreamStats::chunks_per_s (non-empty meshes accepted in the last 1,000 ms of frame clock) at the end of consecutive 1 s windows of frame clock from the teleport; saturated = requests queued in every frame of the window",
+  "places": [
+    {
+      "height_m": 1.7,
+      "settled": true,
+      "seconds": 2.1003766,
+      "frames": 127,
+      "completed": 15023,
+      "non_empty": 9880,
+      "failed": 0,
+      "saturated": {
+        "count": 1,
+        "mean": 3839,
+        "min": 3839
+      },
+      "burst": {
+        "seconds": 1.733,
+        "non_empty": 6784,
+        "per_second": 3914.598961339
+      },
+      "windows": [
+        {
+          "t": 1,
+          "chunks_per_s": 3839,
+          "saturated": true
+        },
+        {
+          "t": 2,
+          "chunks_per_s": 6025,
+          "saturated": false
+        }
+      ]
+    },
+    {
+      "height_m": 300,
+      "settled": true,
+      "seconds": 0.3169873,
+      "frames": 20,
+      "completed": 40,
+      "non_empty": 0,
+      "failed": 0,
+      "saturated": {
+        "count": 0,
+        "mean": null,
+        "min": null
+      },
+      "burst": null,
+      "windows": []
+    },
+    {
+      "height_m": 3000,
+      "settled": true,
+      "seconds": 1.5502268,
+      "frames": 94,
+      "completed": 79,
+      "non_empty": 79,
+      "failed": 0,
+      "saturated": {
+        "count": 0,
+        "mean": null,
+        "min": null
+      },
+      "burst": {
+        "seconds": 0.05,
+        "non_empty": 68,
+        "per_second": 1360
+      },
+      "windows": [
+        {
+          "t": 1,
+          "chunks_per_s": 79,
+          "saturated": false
+        }
+      ]
+    },
+    {
+      "height_m": 12000,
+      "settled": true,
+      "seconds": 0.9335228,
+      "frames": 57,
+      "completed": 549,
+      "non_empty": 469,
+      "failed": 0,
+      "saturated": {
+        "count": 0,
+        "mean": null,
+        "min": null
+      },
+      "burst": {
+        "seconds": 0.084,
+        "non_empty": 301,
+        "per_second": 3583.333333333
+      },
+      "windows": []
+    },
+    {
+      "height_m": 40000,
+      "settled": true,
+      "seconds": 0.9001571,
+      "frames": 55,
+      "completed": 165,
+      "non_empty": 151,
+      "failed": 0,
+      "saturated": {
+        "count": 0,
+        "mean": null,
+        "min": null
+      },
+      "burst": {
+        "seconds": 0.033,
+        "non_empty": 88,
+        "per_second": 2666.666666667
+      },
+      "windows": []
+    }
+  ],
+  "saturated": {
+    "count": 1,
+    "mean": 3839,
+    "min": 3839
+  },
+  "stream": {
+    "completed": 15856,
+    "non_empty": 10579,
+    "failed": 0,
+    "cancelled": 1111,
+    "stale": 182,
+    "job_ms_p50": 0.958500028,
+    "job_ms_p99": 5.445799828
+  },
+  "vram": {
+    "pool": 134217728,
+    "items": 53405896,
+    "objects": 57984,
+    "targets": 53913600,
+    "history": 33177600,
+    "hiz": 262144,
+    "textures": 128580,
+    "ground_maps": 9830404,
+    "staging": 128,
+    "total": 284994064
+  }
+}

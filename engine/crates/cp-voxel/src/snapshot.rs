@@ -214,7 +214,7 @@ impl VoxelSnapshot {
 }
 
 /// Writes the explicit cells of `layer` into the interior of a padded chunk.
-fn overlay_interior(cells: &mut [BlockStateId], layer: &VoxelChunk) {
+pub(crate) fn overlay_interior(cells: &mut [BlockStateId], layer: &VoxelChunk) {
     if layer.blocks.uniform_state() == Some(BlockStateId::UNCHANGED) {
         return;
     }
@@ -235,7 +235,7 @@ fn overlay_interior(cells: &mut [BlockStateId], layer: &VoxelChunk) {
 
 /// Writes the explicit cells of the face neighbour on side `face` that border the chunk into
 /// the face halo of a padded chunk.
-fn overlay_face(cells: &mut [BlockStateId], layer: &VoxelChunk, face: Face) {
+pub(crate) fn overlay_face(cells: &mut [BlockStateId], layer: &VoxelChunk, face: Face) {
     if layer.blocks.uniform_state() == Some(BlockStateId::UNCHANGED) {
         return;
     }

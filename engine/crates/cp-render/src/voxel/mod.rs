@@ -32,14 +32,24 @@
 //! - [`DrawMode::Direct`]: the CPU's list, one `draw_indexed` per bucket.
 //!
 //! The draw classes are the two pipelines: opaque (opaque and fluid layers; fluids are opaque
-//! until the water pass exists) and cutout (alpha test, and every item that is cross-fading
-//! with a dither pattern). All modes issue the same draws in the same order: class, level,
-//! item, slot, so their images are identical.
+//! until the water pass exists) and cutout (alpha test, and every item that is not full: a GPU-
+//! timed ramp or a static level of the dithered [`Fade`]). All modes issue the same draws in
+//! the same order: class, level, item, slot, so their images are identical. Items that keep no
+//! dither threshold at the frame clock draw nothing.
+//!
+//! # Streaming support (docs/STREAMING.md §6)
+//! GPU-timed integer fades ([`Fade`], [`VoxelRenderer::set_clock_ms`]); upload lanes and atomic
+//! groups ([`Lane`], [`VoxelScene::apply_group`]); coalesced item writes; two-phase Hi-Z
+//! culling on path A ([`VoxelRenderer::set_hiz`]); integer fragment bases and six-face shading
+//! for items with a [`UpMode`] other than legacy, with per-face ground maps
+//! ([`FaceGroundMaps`]); the interim orbit lighting ([`VoxelRenderer::set_space`]) and the TAA
+//! cut distance; debug views 8–13; depth read-back ([`DepthImage`]); a [`MemoryReport`].
 //!
 //! # The frame
 //! `cull` (path A) → `gbuffer` (albedo `Rgba8UnormSrgb`, normal + roughness `Rgb10a2Unorm`
 //! octahedral, material `Rgba8Unorm`, `Depth32Float` reversed Z; pixel-art sampling with
-//! texel snapping, an analytic one-pixel edge ramp and `textureSampleGrad`) → `overdraw`
+//! texel snapping, an analytic one-pixel edge ramp and `textureSampleGrad`) → with Hi-Z:
+//! `hiz` (the pyramid of the early depth) → `cull_late` → `gbuffer_late` → `overdraw`
 //! (overdraw view) → `lighting` (sun, hemispheric sky ambient, height fog, gradient sky into
 //! `Rgba16Float`) → `taa` (temporal anti-aliasing: every frame is jittered by a Halton
 //! sub-pixel offset and blended into a history reprojected from depth and the last camera,
@@ -54,8 +64,11 @@
 mod calibration;
 mod camera;
 mod cull;
+mod depth;
 mod ground;
+mod hiz;
 mod layout;
+mod memory;
 mod pipelines;
 mod pool;
 mod renderer;
@@ -71,26 +84,31 @@ pub use camera::{
     ANCHOR_MARGIN_VOXELS, CLOUD_ANCHOR_PERIOD, Camera, GridPose, Lighting, anchor_voxel,
     cloud_anchor,
 };
-pub use ground::GroundMap;
+pub use depth::DepthImage;
+pub use ground::{FaceGroundMaps, GroundMap};
+pub use hiz::{HIZ_FORMAT, hiz_base_size, hiz_cover, hiz_level_sizes, hiz_reference};
 pub use layout::{
     CULL_MARGIN, CULL_WORKGROUP, CellBounds, DRAW_CLASSES, EDGE_OVERLAP_PX, FACE_STORAGE_ORDER,
-    Fade, GpuDrawItem, GpuFrame, GpuObject, LOD_LEVELS, MAX_ITEM_DRAWS, MAX_ITEM_QUADS,
-    MAX_REGULAR_RANGE_QUADS, MAX_WALL_RANGE_QUADS, MESH_LAYERS, MeshLayer, OVERLAP_SLIDE_MAX_PX,
-    OVERLAP_STRETCH_MAX, POOL_UNIT_QUADS, QUAD_BYTES, RANGES_PER_LAYER, SEGMENTS, TEXTURED_LEVELS,
-    WallMask, storage_slot,
+    FADE_LEVELS, Fade, FadeRamp, FadeRole, GpuDrawItem, GpuFrame, GpuObject, LOD_LEVELS,
+    MAX_ITEM_DRAWS, MAX_ITEM_QUADS, MAX_REGULAR_RANGE_QUADS, MAX_WALL_RANGE_QUADS, MESH_LAYERS,
+    MeshLayer, OVERLAP_SLIDE_MAX_PX, OVERLAP_STRETCH_MAX, POOL_UNIT_QUADS, QUAD_BYTES,
+    RANGES_PER_LAYER, SEGMENTS, TEXTURED_LEVELS, UpMode, WallMask, storage_slot,
 };
+pub use memory::MemoryReport;
 pub use pipelines::{
     ALBEDO_FORMAT, DEPTH_FORMAT, HDR_FORMAT, MATERIAL_FORMAT, NORMAL_FORMAT, OVERDRAW_FORMAT,
-    PASS_BOUNDS, PASS_COMPOSITE, PASS_CULL, PASS_GBUFFER, PASS_LIGHTING, PASS_OVERDRAW,
-    PASS_OVERLAY, PASS_TAA, PIPELINE_COUNT,
+    PASS_BOUNDS, PASS_COMPOSITE, PASS_CULL, PASS_CULL_LATE, PASS_GBUFFER, PASS_GBUFFER_LATE,
+    PASS_HIZ, PASS_LIGHTING, PASS_OVERDRAW, PASS_OVERLAY, PASS_TAA, PIPELINE_COUNT,
 };
 pub use pool::{PoolRange, RangeAllocator};
 pub use renderer::{DrawMode, FrameInput, UnsupportedDrawMode, VoxelRenderer, VoxelRendererConfig};
 pub use scene::{
-    ChunkId, ChunkUpload, LayerCounts, ObjectDesc, ObjectId, PreparedChunk, RefusedChunk,
-    SceneLimits, SceneStats, UploadReport, VoxelError, VoxelScene,
+    ChunkDisplay, ChunkId, ChunkUpload, FlushCost, GroupInsert, Lane, LayerCounts, ObjectDesc,
+    ObjectId, PreparedChunk, RefusedChunk, RefusedGroup, SceneLimits, SceneStats, UploadGroup,
+    UploadReport, VoxelError, VoxelScene,
 };
 pub use stats::{FrameStats, VisibleCounts};
 pub use taa::{
-    GpuTaa, HISTORY_FORMAT, JITTER_PHASES, MIN_BLEND, STILL_BLEND, jitter_ndc, jitter_pixels,
+    CUT_DISTANCE, GpuTaa, HISTORY_FORMAT, JITTER_PHASES, MIN_BLEND, STILL_BLEND, jitter_ndc,
+    jitter_pixels,
 };

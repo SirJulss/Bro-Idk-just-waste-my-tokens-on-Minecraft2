@@ -21,12 +21,36 @@ pub struct WorldConfig {
     pub cache_bytes: usize,
 }
 
+/// Default byte budget of the base-chunk cache: 128 MiB.
+const DEFAULT_CACHE_BYTES: usize = 128 << 20;
+
 impl Default for WorldConfig {
-    /// Pyramid up to `MAX_LOD_LEVEL`, 128 MiB of cached base chunks.
+    /// Pyramid up to `MAX_LOD_LEVEL`, 128 MiB of cached base chunks: the settings of the
+    /// unbounded plane worlds.
     fn default() -> Self {
         Self {
             top_level: MAX_LOD_LEVEL,
-            cache_bytes: 128 << 20,
+            cache_bytes: DEFAULT_CACHE_BYTES,
+        }
+    }
+}
+
+impl WorldConfig {
+    /// The settings of a body's world (STREAMING.md §3.2): the edit pyramid reaches up to the
+    /// body's root level `root_level` (contract §2.2; Heimat: 10) and 128 MiB of base chunks
+    /// are cached.
+    ///
+    /// # Panics
+    /// If `root_level > MAX_LOD_LEVEL`.
+    #[must_use]
+    pub const fn for_root_level(root_level: u8) -> Self {
+        assert!(
+            root_level <= MAX_LOD_LEVEL,
+            "WorldConfig::for_root_level: root level above MAX_LOD_LEVEL"
+        );
+        Self {
+            top_level: root_level,
+            cache_bytes: DEFAULT_CACHE_BYTES,
         }
     }
 }

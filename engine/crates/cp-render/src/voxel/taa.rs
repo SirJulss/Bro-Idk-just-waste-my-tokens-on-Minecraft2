@@ -35,7 +35,8 @@ pub const STILL_BLEND: f32 = 1.0 / (2 * JITTER_PHASES) as f32;
 const _: () = assert!(STILL_BLEND < MIN_BLEND);
 
 /// A camera that moves further than this between two frames (metres) cuts: the history is
-/// dropped instead of smeared across the jump.
+/// dropped instead of smeared across the jump. The default of
+/// [`VoxelRenderer::set_taa_cut_distance`](super::VoxelRenderer::set_taa_cut_distance).
 pub const CUT_DISTANCE: f64 = 50.0;
 
 /// A camera that turns by more than this between two frames (radians) cuts as well.
@@ -110,14 +111,16 @@ impl GpuTaa {
     }
 }
 
-/// Whether the camera jumped from `prev` to `now` (a cut): the history is dropped then.
-pub(crate) fn is_cut(now: &FrameCamera, prev: &FrameCamera) -> bool {
+/// Whether the camera jumped from `prev` to `now` (a cut): it moved further than
+/// `cut_distance` metres, turned by more than [`CUT_ANGLE`], or changed its lens. The history
+/// is dropped then.
+pub(crate) fn is_cut(now: &FrameCamera, prev: &FrameCamera, cut_distance: f64) -> bool {
     let moved = now.camera.position.distance(prev.camera.position);
     let turned = now
         .camera
         .orientation
         .angle_between(prev.camera.orientation);
-    !(moved <= CUT_DISTANCE && turned <= CUT_ANGLE)
+    !(moved <= cut_distance && turned <= CUT_ANGLE)
         || now.aspect != prev.aspect
         || now.camera.fov_y != prev.camera.fov_y
 }
@@ -173,6 +176,12 @@ impl History {
     /// Forgets what the history holds; the next frame starts it anew.
     pub(crate) fn reset(&mut self) {
         self.frames = None;
+    }
+
+    /// Bytes of the two textures.
+    pub(crate) fn bytes(&self) -> u64 {
+        let texel = HISTORY_FORMAT.block_copy_size(None).map_or(8, u64::from);
+        2 * u64::from(self.size.0) * u64::from(self.size.1) * texel
     }
 
     /// After a frame wrote texture `next`: it becomes the one the following frame reads.
@@ -278,14 +287,22 @@ mod tests {
         let near = frame_camera(DVec3::new(1.0, 10.0, 0.0), DVec3::new(1.0, 10.0, -10.0));
         let far = frame_camera(DVec3::new(80.0, 10.0, 0.0), DVec3::new(80.0, 10.0, -10.0));
         let turned = frame_camera(DVec3::new(0.0, 10.0, 0.0), DVec3::new(10.0, 10.0, 0.0));
-        assert!(!is_cut(&near, &a));
-        assert!(is_cut(&far, &a));
-        assert!(is_cut(&turned, &a));
+        assert!(!is_cut(&near, &a, CUT_DISTANCE));
+        assert!(is_cut(&far, &a, CUT_DISTANCE));
+        assert!(is_cut(&turned, &a, CUT_DISTANCE));
         let wider = FrameCamera {
             aspect: 2.0,
             ..near
         };
-        assert!(is_cut(&wider, &a));
+        assert!(is_cut(&wider, &a, CUT_DISTANCE));
+        // The cut distance is a frame input (docs/STREAMING.md §6.9): 80 m is no cut at a
+        // distance of 100 m, and 1 m is one at 50 m.
+        assert!(!is_cut(&far, &a, 100.0));
+        assert!(is_cut(&near, &a, 0.5));
+        assert!(
+            !is_cut(&near, &a, 1.0),
+            "a move of exactly the distance is no cut"
+        );
     }
 
     #[test]

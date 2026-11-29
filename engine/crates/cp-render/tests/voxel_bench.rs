@@ -1,6 +1,8 @@
 //! Calibration benchmark of the voxel renderer (contract §9, E2): G-buffer time at 1.0 M
 //! visible triangles, cull time and nanoseconds per indirect draw, measured with the
-//! calibration scene of `cp_render::voxel` at 1920x1080.
+//! calibration scene of `cp_render::voxel` at 1920x1080; and on path A the cost of two-phase
+//! Hi-Z culling on the same scenes, where nothing is occluded (docs/STREAMING.md §6.6: the
+//! pyramid, the late cull and the late G-buffer pass with its count draws).
 //!
 //! Ignored by default; run in release:
 //! `cargo test -p cp-render --release --test voxel_bench -- --ignored --nocapture`.
@@ -14,8 +16,8 @@ use cp_render::headless::HeadlessTarget;
 use cp_render::material::{GpuMaterial, MaterialTable};
 use cp_render::texture::{TextureArrayBuilder, TextureArrayKind};
 use cp_render::voxel::{
-    CalibrationParams, CalibrationScene, DrawMode, FrameInput, Lighting, PASS_CULL, PASS_GBUFFER,
-    VoxelRenderer, VoxelRendererConfig,
+    CalibrationParams, CalibrationScene, DrawMode, FrameInput, Lighting, PASS_CULL, PASS_CULL_LATE,
+    PASS_GBUFFER, PASS_GBUFFER_LATE, PASS_HIZ, VoxelRenderer, VoxelRendererConfig,
 };
 use cp_render::wgpu;
 
@@ -62,6 +64,8 @@ struct Measurement {
     cull_ms: Option<f64>,
     cpu_frame_ms: f64,
     cpu_cull_ms: Option<f64>,
+    /// With Hi-Z: the pyramid, the late cull and the late G-buffer pass.
+    late_ms: Option<[f64; 3]>,
 }
 
 /// Renders `frames` frames of `scene` with `mode` after a warm-up and returns the medians.
@@ -86,6 +90,7 @@ fn measure(
     let mut cull = Vec::new();
     let mut cpu_frame = Vec::new();
     let mut cpu_cull = Vec::new();
+    let mut late = [Vec::new(), Vec::new(), Vec::new()];
     for frame in 0..frames + 10 {
         let stats = renderer
             .render(gpu, &input)
@@ -117,6 +122,14 @@ fn measure(
         if let Some(pass) = timings.pass(PASS_CULL) {
             cull.push(pass.gpu_ms);
         }
+        for (times, name) in late
+            .iter_mut()
+            .zip([PASS_HIZ, PASS_CULL_LATE, PASS_GBUFFER_LATE])
+        {
+            if let Some(pass) = timings.pass(name) {
+                times.push(pass.gpu_ms);
+            }
+        }
         cpu_frame.push(stats.cpu_frame_ms);
         if let Some(ms) = stats.cpu_cull_ms {
             cpu_cull.push(ms);
@@ -127,6 +140,10 @@ fn measure(
         cull_ms: (!cull.is_empty()).then(|| median(&mut cull)),
         cpu_frame_ms: median(&mut cpu_frame),
         cpu_cull_ms: (!cpu_cull.is_empty()).then(|| median(&mut cpu_cull)),
+        late_ms: late
+            .iter()
+            .all(|times| !times.is_empty())
+            .then(|| late.map(|mut times| median(&mut times))),
     }
 }
 
@@ -233,6 +250,23 @@ fn calibration_bench() {
                     .cpu_cull_ms
                     .map_or("-".to_owned(), |ms| format!("{ms:.3}")),
                 result.cpu_frame_ms,
+            );
+        }
+        // Two-phase Hi-Z culling on path A: nothing is occluded, so every item is drawn early
+        // and the late phase measures the overhead of the pyramid, the late cull and the late
+        // count draws.
+        if modes.contains(&DrawMode::A) && visible > 1 {
+            renderer.set_hiz(true);
+            let result = measure(&mut renderer, &gpu, &target, &scene, DrawMode::A, 60);
+            renderer.set_hiz(false);
+            let [hiz, cull_late, gbuffer_late] = result.late_ms.unwrap_or_default();
+            log::info!(
+                "{name} [a, hi-z]: G-buffer {:.3} ms + late {gbuffer_late:.3} ms, cull {} ms + \
+                 hi-z {hiz:.4} ms + late cull {cull_late:.4} ms (GPU)",
+                result.gbuffer_ms,
+                result
+                    .cull_ms
+                    .map_or("-".to_owned(), |ms| format!("{ms:.4}")),
             );
         }
         scene.remove(renderer.scene_mut()).unwrap();

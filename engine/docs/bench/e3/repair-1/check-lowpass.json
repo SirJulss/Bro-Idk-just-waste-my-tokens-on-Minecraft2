@@ -1,0 +1,159 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "check",
+  "route": "lowpass",
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "fresh C:\\Users\\schwulz\\AppData\\Local\\Temp\\cpe-mesh-cache-18320-1795945730284161800"
+  },
+  "method": "untimed replay in Deterministic mode (results of frame n applied at n + 4, clock floor(n * 1000 / 60) ms) after a deterministic settle at the route's start, without temporal anti-aliasing; cp-stream validates its invariants after every update of the settle and of the replay (invariant_failures counts both, first_error names the first with its stream frame) and compares the incremental walk with a full walk every 64th frame; every 30th frame is rendered and its full depth read back: background pixels not connected to the image border through background pixels (4-neighbourhood) are enclosed. While a family fades the frame is rendered once per dither threshold, all pixels using that threshold, and a pixel counts once when it is a hole in at least one of the sixteen images. An enclosed pixel is a hole unless its line of sight passed through cutout (leaf) geometry (STREAMING.md 14 K3): the same frame and threshold rendered in the Overdraw view, which counts every front face without the alpha test, covers it (a depth-0 pixel has no opaque front face, so what covers it there is an alpha-tested cutout fragment); those are reported as enclosed_cutout_pixels",
+  "settle": {
+    "deterministic_updates": 81,
+    "settled": true,
+    "seconds": 8.3408288,
+    "resident": 3332
+  },
+  "wall_seconds": 64.9584402,
+  "frames": {
+    "count": 4201
+  },
+  "validation": {
+    "frames_validated": 4201,
+    "settle_updates_validated": 81,
+    "invariant_failures": 0,
+    "settle_invariant_failures": 0,
+    "replay_invariant_failures": 0,
+    "walk_checks": 67,
+    "walk_mismatches": 0,
+    "removed_while_drawn": 0,
+    "first_error": null
+  },
+  "background": {
+    "frames_checked": 141,
+    "enclosed_pixels": 551,
+    "enclosed_cutout_pixels": 5,
+    "frames_with_holes": 46,
+    "worst_frame": 4050,
+    "worst_t": 67.5,
+    "worst_pixels": 108,
+    "sight": {
+      "method": "the ray through the centre of each hole pixel (at most 64 a checked frame) followed through the finest shown chunk at each point (a quarter cell a step) until it leaves the root box: solid = a cube, fluid or level >= 2 leaf cell first (the pixel should show it), cutout = a level 0-1 leaf cell first, clear = none (the sky through a gap); a diagnosis, the gate counts every hole",
+      "traced": 493,
+      "solid": 7,
+      "cutout": 0,
+      "clear": 486,
+      "solid_examples": [
+        {
+          "frame": 1380,
+          "pixel": [
+            702,
+            412
+          ],
+          "level": 5,
+          "distance_m": 10259
+        },
+        {
+          "frame": 1560,
+          "pixel": [
+            702,
+            412
+          ],
+          "level": 5,
+          "distance_m": 10363
+        },
+        {
+          "frame": 2040,
+          "pixel": [
+            1746,
+            413
+          ],
+          "level": 5,
+          "distance_m": 10721
+        },
+        {
+          "frame": 2070,
+          "pixel": [
+            1757,
+            413
+          ],
+          "level": 5,
+          "distance_m": 10345
+        },
+        {
+          "frame": 2100,
+          "pixel": [
+            1768,
+            413
+          ],
+          "level": 5,
+          "distance_m": 10404
+        },
+        {
+          "frame": 2100,
+          "pixel": [
+            1768,
+            414
+          ],
+          "level": 5,
+          "distance_m": 8652
+        },
+        {
+          "frame": 2160,
+          "pixel": [
+            1791,
+            414
+          ],
+          "level": 5,
+          "distance_m": 8758
+        }
+      ]
+    }
+  },
+  "stream": {
+    "resident_max": 3662,
+    "in_frustum_max": 1015,
+    "completed": 160174,
+    "non_empty": 125914,
+    "failed": 0,
+    "refusals": 0,
+    "receipts": 0,
+    "groups_applied": 0,
+    "group_frames_max": 0
+  }
+}

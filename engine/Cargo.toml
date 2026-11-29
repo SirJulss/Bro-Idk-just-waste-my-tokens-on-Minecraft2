@@ -93,6 +93,10 @@ opt-level = 3
 [profile.dev.package.cp-worldgen]
 opt-level = 3
 
+# Selection and production run on every frame and worker (docs/STREAMING.md §10.2 step 5).
+[profile.dev.package.cp-stream]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

@@ -1,0 +1,84 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "check",
+  "route": "flight",
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "fresh C:\\Users\\schwulz\\AppData\\Local\\Temp\\cpe-mesh-cache-14332-1795927650080750200"
+  },
+  "method": "untimed replay in Deterministic mode (results of frame n applied at n + 4, clock floor(n * 1000 / 60) ms) after a deterministic settle at the route's start, without temporal anti-aliasing; cp-stream validates its invariants after every update and compares the incremental walk with a full walk every 64th frame; every 30th frame is rendered and its full depth read back: background pixels not connected to the image border through background pixels (4-neighbourhood) are holes. While a family fades the frame is rendered once per dither threshold, all pixels using that threshold, and a pixel counts once when it is a hole in at least one of the sixteen images. An enclosed pixel is a hole when its view ray passes below the level-0 ground or sea by more than 1 m + 2 % of the distance; enclosed pixels whose ray stays above the ground are sky between features (enclosed_sky_pixels)",
+  "settle": {
+    "deterministic_updates": 3600,
+    "settled": false,
+    "seconds": 17.7174436,
+    "resident": 2664
+  },
+  "wall_seconds": 84.4814525,
+  "frames": {
+    "count": 14712
+  },
+  "validation": {
+    "frames_validated": 14712,
+    "invariant_failures": 0,
+    "walk_checks": 230,
+    "walk_mismatches": 0,
+    "removed_while_drawn": 0,
+    "first_error": null
+  },
+  "background": {
+    "frames_checked": 491,
+    "enclosed_pixels": 0,
+    "enclosed_sky_pixels": 483,
+    "frames_with_holes": 0,
+    "worst_frame": null,
+    "worst_t": null,
+    "worst_pixels": 0
+  },
+  "stream": {
+    "resident_max": 3658,
+    "in_frustum_max": 1015,
+    "completed": 183650,
+    "non_empty": 137698,
+    "failed": 0,
+    "refusals": 0,
+    "receipts": 0,
+    "groups_applied": 0,
+    "group_frames_max": 0
+  }
+}

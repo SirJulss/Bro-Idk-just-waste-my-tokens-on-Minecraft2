@@ -1,16 +1,35 @@
-//! `cpe bench`: renderer measurements per sub-scene as JSON (contract §5.4, §9 E2).
+//! `cpe bench`: renderer measurements per sub-scene as JSON (contract §5.4, §9 E2), and the
+//! streaming benchmarks of the cube scene (docs/STREAMING.md §8.5).
 //!
-//! Every measured frame is rendered alone: the benchmark waits for the GPU after each frame,
-//! so the timestamp queries of the frame graph give the GPU time of every pass of that frame
-//! without overlap. CPU frame time is the time of the renderer's `render` call. Each
-//! sub-scene first renders warm-up frames that are not measured.
+//! **E2 scenes** (report schema [`STATIC_REPORT_SCHEMA`], unchanged): every measured frame is
+//! rendered alone: the benchmark waits for the GPU after each frame, so the timestamp queries
+//! of the frame graph give the GPU time of every pass of that frame without overlap. CPU frame
+//! time is the time of the renderer's `render` call. Each sub-scene first renders warm-up
+//! frames that are not measured. Sub-scenes: the calibration scenes of
+//! [`crate::scene::calib`]; the eight cameras of the hills, each in its own world, and a flight
+//! along the flight path through the world of `cpe run`; the cameras of the structures scene.
+//! For generated worlds the report also holds the start-up phase: generation and meshing time
+//! per chunk, chunks per level, wall clock.
 //!
-//! Sub-scenes: the calibration scenes of [`crate::scene::calib`]; the eight cameras of the
-//! hills, each in its own world, and a flight along the flight path through the world of
-//! `cpe run`; the cameras of the structures scene. For generated worlds the report also holds
-//! the start-up phase: generation and meshing time per chunk, chunks per level, wall clock.
+//! **Cube scene** (report schema [`REPORT_SCHEMA`] = 2):
+//!
+//! | module | mode |
+//! |---|---|
+//! | [`stream`] | `--route`: paced real time; `--check`: the deterministic replay with checks |
+//! | [`throughput`] | `--throughput`: five teleports, meshes per second |
+//! | [`acceptance`] | `--acceptance`: the gates of §9 |
+//! | [`lattice`] | A13: a cube shot at lattice offset 21,845 against its copy at the origin |
+//! | [`disk`] | A14: entries of the disk mesh cache against fresh builds |
+//! | [`schema2`] | the report layout of schema 2 and its check |
 //!
 //! Benchmarks measure release builds only: a debug build refuses to run.
+
+pub mod acceptance;
+pub mod disk;
+pub mod lattice;
+pub mod schema2;
+pub mod stream;
+pub mod throughput;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -19,7 +38,7 @@ use cp_render::gpu::GpuContext;
 use cp_render::headless::HeadlessTarget;
 use cp_render::voxel::{Camera, DrawMode, FrameInput, Lighting, VoxelRenderer};
 
-use crate::cli::BenchArgs;
+use crate::cli::{BenchArgs, CubeBenchKind};
 use crate::json::Json;
 use crate::scene::SceneName;
 use crate::scene::build::BuildReport;
@@ -35,8 +54,13 @@ use crate::{Failure, write_file};
 /// Frames rendered before the measured ones of every sub-scene.
 pub const WARM_UP_FRAMES: u32 = 30;
 
-/// Version of the report layout.
-pub const REPORT_SCHEMA: u32 = 1;
+/// Version of the report layout of the streaming benchmarks (docs/STREAMING.md §8.5:
+/// `REPORT_SCHEMA` 1 → 2).
+pub const REPORT_SCHEMA: u32 = 2;
+
+/// Version of the report layout of the E2 static benchmark, which stays as it is (§8.5): its
+/// reports keep schema 1, so that a reader never takes one for a report of schema 2.
+pub const STATIC_REPORT_SCHEMA: u32 = 1;
 
 /// What a benchmark wrote.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +114,14 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
              bench ...`",
         ));
     }
+    if let Some(cube) = &args.cube {
+        return match cube.kind {
+            CubeBenchKind::Route(route) if cube.check => stream::run_check(args, cube, route),
+            CubeBenchKind::Route(route) => stream::run_route(args, cube, route),
+            CubeBenchKind::Throughput => throughput::run(args, cube),
+            CubeBenchKind::Acceptance => acceptance::run(args, cube),
+        };
+    }
     let engine = Engine::new()?;
     let gpu = open_headless()?;
     let config = renderer_config(&gpu, SHOT_FORMAT);
@@ -99,13 +131,16 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
             .set_draw_mode(mode)
             .map_err(|error| Failure::new(error.to_string()))?;
     }
+    if let Some(on) = args.hiz {
+        renderer.set_hiz(on);
+    }
     let target = HeadlessTarget::new(&gpu, args.width, args.height, SHOT_FORMAT)
         .map_err(|error| Failure::new(format!("cannot create the benchmark target: {error}")))?;
     let mut bench = Bench {
         renderer: &mut renderer,
         gpu: &gpu,
         target: &target,
-        frames: args.frames,
+        frames: args.static_frames(),
         sub_scenes: Vec::new(),
         startup: Vec::new(),
         lines: Vec::new(),
@@ -114,6 +149,12 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
         SceneName::Calib => bench.calib()?,
         SceneName::Hills => bench.hills(&engine)?,
         SceneName::Structures => bench.structures(&engine)?,
+        // The parser gives the cube scene its options, which are handled above.
+        SceneName::Cube => {
+            return Err(Failure::new(
+                "`cpe bench --scene cube` needs --route, --throughput or --acceptance",
+            ));
+        }
     }
     let Bench {
         sub_scenes,
@@ -121,28 +162,19 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
         lines,
         ..
     } = bench;
-    let adapter = &gpu.caps.adapter;
     let report = Json::object()
-        .with("schema", REPORT_SCHEMA)
+        .with("schema", STATIC_REPORT_SCHEMA)
         .with("tool", "cpe bench")
         .with("scene", args.scene.id())
         .with("build", "release")
-        .with(
-            "adapter",
-            Json::object()
-                .with("name", adapter.name.as_str())
-                .with("backend", adapter.backend.to_string())
-                .with("device_type", format!("{:?}", adapter.device_type))
-                .with("driver", adapter.driver.as_str())
-                .with("driver_info", adapter.driver_info.as_str()),
-        )
+        .with("adapter", adapter_json(&gpu))
         .with("quality_tier", gpu.caps.tier.id())
         .with("draw_path", renderer.draw_mode().id())
         .with(
             "resolution",
             vec![Json::from(args.width), Json::from(args.height)],
         )
-        .with("frames_per_sub_scene", args.frames)
+        .with("frames_per_sub_scene", args.static_frames())
         .with("warm_up_frames", WARM_UP_FRAMES)
         .with(
             "method",
@@ -444,7 +476,8 @@ impl Measured {
     }
 }
 
-fn summary_json(summary: &Summary) -> Json {
+/// A [`Summary`] as the JSON object of the reports: count, mean, p50, p95, p99, min, max.
+pub(crate) fn summary_json(summary: &Summary) -> Json {
     Json::object()
         .with("count", summary.count)
         .with("mean", summary.mean)
@@ -453,6 +486,17 @@ fn summary_json(summary: &Summary) -> Json {
         .with("p99", summary.p99)
         .with("min", summary.min)
         .with("max", summary.max)
+}
+
+/// The adapter of `gpu` as the reports name it.
+pub(crate) fn adapter_json(gpu: &GpuContext) -> Json {
+    let adapter = &gpu.caps.adapter;
+    Json::object()
+        .with("name", adapter.name.as_str())
+        .with("backend", adapter.backend.to_string())
+        .with("device_type", format!("{:?}", adapter.device_type))
+        .with("driver", adapter.driver.as_str())
+        .with("driver_info", adapter.driver_info.as_str())
 }
 
 fn startup_json(name: &str, report: &BuildReport) -> Json {

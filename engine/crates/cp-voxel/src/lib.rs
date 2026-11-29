@@ -9,7 +9,7 @@
 //!
 //! | module | contents |
 //! |---|---|
-//! | [`base`] | [`BaseSource`], [`GeneratorIdentity`], [`NodeClass`], [`Cancelled`], cell regions |
+//! | [`base`] | [`BaseSource`], [`GeneratorIdentity`], [`NodeClass`], [`Cancelled`], [`SourceShape`], cell regions |
 //! | [`chunk_data`] | [`ChunkData`]: uniform or paletted cells, canonical encoding |
 //! | [`mask`] | [`CellMask`]: one bit per cell |
 //! | [`chunk`] | [`VoxelChunk`]: cells plus authored mask |
@@ -19,6 +19,9 @@
 //! | [`edit`] | [`EditStore`], [`CellEdit`], [`EditReceipt`]: sparse overrides and pyramid |
 //! | [`world`] | [`VoxelWorld`]: base + edits + base-chunk cache of one grid |
 //! | [`snapshot`] | [`VoxelSnapshot`]: O(1) frozen views; classify, sample, sample_padded |
+//! | `plan` | [`VoxelSnapshot::quick_class`] and the other planning queries of streaming |
+//! | [`sample`] | padded samples into reused buffers, the family sample ([`FamilyScratch`]) |
+//! | [`residency`] | [`BasePin`], [`ReadStats`]: base-chunk pins and per-thread read counts |
 //! | [`query`] | raycast and box overlap at level 0 |
 //! | [`stamp`] | [`VoxelSnapshot::apron_stamp`]: persistent stamp of a chunk's override data |
 //!
@@ -102,6 +105,8 @@ pub mod edit;
 pub mod mask;
 pub mod padded;
 pub mod query;
+pub mod residency;
+pub mod sample;
 pub mod snapshot;
 pub mod stamp;
 pub mod tables;
@@ -110,10 +115,11 @@ pub mod world;
 mod cache;
 mod class;
 mod layers;
+mod plan;
 
 pub use base::{
-    BaseSource, Cancelled, GeneratorIdentity, NodeClass, chunk_cells, padded_cells, region_index,
-    region_volume,
+    BaseSource, Cancelled, GeneratorIdentity, NodeClass, SourceShape, chunk_cells, padded_cells,
+    region_index, region_volume,
 };
 pub use cache::CacheUsage;
 pub use chunk::VoxelChunk;
@@ -123,6 +129,10 @@ pub use edit::{CellEdit, ClassChange, EditReceipt, EditStore};
 pub use mask::{CellMask, MASK_WORDS};
 pub use padded::{PADDED_SIZE, PADDED_VOLUME, PaddedChunk, padded_index};
 pub use query::RayHit;
+pub use residency::{BasePin, ReadStats, take_thread_read_stats};
+pub use sample::{
+    FAMILY_REGION_SIZE, FAMILY_REGION_VOLUME, FamilyScratch, SampleCancelled, family_cells,
+};
 pub use snapshot::VoxelSnapshot;
 pub use stamp::{APRON_STAMP_VERSION, UNCHANGED_KEY};
 pub use tables::VoxelTables;

@@ -4,6 +4,7 @@
 
 use cp_core::quad::{QUAD_INDEX_PATTERN, QUAD_VERTICES};
 
+use super::hiz::HiZLayouts;
 use super::layout::{
     COUNTER_WORDS, CULL_WORKGROUP, DRAW_CLASSES, GpuFrame, MAX_ITEM_QUADS, SEGMENTS,
 };
@@ -13,7 +14,9 @@ use crate::frame_graph::{FrameGraphDesc, PassId, TransientDesc, TransientId, Tra
 use crate::gpu::GpuContext;
 use crate::scope::capture;
 
-/// G-buffer albedo: sRGB colour, alpha unused (contract §5.3).
+/// G-buffer albedo: sRGB colour; alpha is the fade code for the lighting pass in 255ths (255 an
+/// item that keeps every threshold, 1 + level a fading child, 18 + level a fading parent, 0 no
+/// geometry; contract §5.3 left it unused).
 pub const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// G-buffer normal (octahedral, rg) and roughness (b).
 pub const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
@@ -26,10 +29,17 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Fragment counts of the overdraw view.
 pub const OVERDRAW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 
-/// Name of the cull pass (draw path A) in the frame graph and its timings.
+/// Name of the cull pass (draw path A; the early phase with Hi-Z) in the frame graph and its
+/// timings.
 pub const PASS_CULL: &str = "cull";
-/// Name of the G-buffer pass.
+/// Name of the G-buffer pass (the early phase with Hi-Z).
 pub const PASS_GBUFFER: &str = "gbuffer";
+/// Name of the pass that builds the Hi-Z pyramid from the early depth (path A, Hi-Z on).
+pub const PASS_HIZ: &str = "hiz";
+/// Name of the cull pass of the late phase (path A, Hi-Z on).
+pub const PASS_CULL_LATE: &str = "cull_late";
+/// Name of the G-buffer pass of the late phase (path A, Hi-Z on).
+pub const PASS_GBUFFER_LATE: &str = "gbuffer_late";
 /// Name of the overdraw pass (overdraw view only).
 pub const PASS_OVERDRAW: &str = "overdraw";
 /// Name of the lighting pass.
@@ -45,8 +55,10 @@ pub const PASS_OVERLAY: &str = "overlay";
 
 /// Render and compute pipelines of the renderer, the overlay's included; all are created by
 /// [`VoxelRenderer::new`](super::VoxelRenderer::new) and none later (contract §5.3 "No shader
-/// stutter").
-pub const PIPELINE_COUNT: usize = 11;
+/// stutter"; fewer than 64, docs/STREAMING.md §6.1).
+pub const PIPELINE_COUNT: usize = 16;
+
+const _: () = assert!(PIPELINE_COUNT < 64);
 
 /// The transients and passes of the frame graph.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +71,9 @@ pub(crate) struct GraphIds {
     pub(crate) hdr: TransientId,
     pub(crate) cull: PassId,
     pub(crate) gbuffer: PassId,
+    pub(crate) hiz: PassId,
+    pub(crate) cull_late: PassId,
+    pub(crate) gbuffer_late: PassId,
     pub(crate) overdraw_pass: PassId,
     pub(crate) lighting: PassId,
     pub(crate) taa: PassId,
@@ -73,8 +88,14 @@ pub(crate) struct Pipelines {
     pub(crate) cull_count: wgpu::ComputePipeline,
     pub(crate) cull_scan: wgpu::ComputePipeline,
     pub(crate) cull_scatter: wgpu::ComputePipeline,
+    pub(crate) cull_count_late: wgpu::ComputePipeline,
+    pub(crate) cull_scatter_late: wgpu::ComputePipeline,
+    pub(crate) hiz_depth: wgpu::ComputePipeline,
+    pub(crate) hiz_reduce: wgpu::ComputePipeline,
     pub(crate) gbuffer_opaque: wgpu::RenderPipeline,
     pub(crate) gbuffer_cutout: wgpu::RenderPipeline,
+    /// The Holes view's two-sided pipeline for opaque and fluid items.
+    pub(crate) gbuffer_holes: wgpu::RenderPipeline,
     pub(crate) overdraw: wgpu::RenderPipeline,
     pub(crate) lighting: wgpu::RenderPipeline,
     pub(crate) taa: wgpu::RenderPipeline,
@@ -92,16 +113,38 @@ pub(crate) struct Layouts {
     pub(crate) history_sampler: wgpu::Sampler,
 }
 
-/// The buffers of the frame: uniform, draw lists, counters, cull scratch, static indices.
+/// The buffers of the frame: uniform, draw lists of both culling phases, counters, cull
+/// scratch, the per-item history of Hi-Z culling, static indices.
 #[derive(Debug)]
 pub(crate) struct FrameBuffers {
     pub(crate) frame: wgpu::Buffer,
     pub(crate) taa: wgpu::Buffer,
+    /// Indirect arguments: per phase and class `class_capacity` slots of five words.
     pub(crate) args: wgpu::Buffer,
+    /// Buckets, one per draw slot.
     pub(crate) buckets: wgpu::Buffer,
     pub(crate) counters: wgpu::Buffer,
     pub(crate) scratch: wgpu::Buffer,
+    /// One word per item index: 0 visible, 1 occluded at the last late phase.
+    pub(crate) history: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
+}
+
+impl FrameBuffers {
+    /// Bytes of the buffers sized by the item table (draw lists of both phases, counters,
+    /// scratch, indices), of the uniforms, and of the per-item history of Hi-Z culling.
+    pub(crate) fn bytes(&self) -> (u64, u64, u64) {
+        let lists = self.args.size()
+            + self.buckets.size()
+            + self.counters.size()
+            + self.scratch.size()
+            + self.indices.size();
+        (
+            lists,
+            self.frame.size() + self.taa.size(),
+            self.history.size(),
+        )
+    }
 }
 
 /// Offsets of the cull scratch buffer, in words: item states `[0, max items)`, then one row of
@@ -143,14 +186,16 @@ pub(crate) struct TransientBindings {
     pub(crate) temporal: Option<[(wgpu::BindGroup, wgpu::BindGroup); 2]>,
 }
 
-/// Creates the frame buffers and fills the static index buffer.
+/// Creates the frame buffers and fills the static index buffer. The draw lists hold both
+/// culling phases: two times `DRAW_CLASSES` times `class_capacity` slots.
 pub(crate) fn create_buffers(
     gpu: &GpuContext,
     class_capacity: u32,
     scratch: &ScratchLayout,
+    max_items: u32,
 ) -> Result<FrameBuffers, RenderError> {
     use wgpu::BufferUsages as U;
-    let slots = u64::from(DRAW_CLASSES) * u64::from(class_capacity);
+    let slots = 2 * u64::from(DRAW_CLASSES) * u64::from(class_capacity);
     let buffers = capture(gpu, "voxel frame buffers", |device| {
         let buffer = |label: &str, size: u64, usage: U| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -191,6 +236,11 @@ pub(crate) fn create_buffers(
                 scratch.words * 4,
                 U::STORAGE | U::COPY_DST | U::COPY_SRC,
             ),
+            history: buffer(
+                "voxel hiz history",
+                u64::from(max_items) * 4,
+                U::STORAGE | U::COPY_DST | U::COPY_SRC,
+            ),
             indices: buffer(
                 "voxel quad indices",
                 u64::from(MAX_ITEM_QUADS) * QUAD_INDEX_PATTERN.len() as u64 * 4,
@@ -209,6 +259,7 @@ pub(crate) fn create_buffers(
 /// The shader modules the pipelines are made of.
 pub(crate) struct Modules<'a> {
     pub(crate) cull: &'a wgpu::ShaderModule,
+    pub(crate) hiz: &'a wgpu::ShaderModule,
     pub(crate) gbuffer: &'a wgpu::ShaderModule,
     pub(crate) lighting: &'a wgpu::ShaderModule,
     pub(crate) taa: &'a wgpu::ShaderModule,
@@ -223,6 +274,7 @@ pub(crate) struct Created {
     pub(crate) cull_layout: wgpu::BindGroupLayout,
     pub(crate) geometry_layout: wgpu::BindGroupLayout,
     pub(crate) texture_layout: wgpu::BindGroupLayout,
+    pub(crate) hiz_layouts: HiZLayouts,
     /// Block textures: linear, repeating, anisotropic.
     pub(crate) sampler: wgpu::Sampler,
     /// The ground map: linear, clamped to the edge.
@@ -321,8 +373,10 @@ pub(crate) fn create_pipelines(
             storage_entry(4, S::COMPUTE, false),
             storage_entry(5, S::COMPUTE, false),
             storage_entry(6, S::COMPUTE, false),
+            storage_entry(7, S::COMPUTE, false),
         ],
     );
+    let hiz_layouts = HiZLayouts::new(device);
     let geometry_layout = layout(
         "voxel geometry",
         &[
@@ -330,7 +384,8 @@ pub(crate) fn create_pipelines(
             storage_entry(1, S::VERTEX, true),
             storage_entry(2, S::VERTEX, true),
             storage_entry(3, S::VERTEX, true),
-            storage_entry(4, S::VERTEX, true),
+            // The fragments read their material from the table (voxel/gbuffer.wgsl).
+            storage_entry(4, S::VERTEX_FRAGMENT, true),
         ],
     );
     let filtering_sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
@@ -339,20 +394,19 @@ pub(crate) fn create_pipelines(
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     };
-    // Block textures and their sampler; the ground map and its sampler; the relief of the
-    // ground map (same sampler). The lighting pass binds the same group for the relief.
+    // Block textures and their sampler; the ground map (one layer, or six face maps) and its
+    // sampler; the relief of the ground map (same sampler). The lighting pass binds the same
+    // group for the relief.
+    let d2_array = wgpu::TextureViewDimension::D2Array;
+    let filterable = wgpu::TextureSampleType::Float { filterable: true };
     let texture_layout = layout(
         "voxel textures",
         &[
-            texture_entry(
-                0,
-                wgpu::TextureSampleType::Float { filterable: true },
-                wgpu::TextureViewDimension::D2Array,
-            ),
+            texture_entry(0, filterable, d2_array),
             filtering_sampler(1),
-            texture_entry(2, wgpu::TextureSampleType::Float { filterable: true }, d2),
+            texture_entry(2, filterable, d2_array),
             filtering_sampler(3),
-            texture_entry(4, wgpu::TextureSampleType::Float { filterable: true }, d2),
+            texture_entry(4, filterable, d2_array),
         ],
     );
     let lighting_layout = layout(
@@ -409,6 +463,12 @@ pub(crate) fn create_pipelines(
         })
     };
     let cull_pipeline_layout = pipeline_layout("voxel cull", &[Some(&cull_layout)]);
+    let cull_late_pipeline_layout = pipeline_layout(
+        "voxel cull late",
+        &[Some(&cull_layout), Some(&hiz_layouts.cull)],
+    );
+    let hiz_depth_layout = pipeline_layout("voxel hiz depth", &[Some(&hiz_layouts.depth)]);
+    let hiz_reduce_layout = pipeline_layout("voxel hiz reduce", &[Some(&hiz_layouts.reduce)]);
     let geometry_pipeline_layout = pipeline_layout(
         "voxel geometry",
         &[Some(&geometry_layout), Some(&texture_layout)],
@@ -421,16 +481,17 @@ pub(crate) fn create_pipelines(
     let taa_pipeline_layout = pipeline_layout("voxel taa", &[Some(&taa_layout)]);
     let composite_pipeline_layout = pipeline_layout("voxel composite", &[Some(&composite_layout)]);
 
-    let compute = |entry: &str| {
+    let compute_in = |entry: &str, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(entry),
-            layout: Some(&cull_pipeline_layout),
-            module: modules.cull,
+            layout: Some(layout),
+            module,
             entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         })
     };
+    let compute = |entry: &str| compute_in(entry, &cull_pipeline_layout, modules.cull);
 
     let bucket_attributes = [wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Uint32x2,
@@ -546,6 +607,10 @@ pub(crate) fn create_pipelines(
         cull_count: compute("cull_count"),
         cull_scan: compute("cull_scan"),
         cull_scatter: compute("cull_scatter"),
+        cull_count_late: compute_in("cull_count_late", &cull_late_pipeline_layout, modules.cull),
+        cull_scatter_late: compute("cull_scatter_late"),
+        hiz_depth: compute_in("hiz_depth", &hiz_depth_layout, modules.hiz),
+        hiz_reduce: compute_in("hiz_reduce", &hiz_reduce_layout, modules.hiz),
         gbuffer_opaque: voxel(
             "voxel g-buffer opaque",
             "fs_opaque",
@@ -556,6 +621,13 @@ pub(crate) fn create_pipelines(
         gbuffer_cutout: voxel(
             "voxel g-buffer cutout",
             "fs_cutout",
+            two_sided_primitive,
+            &gbuffer_targets,
+            Some(depth.clone()),
+        ),
+        gbuffer_holes: voxel(
+            "voxel g-buffer holes",
+            "fs_holes",
             two_sided_primitive,
             &gbuffer_targets,
             Some(depth),
@@ -649,6 +721,7 @@ pub(crate) fn create_pipelines(
         cull_layout,
         geometry_layout,
         texture_layout,
+        hiz_layouts,
         sampler,
         ground_sampler,
     }
@@ -656,16 +729,25 @@ pub(crate) fn create_pipelines(
 
 pub(crate) fn graph_desc() -> (FrameGraphDesc, GraphIds) {
     let mut desc = FrameGraphDesc::new();
-    let mut transient =
-        |name: &str, format| desc.transient(TransientDesc::new(name, format, TransientSize::FULL));
-    let albedo = transient("voxel.albedo", ALBEDO_FORMAT);
-    let normal = transient("voxel.normal", NORMAL_FORMAT);
-    let material = transient("voxel.material", MATERIAL_FORMAT);
-    let depth = transient("voxel.depth", DEPTH_FORMAT);
-    let overdraw = transient("voxel.overdraw", OVERDRAW_FORMAT);
-    let hdr = transient("voxel.hdr", HDR_FORMAT);
+    let mut transient = |name: &str, format, usage| {
+        desc.transient(TransientDesc::new(name, format, TransientSize::FULL).with_usage(usage))
+    };
+    let none = wgpu::TextureUsages::empty();
+    let albedo = transient("voxel.albedo", ALBEDO_FORMAT, none);
+    let normal = transient("voxel.normal", NORMAL_FORMAT, none);
+    let material = transient("voxel.material", MATERIAL_FORMAT, none);
+    // The depth can be read back for the probes (docs/STREAMING.md §6.10).
+    let depth = transient("voxel.depth", DEPTH_FORMAT, wgpu::TextureUsages::COPY_SRC);
+    let overdraw = transient("voxel.overdraw", OVERDRAW_FORMAT, none);
+    let hdr = transient("voxel.hdr", HDR_FORMAT, none);
     let cull = desc.compute_pass(PASS_CULL, &[], &[]);
-    let gbuffer = desc.render_pass(PASS_GBUFFER, &[], &[albedo, normal, material, depth]);
+    let gbuffer_targets = [albedo, normal, material, depth];
+    let gbuffer = desc.render_pass(PASS_GBUFFER, &[], &gbuffer_targets);
+    // Two-phase culling (docs/STREAMING.md §6.6): the pyramid of the early depth, the late
+    // cull, and the late G-buffer pass, which loads what the early one wrote.
+    let hiz = desc.compute_pass(PASS_HIZ, &[depth], &[]);
+    let cull_late = desc.compute_pass(PASS_CULL_LATE, &[], &[]);
+    let gbuffer_late = desc.render_pass(PASS_GBUFFER_LATE, &gbuffer_targets, &gbuffer_targets);
     let overdraw_pass = desc.render_pass(PASS_OVERDRAW, &[], &[overdraw]);
     let lighting = desc.render_pass(PASS_LIGHTING, &[albedo, normal, material, depth], &[hdr]);
     // The history textures of temporal anti-aliasing live outside the transient pool.
@@ -682,6 +764,9 @@ pub(crate) fn graph_desc() -> (FrameGraphDesc, GraphIds) {
         hdr,
         cull,
         gbuffer,
+        hiz,
+        cull_late,
+        gbuffer_late,
         overdraw_pass,
         lighting,
         taa,
@@ -778,12 +863,13 @@ mod tests {
     fn the_frame_graph_declaration_is_valid() {
         let (desc, ids) = graph_desc();
         desc.validate().unwrap();
-        assert_eq!(desc.passes().len(), 8);
-        assert!(ids.cull < ids.gbuffer && ids.gbuffer < ids.lighting);
+        assert_eq!(desc.passes().len(), 11);
+        assert!(ids.cull < ids.gbuffer && ids.gbuffer < ids.hiz && ids.hiz < ids.cull_late);
+        assert!(ids.cull_late < ids.gbuffer_late && ids.gbuffer_late < ids.lighting);
         assert!(ids.lighting < ids.taa && ids.taa < ids.composite && ids.composite < ids.bounds);
         assert!(
             desc.usage(ids.depth)
-                .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC)
         );
         let names: Vec<&str> = desc
             .passes()
@@ -795,6 +881,9 @@ mod tests {
             [
                 PASS_CULL,
                 PASS_GBUFFER,
+                PASS_HIZ,
+                PASS_CULL_LATE,
+                PASS_GBUFFER_LATE,
                 PASS_OVERDRAW,
                 PASS_LIGHTING,
                 PASS_TAA,

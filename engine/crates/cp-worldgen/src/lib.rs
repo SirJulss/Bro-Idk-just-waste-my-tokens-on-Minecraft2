@@ -9,6 +9,11 @@
 //! | [`FlatSource`] | layered flat ground | `cubeplanet:flat` |
 //! | [`HillsSource`] | rolling hills, a few ridges, lakes, beaches and shores, rock, scree, snow, dry and lush regions, mixed woods, bushes and boulders | `cubeplanet:hills` |
 //! | [`StructureField`] | the E1 structure set (pillar, one-thick wall, beam, hollow cube, tree) on flat ground | `cubeplanet:structure_field` |
+//! | [`CubeHillsSource`] | the cube test body of E3: six faces of hills, mountains, lakes and forests, watertight across edges and corners, landmarks on Heimat | `cubeplanet:cube_hills` |
+//! | [`CubeFlatSource`] | a cube with every face flat at 3.5 m, analytic on every level | `cubeplanet:cube_flat` |
+//!
+//! The rules below are those of the plane sources; the cube sources apply them in the cube
+//! frame of STREAMING.md §4.2 (owner faces, charts, clamped columns), see [`CubeHillsSource`].
 //!
 //! # Rules shared by all sources (contract §5.1)
 //! - **Space.** The test worlds are planes with `+Y` up; voxel `(x, y, z)` spans `[x, x+1)` m.
@@ -46,6 +51,7 @@
 //!   arithmetic, no iteration-order dependence.
 
 mod config_hash;
+mod cube;
 mod error;
 mod field;
 mod flat;
@@ -58,6 +64,10 @@ mod structures;
 mod terrain;
 mod trees;
 
+pub use cube::{
+    CubeChannel, CubeFlatSource, CubeHillsConfig, CubeHillsSource, CubeMask, CubePalettes,
+    CubeShape, Landmark, LandmarkKind,
+};
 pub use error::WorldgenError;
 pub use field::BAND_LIMIT_CELLS;
 pub use flat::{FlatConfig, FlatLayer, FlatSource};

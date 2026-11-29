@@ -14,6 +14,8 @@ use crate::gpu::{GpuContext, GpuError, GpuOptions};
 use crate::headless::{HeadlessTarget, RgbaImage};
 use crate::material::{GpuMaterial, MaterialTable};
 use crate::texture::{TextureArray, TextureArrayBuilder, TextureArrayKind};
+use crate::voxel::layout::FadeRamp;
+use crate::voxel::layout::FadeRole;
 
 fn context_or_skip(test: &str) -> Option<GpuContext> {
     crate::gpu::testing::init_logging();
@@ -163,6 +165,20 @@ fn gpu_compaction_produces_the_cpu_draw_lists() {
         if k % 9 == 0 {
             scene.set_fade(id, Fade::new(0.5, k % 2 == 0)).unwrap();
         }
+        // Ramps at the frame clock below: some keep nothing yet, some all, some a part.
+        if k % 11 == 0 {
+            let role = if k % 2 == 0 {
+                FadeRole::Child
+            } else {
+                FadeRole::Parent
+            };
+            let start = 9_000 + (k % 5) as u32 * 70;
+            let fade = Fade::ramp(role, FadeRamp::Up, (k % 3) as u8 * 4, start, 250);
+            scene.set_fade(id, fade).unwrap();
+        }
+        if k % 13 == 0 {
+            scene.set_fade(id, Fade::HIDDEN).unwrap();
+        }
     }
     scene.flush_all_uploads(&gpu);
     let items = renderer.scene().stats().draw_items;
@@ -170,6 +186,7 @@ fn gpu_compaction_produces_the_cpu_draw_lists() {
 
     let target = HeadlessTarget::new(&gpu, 96, 64, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
     let lighting = Lighting::default();
+    renderer.set_clock_ms(9_150);
     let mut compared_draws = 0;
     for (eye, look) in [
         (
@@ -689,4 +706,650 @@ fn greedy_meshes_render_without_cracks_at_their_t_junctions() {
             renderer.scene_mut().remove_chunk(id).unwrap();
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Streaming support (docs/STREAMING.md §6)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn every_view_renders_with_hiz_fades_and_up_modes_in_every_mode() {
+    let test = "every_view_renders_with_hiz_fades_and_up_modes_in_every_mode";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    const { assert!(PIPELINE_COUNT < 64) };
+    let mut renderer = renderer_for(&gpu, 1024, wgpu::TextureFormat::Rgba8Unorm);
+    let (grid, chunks) = wall_scene(&mut renderer);
+    renderer
+        .scene_mut()
+        .set_object_lattice_centre(grid, 1365)
+        .unwrap();
+    for (k, &id) in chunks.iter().enumerate() {
+        let scene = renderer.scene_mut();
+        scene.set_up_mode(id, UpMode::from_bits(k as u32)).unwrap();
+        scene.set_debug_byte(id, (k * 37) as u8).unwrap();
+        if k % 3 == 0 {
+            let fade = Fade::ramp(FadeRole::Child, FadeRamp::Up, 2, 100, 250);
+            scene.set_fade(id, fade).unwrap();
+        }
+    }
+    renderer.scene_mut().flush_all_uploads(&gpu);
+    renderer
+        .set_face_ground_maps(
+            &gpu,
+            &FaceGroundMaps {
+                half_edge_m: 1024.0,
+                texel_m: 64.0,
+                size: 32,
+                texels: std::array::from_fn(|face| vec![[face as u8 * 40, 200, 0, 255]; 32 * 32]),
+                relief: Default::default(),
+            },
+        )
+        .unwrap();
+    renderer.set_space(0.4, 0.5);
+    renderer.set_clock_ms(200);
+    let target = HeadlessTarget::new(&gpu, 64, 48, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let camera = Camera::look_at(
+        DVec3::new(-20.0, 60.0, 80.0),
+        DVec3::new(0.0, 20.0, -200.0),
+        DVec3::Y,
+        1.0,
+    );
+    let lighting = Lighting::default();
+    let modes = renderer.available_draw_modes().to_vec();
+    for hiz in [false, true] {
+        renderer.set_hiz(hiz);
+        for &mode in &modes {
+            renderer.set_draw_mode(mode).unwrap();
+            for view in crate::debug_view::DebugView::ALL {
+                renderer.debug_view_mut().select(view).unwrap();
+                renderer.request_depth_readback();
+                let stats = renderer
+                    .render(
+                        &gpu,
+                        &FrameInput {
+                            camera: &camera,
+                            lighting: &lighting,
+                            target: target.view(),
+                            target_size: (64, 48),
+                            overlay: None,
+                        },
+                    )
+                    .unwrap_or_else(|error| panic!("{mode:?} {view} hiz {hiz}: {error}"));
+                assert_eq!(
+                    stats.hiz,
+                    hiz && mode == DrawMode::A && view != crate::debug_view::DebugView::Holes
+                );
+                let depth = renderer.take_depth(&gpu).unwrap().unwrap();
+                assert_eq!((depth.width, depth.height), (64, 48));
+            }
+        }
+    }
+    renderer.wait_for_gpu(&gpu).unwrap();
+    let memory = renderer.memory();
+    assert!(memory.hiz > 0 && memory.ground_maps >= 6 * 32 * 32 * 4);
+}
+
+#[test]
+fn fade_level_at_on_the_gpu_equals_the_rust_formula() {
+    let test = "fade_level_at_on_the_gpu_equals_the_rust_formula";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    use crate::shader::{ShaderFile, ShaderLibrary, ShaderTarget, create_shader_module};
+    const PROGRAM: &str = "#include \"voxel/common.wgsl\"\n\
+        @group(0) @binding(0) var<storage, read> inputs: array<vec4<u32>>;\n\
+        @group(0) @binding(1) var<storage, read_write> outputs: array<u32>;\n\
+        @compute @workgroup_size(64)\n\
+        fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n\
+            if id.x >= arrayLength(&inputs) {\n\
+                return;\n\
+            }\n\
+            let i = inputs[id.x];\n\
+            let level = fade_level_at(i.x, i.y, i.z);\n\
+            let keeps = fade_keeps_any(fade_is_parent(i.x), level);\n\
+            outputs[id.x] = level | (select(0u, 1u, keeps) << 8u)\n\
+                | (select(0u, 1u, fade_is_full(i.x)) << 9u);\n\
+        }\n";
+    let files: &'static [ShaderFile] = Vec::leak(
+        crate::shader::BUILTIN_FILES
+            .iter()
+            .copied()
+            .chain([ShaderFile::new("fade_probe.wgsl", PROGRAM)])
+            .collect(),
+    );
+    let validated = ShaderLibrary::new(files)
+        .validate("fade_probe.wgsl", &ShaderTarget::of_device(&gpu.caps))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let module = create_shader_module(&gpu, "fade probe", validated.source.text()).unwrap();
+    // Every start level, role and ramp, durations around the steps, clocks around the start
+    // and the wrap, and every ramp code with a level above 16 (as the GPU may see a word).
+    let mut inputs: Vec<[u32; 4]> = Vec::new();
+    for s0 in 0..=17_u32 {
+        for role in 0..2_u32 {
+            for ramp in 0..4_u32 {
+                for duration in [0_u32, 1, 16, 66, 250, 1000, 65_535] {
+                    let word = s0 | role << 5 | ramp << 6 | 0xA5 << 8 | duration << 16;
+                    for start in [0_u32, 77_777, u32::MAX - 100] {
+                        for elapsed in [0_u32, 1, 15, 16, 33, 65, 66, 125, 250, 999, 1 << 31] {
+                            inputs.push([word, start, start.wrapping_add(elapsed), 0]);
+                            inputs.push([word, start, start.wrapping_sub(elapsed + 1), 0]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let count = inputs.len() as u64;
+    let (input_buffer, output_buffer, pipeline, group) =
+        crate::scope::capture(&gpu, "fade probe", |device| {
+            use wgpu::util::DeviceExt;
+            let input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("fade probe inputs"),
+                contents: bytemuck::cast_slice(&inputs),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("fade probe outputs"),
+                size: count * 4,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("fade probe"),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fade probe"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: input_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: output_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.dispatch_workgroups(count.div_ceil(64) as u32, 1, 1);
+            }
+            gpu.queue.submit([encoder.finish()]);
+            (input_buffer, output_buffer, pipeline, group)
+        })
+        .unwrap();
+    let outputs = super::renderer::read_words(&gpu, &output_buffer, 0, count).unwrap();
+    drop((input_buffer, pipeline, group));
+    for (input, &output) in inputs.iter().zip(&outputs) {
+        let fade = Fade::unpack(input[0], input[1]);
+        let level = fade.level_at(input[2]);
+        let expected = u32::from(level)
+            | u32::from(fade.keeps_any(input[2])) << 8
+            | u32::from(fade.is_full()) << 9;
+        assert_eq!(
+            output, expected,
+            "word {:#x} start {} clock {}",
+            input[0], input[1], input[2]
+        );
+    }
+    log::info!(
+        "{test}: {} fades evaluated alike on the GPU and the CPU",
+        inputs.len()
+    );
+}
+
+/// A mesh of `quads` single-cell +Y quads in the opaque layer.
+fn tops(quads: u32) -> (Vec<PackedQuad>, [LayerCounts; 3]) {
+    let mut counts = [[0; 12]; 3];
+    counts[0][1] = quads;
+    mesh(&counts)
+}
+
+#[test]
+fn coalesced_item_writes_leave_the_buffer_equal_to_the_cpu_items() {
+    let test = "coalesced_item_writes_leave_the_buffer_equal_to_the_cpu_items";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    let mut renderer = renderer(&gpu, 4096);
+    let grid = renderer
+        .scene_mut()
+        .add_object(ObjectDesc {
+            bounds: IAabb::new(IVec3::splat(-4096), IVec3::splat(4096)),
+            pose: GridPose::IDENTITY,
+        })
+        .unwrap();
+    let mut random = Random(0xC0A1_E5CE);
+    let mut chunks: Vec<ChunkId> = Vec::new();
+    let mut writes = 0_u32;
+    let mut item_bytes = 0_u64;
+    for round in 0..40 {
+        let scene = renderer.scene_mut();
+        // Inserts, removals (swap-removes move items), display changes and replacements.
+        for _ in 0..random.below(60) {
+            let origin = IVec3::new(
+                32 * (random.below(64) as i32 - 32),
+                32 * (random.below(4) as i32),
+                32 * (random.below(64) as i32 - 32),
+            );
+            let mesh = tops(1 + random.below(30) as u32);
+            let prepared = PreparedChunk::from_vec(mesh.0, mesh.1, origin, 0, grid).unwrap();
+            let lane = if random.below(2) == 0 {
+                Lane::Interactive
+            } else {
+                Lane::Streaming
+            };
+            chunks.push(scene.insert_prepared_in(prepared, lane).unwrap());
+        }
+        for _ in 0..random.below(20) {
+            if chunks.is_empty() {
+                break;
+            }
+            let id = chunks.swap_remove(random.below(chunks.len() as u64) as usize);
+            scene.remove_chunk(id).unwrap();
+        }
+        for _ in 0..random.below(80) {
+            if chunks.is_empty() {
+                break;
+            }
+            let id = chunks[random.below(chunks.len() as u64) as usize];
+            let fade = Fade::ramp(
+                FadeRole::Parent,
+                FadeRamp::Down,
+                random.below(17) as u8,
+                random.below(1000) as u32,
+                250,
+            );
+            scene
+                .set_display(
+                    id,
+                    ChunkDisplay {
+                        walls: WallMask::from_bits(random.below(64) as u8),
+                        fade,
+                        debug: random.below(256) as u8,
+                    },
+                )
+                .unwrap();
+            scene
+                .set_up_mode(id, UpMode::from_bits(random.below(8) as u32))
+                .unwrap();
+        }
+        scene.set_upload_budget(if round % 3 == 0 { u64::MAX } else { 4096 });
+        scene.flush_uploads(&gpu);
+        let cost = scene.last_flush_cost();
+        writes += cost.item_writes;
+        item_bytes += cost.item_write_bytes;
+        let gpu_items = renderer.read_items(&gpu).unwrap();
+        assert_eq!(
+            gpu_items.as_slice(),
+            renderer.scene().items_cpu(),
+            "round {round}"
+        );
+    }
+    let items = renderer.scene().items_cpu().len();
+    assert!(items > 300, "{items}");
+    log::info!(
+        "{test}: {items} items equal on GPU and CPU after 40 rounds; {writes} item writes of \
+         {item_bytes} bytes"
+    );
+}
+
+/// A scene for the Hi-Z tests: a wall of opaque chunks across the view at z = 0 and a field of
+/// chunks behind it, some above its top, some beside it.
+fn wall_scene(renderer: &mut VoxelRenderer) -> (ObjectId, Vec<ChunkId>) {
+    let scene = renderer.scene_mut();
+    let grid = scene
+        .add_object(ObjectDesc {
+            bounds: IAabb::new(IVec3::splat(-2048), IVec3::splat(2048)),
+            pose: GridPose::IDENTITY,
+        })
+        .unwrap();
+    let mut chunks = Vec::new();
+    // The wall: +Z faces of a full chunk layer at z = 31 of chunks z = -32..0, x -256..256,
+    // y 0..96.
+    let mut counts = [[0_u32; 12]; 3];
+    counts[0][2] = 32 * 32;
+    let mut quads = Vec::new();
+    for y in 0..32_u8 {
+        for x in 0..32_u8 {
+            quads.push(
+                PackedQuad::new([x, y, 31], 1, 1, Face::PosZ, MaterialId(1), 0, false).unwrap(),
+            );
+        }
+    }
+    let wall = (quads, counts.map(LayerCounts::from_slots));
+    for cy in 0..3 {
+        for cx in -8..8 {
+            let id = scene
+                .insert_chunk(&ChunkUpload {
+                    quads: &wall.0,
+                    layers: wall.1,
+                    origin: IVec3::new(32 * cx, 32 * cy, -32),
+                    level: 0,
+                    object: grid,
+                })
+                .unwrap();
+            chunks.push(id);
+        }
+    }
+    // Behind the wall (z < -32): a field of terrain-like chunks, some poking above the wall.
+    let mut random = Random(0xB0B);
+    for cz in 2..14 {
+        for cx in -8..8 {
+            let height = if random.below(5) == 0 {
+                4
+            } else {
+                1 + random.below(2) as i32
+            };
+            for cy in 0..height {
+                let mut counts = [[0_u32; 12]; 3];
+                for slot in &mut counts[0][..6] {
+                    *slot = 1 + random.below(30) as u32;
+                }
+                let (quads, layers) = mesh(&counts);
+                let id = scene
+                    .insert_chunk(&ChunkUpload {
+                        quads: &quads,
+                        layers,
+                        origin: IVec3::new(32 * cx, 32 * cy, -32 * cz),
+                        level: 0,
+                        object: grid,
+                    })
+                    .unwrap();
+                chunks.push(id);
+            }
+        }
+    }
+    (grid, chunks)
+}
+
+/// The edge-push case of the Hi-Z test: a wall of +Z faces in the plane z = 0 (four level-2
+/// chunks, one 128 m quad each) that fills the view of [`push_camera`], and right behind it a
+/// level-0 floor of +Y faces at y = 10 over x in [1, 31), z in [-32, -1): its box lies 1 m
+/// behind the wall. Seen from 0.5 m above the floor and 101 m from its near edge, whose
+/// corners lie 15 m beside the view axis, the vertex shader pushes that edge (gbuffer.wgsl
+/// `edge_push`, here bound by the slide of 0.75 px along it) about 5.2 m towards the eye,
+/// through the wall: the pixel row below the horizon shows the floor in front of the wall
+/// although its box lies behind it. Returns the wall chunks, then the floor.
+fn push_scene(renderer: &mut VoxelRenderer) -> Vec<ChunkId> {
+    let scene = renderer.scene_mut();
+    let grid = scene
+        .add_object(ObjectDesc {
+            bounds: IAabb::new(IVec3::splat(-256), IVec3::splat(256)),
+            pose: GridPose::IDENTITY,
+        })
+        .unwrap();
+    let one_quad = |quad: PackedQuad| {
+        let mut counts = [[0_u32; 12]; 3];
+        counts[0][storage_slot(quad.face())] = 1;
+        (vec![quad], counts.map(LayerCounts::from_slots))
+    };
+    // The +Z faces of the cells at z-cell 31 of level-2 chunks at z = -128: the plane z = 0.
+    let wall =
+        one_quad(PackedQuad::new([0, 0, 31], 32, 32, Face::PosZ, MaterialId(1), 0, false).unwrap());
+    // +Y faces: u runs along z (31 cells), v along x (30 cells).
+    let floor =
+        one_quad(PackedQuad::new([1, 9, 0], 31, 30, Face::PosY, MaterialId(2), 0, false).unwrap());
+    let mut chunks = Vec::new();
+    for (origin, level, mesh) in [
+        (IVec3::new(-128, -128, -128), 2, &wall),
+        (IVec3::new(0, -128, -128), 2, &wall),
+        (IVec3::new(-128, 0, -128), 2, &wall),
+        (IVec3::new(0, 0, -128), 2, &wall),
+        (IVec3::new(0, 0, -32), 0, &floor),
+    ] {
+        let upload = ChunkUpload {
+            quads: &mesh.0,
+            layers: mesh.1,
+            origin,
+            level,
+            object: grid,
+        };
+        chunks.push(scene.insert_chunk(&upload).unwrap());
+    }
+    chunks
+}
+
+/// The camera of [`push_scene`]: 100 m in front of the wall, 0.5 m above the floor, looking
+/// along -z with the horizon between the pixel rows 59 and 60 of a 160 x 120 target (focal
+/// length 97.86 px). Points of the floor at depth d lie 48.93 / d px below the horizon: its
+/// near edge (d = 101) and the line where its plane meets the wall's (d = 100, 0.489 px) above
+/// the centres of row 60 (0.5 px), the pushed edge (d ≈ 95.8, 0.511 px) below them, so that
+/// row 60 sees the pushed floor at d ≈ 97.9, in front of the wall.
+fn push_camera() -> Camera {
+    Camera::look_at(
+        DVec3::new(16.0, 10.5, 100.0),
+        DVec3::new(16.0, 10.5, -100.0),
+        DVec3::Y,
+        1.1,
+    )
+}
+
+/// What [`check_culled_fragments`] saw.
+#[derive(Default)]
+struct CulledFragments {
+    /// Culled items checked: in the frustum and occluded at the late phase.
+    items: usize,
+    /// Pixels where a culled item has a fragment.
+    pixels: usize,
+}
+
+/// Renders `camera` with `hiz` (two-phase Hi-Z), then with `probe` (the same scene, built by
+/// the same calls, without Hi-Z) only the items that the late phase of `hiz` found occluded:
+/// `probe`'s depth then holds the nearest fragment of those items at every pixel, edge push and
+/// all, as the G-buffer pass rasterises them. Panics when one of them is nearer than the final
+/// depth of `hiz`, so that drawn against it (compare Greater) it would pass (gate A8). Returns
+/// the final depth of `hiz`.
+fn check_culled_fragments(
+    gpu: &GpuContext,
+    renderers: [&mut VoxelRenderer; 2],
+    target: &HeadlessTarget,
+    camera: &Camera,
+    what: &str,
+    seen: &mut CulledFragments,
+) -> DepthImage {
+    let [hiz, probe] = renderers;
+    let lighting = Lighting::default();
+    let input = FrameInput {
+        camera,
+        lighting: &lighting,
+        target: target.view(),
+        target_size: target.size(),
+        overlay: None,
+    };
+    hiz.request_depth_readback();
+    assert!(hiz.render(gpu, &input).unwrap().hiz, "{what}");
+    let depth = hiz.take_depth(gpu).unwrap().expect("a depth read-back");
+    let history = hiz.read_hiz_history(gpu).unwrap();
+    let items = hiz.scene().items_cpu().to_vec();
+    let objects = hiz.scene().objects_cpu().to_vec();
+    // The probe's item table is the same, item by item; every chunk of the scenes has one item.
+    assert_eq!(probe.scene().items_cpu().len(), items.len(), "{what}");
+    for (index, (item, &occluded)) in items.iter().zip(&history).enumerate() {
+        let twin = probe.scene().items_cpu()[index];
+        assert_eq!(
+            (twin.origin, twin.quad_base),
+            (item.origin, item.quad_base),
+            "{what}: item {index}"
+        );
+        // Items outside the frustum keep the history of an earlier frame.
+        let culled =
+            occluded != 0 && super::cull::slot_masks(item, &objects[item.object as usize], false).2;
+        seen.items += usize::from(culled);
+        let chunk = probe.scene().item_chunk(index).expect("the item's chunk");
+        let fade = if culled { Fade::FULL } else { Fade::HIDDEN };
+        probe.scene_mut().set_fade(chunk, fade).unwrap();
+    }
+    probe.request_depth_readback();
+    assert!(!probe.render(gpu, &input).unwrap().hiz, "{what}");
+    let culled = probe.take_depth(gpu).unwrap().expect("a depth read-back");
+    for y in 0..depth.height {
+        for x in 0..depth.width {
+            let (fragment, front) = (culled.at(x, y), depth.at(x, y));
+            seen.pixels += usize::from(fragment > 0.0);
+            assert!(
+                fragment <= front,
+                "{what}: a Hi-Z-culled item has a fragment at pixel ({x}, {y}) of depth \
+                 {fragment}, nearer than the final depth {front}"
+            );
+        }
+    }
+    depth
+}
+
+/// The depth `probe` draws from `camera` with only the chunks for which `shown` holds.
+fn depth_of(
+    gpu: &GpuContext,
+    probe: &mut VoxelRenderer,
+    chunks: &[ChunkId],
+    shown: impl Fn(usize) -> bool,
+    target: &HeadlessTarget,
+    camera: &Camera,
+) -> DepthImage {
+    for (k, &chunk) in chunks.iter().enumerate() {
+        let fade = if shown(k) { Fade::FULL } else { Fade::HIDDEN };
+        probe.scene_mut().set_fade(chunk, fade).unwrap();
+    }
+    probe.request_depth_readback();
+    probe
+        .render(
+            gpu,
+            &FrameInput {
+                camera,
+                lighting: &Lighting::default(),
+                target: target.view(),
+                target_size: target.size(),
+                overlay: None,
+            },
+        )
+        .unwrap();
+    probe.take_depth(gpu).unwrap().expect("a depth read-back")
+}
+
+#[test]
+fn hiz_culls_only_items_the_final_depth_hides() {
+    let test = "hiz_culls_only_items_the_final_depth_hides";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    let mut hiz = renderer(&gpu, 4096);
+    if !hiz.available_draw_modes().contains(&DrawMode::A) {
+        crate::gpu::testing::skip(test, &"the device has no draw path A");
+        return;
+    }
+    hiz.set_draw_mode(DrawMode::A).unwrap();
+    hiz.set_hiz(true);
+    let mut probe = renderer(&gpu, 4096);
+    probe.set_draw_mode(DrawMode::A).unwrap();
+    let (_, mut chunks) = wall_scene(&mut hiz);
+    let (_, mut twins) = wall_scene(&mut probe);
+    hiz.scene_mut().flush_all_uploads(&gpu);
+    probe.scene_mut().flush_all_uploads(&gpu);
+    let target = HeadlessTarget::new(&gpu, 320, 200, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mut wall = CulledFragments::default();
+    let mut late_total = 0;
+    let mut random = Random(5);
+    for frame in 0..20 {
+        // Churn: swap-removes move items to other indices between the frames; the probe gets
+        // the same calls, so its item table stays the same.
+        if frame % 4 == 3 && chunks.len() > 40 {
+            for _ in 0..5 {
+                let index = random.below(chunks.len() as u64) as usize;
+                hiz.scene_mut()
+                    .remove_chunk(chunks.swap_remove(index))
+                    .unwrap();
+                probe
+                    .scene_mut()
+                    .remove_chunk(twins.swap_remove(index))
+                    .unwrap();
+            }
+        }
+        let t = f64::from(frame);
+        let camera = Camera::look_at(
+            DVec3::new(-40.0 + 4.0 * t, 40.0 + 2.0 * t, 60.0),
+            DVec3::new(10.0 * cp_core::det::sin(t * 0.3), 30.0, -200.0),
+            DVec3::Y,
+            1.1,
+        );
+        check_culled_fragments(
+            &gpu,
+            [&mut hiz, &mut probe],
+            &target,
+            &camera,
+            &format!("wall scene, frame {frame}"),
+            &mut wall,
+        );
+        hiz.wait_for_gpu(&gpu).unwrap();
+        let counts = hiz.latest_gpu_counts().unwrap();
+        late_total += counts.late_draws[0] + counts.late_draws[1];
+    }
+    assert!(
+        wall.items > 100 && wall.pixels > 1000,
+        "only {} culled items with fragments at {} pixels were checked",
+        wall.items,
+        wall.pixels
+    );
+    // The edge push reaches out of an item's box towards the eye: a floor 1 m behind a wall
+    // shows through it (docs/STREAMING.md §6.6; cull.wgsl `hiz_occluded`).
+    let mut hiz = renderer(&gpu, 64);
+    hiz.set_draw_mode(DrawMode::A).unwrap();
+    hiz.set_hiz(true);
+    let mut probe = renderer(&gpu, 64);
+    probe.set_draw_mode(DrawMode::A).unwrap();
+    push_scene(&mut hiz);
+    let twins = push_scene(&mut probe);
+    hiz.scene_mut().flush_all_uploads(&gpu);
+    probe.scene_mut().flush_all_uploads(&gpu);
+    let target = HeadlessTarget::new(&gpu, 160, 120, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    let camera = push_camera();
+    let floor = twins.len() - 1;
+    let walls = depth_of(&gpu, &mut probe, &twins, |k| k != floor, &target, &camera);
+    let alone = depth_of(&gpu, &mut probe, &twins, |k| k == floor, &target, &camera);
+    let through = walls
+        .depth
+        .iter()
+        .zip(&alone.depth)
+        .filter(|&(behind, front)| front > behind)
+        .count();
+    assert!(
+        through > 20,
+        "the pushed edge of the floor shows in front of the wall at {through} pixels only"
+    );
+    let both = depth_of(&gpu, &mut probe, &twins, |_| true, &target, &camera);
+    let mut push = CulledFragments::default();
+    for frame in 0..3 {
+        let what = format!("push scene, frame {frame}");
+        let depth = check_culled_fragments(
+            &gpu,
+            [&mut hiz, &mut probe],
+            &target,
+            &camera,
+            &what,
+            &mut push,
+        );
+        assert!(
+            depth.depth == both.depth,
+            "{what}: Hi-Z on and off leave different depths"
+        );
+    }
+    log::info!(
+        "{test}: {} Hi-Z-culled items over 20 frames, drawn alone, have fragments at {} pixels, \
+         none nearer than the final depth; {late_total} late draws; the push scene's floor \
+         shows through its wall at {through} pixels, {} of its items culled",
+        wall.items,
+        wall.pixels,
+        push.items
+    );
 }

@@ -1,13 +1,20 @@
-//! `cpe run`: a window over a scene with a free-fly camera (contract §5.4).
+//! `cpe run`: a window over a scene with a free-fly camera (contract §5.4, STREAMING.md §8.4).
 //!
 //! The window opens at once; the hills world is generated and meshed on the job system in the
 //! background and appears chunk by chunk, with a progress line in the log and in the HUD. The
 //! frame thread never waits for a chunk: it only takes the results that have arrived.
 //!
+//! The cube scene streams Heimat with cp-stream: it settles behind a loading screen (Settle
+//! mode), then streams in Realtime mode while the camera flies freely at `10 · (1 + h/10)` m/s
+//! (h above the level-0 ground, × 6 with Shift, at most 3,000 m/s) with its horizon on the local
+//! up (`−gravity`), so it rolls over at the edges. F4 jumps to the next showcase camera and F5
+//! plays the next route (both settle first); the HUD shows the stream (resident, in-frustum,
+//! queued, chunks/s, upload KB per frame, bias, lag, open fades, pool use).
+//!
 //! Controls: mouse and WASD fly, Space up, C down, Shift fast (the speed grows with the
 //! height above the ground); F1 HUD; F2 debug view; F3 draw path; F4 next camera of the scene
-//! (calib: next sub-scene); F5 the scene's flight path (hills). A click captures the mouse,
-//! Esc releases it, Esc again quits.
+//! (calib: next sub-scene); F5 the scene's flight path (hills) or the next route (cube). A
+//! click captures the mouse, Esc releases it, Esc again quits.
 //!
 //! A minimised window renders nothing until it comes back; a resize reconfigures the surface;
 //! a lost or outdated surface is recreated; a lost device ends the run with an error instead
@@ -22,8 +29,11 @@ use cp_core::math::DVec3;
 use cp_jobs::JobClass;
 use cp_render::gpu::{GpuContext, GpuOptions};
 use cp_render::overlay::{Overlay, OverlayColor};
-use cp_render::voxel::{FrameInput, FrameStats, GridPose, ObjectDesc, VoxelRenderer};
+use cp_render::voxel::{
+    Camera, FrameInput, FrameStats, GridPose, Lighting, ObjectDesc, VoxelRenderer,
+};
 use cp_render::wgpu;
+use cp_stream::{FrameReport, StreamMode};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -35,6 +45,10 @@ use crate::Failure;
 use crate::cli::RunArgs;
 use crate::scene::build::{BuildBatch, BuildReport, BuiltChunk, insert};
 use crate::scene::calib::sub_scenes;
+use crate::scene::cube::{
+    CubeCamera, CubeOptions, CubeWorld, FlyInput, FreeFly, Route, RouteName, SHOWCASE, SunAt,
+};
+use crate::scene::generators::CubeGenerator;
 use crate::scene::hills::{HillsScene, Reach};
 use crate::scene::sky::{Sun, daylight, view_direction};
 use crate::scene::structures::{self, StructureScene};
@@ -49,6 +63,19 @@ const BASE_SPEED: f64 = 10.0;
 const FAST: f64 = 6.0;
 /// Longest frame step the camera integrates (s), so a stall does not throw it far away.
 const MAX_STEP: f64 = 0.1;
+/// Time of a window frame the cube scene spends settling behind its loading screen.
+const LOADING_SLICE: Duration = Duration::from_millis(12);
+
+/// What `cpe run --scene cube` takes besides [`RunArgs`]: the route to play from the start and
+/// the generator instead of Heimat's (the options `--route` and `--generator` of
+/// STREAMING.md §8.1 and §8.4; the command line passes them to [`run_with`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CubeRunOptions {
+    /// Play this route once the world has settled.
+    pub route: Option<RouteName>,
+    /// The generator instead of the one Heimat names.
+    pub generator: Option<CubeGenerator>,
+}
 
 /// Runs the window until it is closed.
 ///
@@ -56,14 +83,23 @@ const MAX_STEP: f64 = 0.1;
 /// A [`Failure`] when the window system, the GPU or the scene cannot be started, or the device
 /// is lost while running.
 pub fn run(args: &RunArgs) -> Result<String, Failure> {
+    run_with(args, CubeRunOptions::default())
+}
+
+/// [`run`] with the options of the cube scene.
+///
+/// # Errors
+/// Those of [`run`].
+pub fn run_with(args: &RunArgs, cube: CubeRunOptions) -> Result<String, Failure> {
     let engine = Engine::new()?;
     let event_loop = EventLoop::new()
         .map_err(|error| Failure::new(format!("cannot start the window system: {error}")))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
         scene: args.scene,
-        engine,
+        cube,
         live: None,
+        engine,
         failure: None,
         frames: 0,
         loaded_frames: 0,
@@ -86,8 +122,11 @@ pub fn run(args: &RunArgs) -> Result<String, Failure> {
 
 struct App {
     scene: SceneName,
-    engine: Engine,
+    cube: CubeRunOptions,
+    /// Declared before the engine, so that the scene (and its streamer's jobs) goes before the
+    /// job system does.
     live: Option<Live>,
+    engine: Engine,
     failure: Option<Failure>,
     /// Frames drawn.
     frames: u64,
@@ -122,6 +161,7 @@ enum World {
     Hills(Box<HillsWorld>),
     Structures { stage: Stage, camera: usize },
     Calib { stage: Stage, index: usize },
+    Cube(Box<CubeRun>),
 }
 
 /// The hills while they load and after.
@@ -135,7 +175,155 @@ struct HillsWorld {
     flight: Option<f64>,
 }
 
-/// The free-fly camera.
+/// The cube scene of a window.
+struct CubeRun {
+    world: CubeWorld,
+    fly: FreeFly,
+    /// The route playing and its time (s).
+    route: Option<(Route, f64)>,
+    /// The route F5 plays next, index into [`RouteName::ALL`].
+    next_route: usize,
+    /// The showcase camera F4 jumps to next.
+    next_shot: usize,
+    /// The route to play once the world has settled (`--route`).
+    queued_route: Option<RouteName>,
+    /// Settling behind the loading screen since then.
+    loading: Option<Instant>,
+    /// The sun's clock while flying freely (s since the epoch).
+    clock: f64,
+    /// The sun of the current camera: the clock, or a showcase shot's.
+    sun: Option<SunAt>,
+    report: FrameReport,
+}
+
+impl CubeRun {
+    /// The camera of this frame.
+    fn camera(&self) -> CubeCamera {
+        match &self.route {
+            Some((route, t)) => route.camera(*t),
+            None => self.fly.camera,
+        }
+    }
+
+    /// The sun of this frame.
+    fn sun(&self) -> SunAt {
+        match (&self.route, self.sun) {
+            (Some((_, t)), _) => SunAt::Clock(*t),
+            (None, Some(sun)) => sun,
+            (None, None) => SunAt::Clock(self.clock),
+        }
+    }
+
+    /// Hides the stream behind the loading screen until the cut around the camera is drawn.
+    fn start_loading(&mut self) {
+        self.world.set_mode(StreamMode::Settle);
+        self.loading = Some(Instant::now());
+    }
+
+    /// Plays `route` from its start (after settling there).
+    fn play(&mut self, name: RouteName) {
+        let route = self.world.route(name);
+        log::info!(
+            "cube: route `{name}` ({:.0} s): {}",
+            route.duration(),
+            name.description()
+        );
+        self.route = Some((route, 0.0));
+        self.start_loading();
+    }
+
+    /// Runs the stream for this frame. While loading, it runs Settle updates for up to
+    /// [`LOADING_SLICE`] of the frame, uploading every mesh at once, and switches to Realtime
+    /// mode when the cut is settled.
+    fn update(&mut self, renderer: &mut VoxelRenderer, gpu: &GpuContext, viewport: (u32, u32)) {
+        let camera = self.camera();
+        let started = Instant::now();
+        loop {
+            self.report = self.world.frame(renderer, &camera, viewport);
+            let Some(since) = self.loading else {
+                return;
+            };
+            renderer.scene_mut().flush_all_uploads(gpu);
+            if self.world.streamer().is_settled() {
+                log::info!(
+                    "cube: settled in {:.1} s with {} chunks resident",
+                    since.elapsed().as_secs_f64(),
+                    self.report.resident
+                );
+                self.loading = None;
+                self.world.set_mode(StreamMode::Realtime);
+                if let Some(name) = self.queued_route.take() {
+                    self.play(name);
+                }
+                return;
+            }
+            if started.elapsed() >= LOADING_SLICE {
+                return;
+            }
+            if self.report.results == 0 && self.report.sink_ops == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// Moves the camera by `dt` seconds: along the route, or by the player's input.
+    fn steer(&mut self, dt: f64, input: &FlyInput) {
+        if self.loading.is_some() {
+            return;
+        }
+        if let Some((route, t)) = &mut self.route {
+            let before = *t;
+            *t = det::min(*t + dt, route.duration());
+            let edits: Vec<_> = route
+                .edits_between(before, *t)
+                .map(|edit| (edit.label.clone(), edit.edits.clone()))
+                .collect();
+            let finished = *t >= route.duration();
+            for (label, cells) in edits {
+                let receipt = self.world.apply_edits(&cells);
+                log::info!(
+                    "cube: {label}: {} cells changed, {} chunks dirty",
+                    receipt.changed_cells,
+                    receipt.dirty.len()
+                );
+            }
+            if finished {
+                let camera = route.camera(route.duration());
+                log::info!("cube: route `{}` finished", route.name());
+                let up = self.world.up_at(camera.position);
+                self.fly = FreeFly::new(
+                    CubeCamera {
+                        velocity: DVec3::ZERO,
+                        ..camera
+                    },
+                    up,
+                );
+                self.route = None;
+            }
+            return;
+        }
+        self.clock += dt;
+        let world = &self.world;
+        self.fly.step(input, dt, &|p| world.up_at(p), &|p| {
+            world.height_above_ground(p)
+        });
+    }
+
+    /// The loading screen's lines.
+    fn loading_line(&self) -> Option<String> {
+        let since = self.loading?;
+        let report = &self.report;
+        Some(format!(
+            "loading Heimat: {} chunks resident, {} requests queued, {} running, {:.1} s",
+            report.resident,
+            report.queued,
+            report.running,
+            since.elapsed().as_secs_f64()
+        ))
+    }
+}
+
+/// The free-fly camera of the plane scenes.
 #[derive(Clone, Copy, Debug)]
 struct Fly {
     position: DVec3,
@@ -173,7 +361,7 @@ impl ApplicationHandler for App {
         if self.live.is_some() {
             return;
         }
-        match Live::open(event_loop, self.scene, &self.engine) {
+        match Live::open(event_loop, self.scene, &self.engine, self.cube) {
             Ok(live) => self.live = Some(live),
             Err(failure) => {
                 self.failure = Some(failure);
@@ -266,6 +454,7 @@ impl Live {
         event_loop: &ActiveEventLoop,
         scene: SceneName,
         engine: &Engine,
+        cube: CubeRunOptions,
     ) -> Result<Self, Failure> {
         let window = event_loop
             .create_window(
@@ -294,7 +483,7 @@ impl Live {
         surface.configure(&gpu.device, &config);
         let render_config = renderer_config(&gpu, config.format);
         let mut renderer = make_renderer(&gpu, &engine.assets, &render_config)?;
-        let (world, fly) = World::start(&mut renderer, &gpu, scene, engine)?;
+        let (world, fly) = World::start(&mut renderer, &gpu, scene, engine, cube)?;
         let mut live = Self {
             window,
             gpu,
@@ -363,14 +552,28 @@ impl Live {
                 log::info!("draw path: {}", next.id());
             }
             KeyCode::F4 => self.next_camera()?,
-            KeyCode::F5 => {
-                if let World::Hills(hills) = &mut self.world {
+            KeyCode::F5 => match &mut self.world {
+                World::Hills(hills) => {
                     hills.flight = match hills.flight {
                         Some(_) => None,
                         None => Some(0.0),
                     };
                 }
-            }
+                World::Cube(cube) => {
+                    if cube.route.is_some() {
+                        log::info!("cube: route stopped");
+                        let camera = cube.camera();
+                        let up = cube.world.up_at(camera.position);
+                        cube.fly = FreeFly::new(camera, up);
+                        cube.route = None;
+                    } else {
+                        let name = RouteName::ALL[cube.next_route % RouteName::ALL.len()];
+                        cube.next_route += 1;
+                        cube.play(name);
+                    }
+                }
+                World::Structures { .. } | World::Calib { .. } => {}
+            },
             _ => {}
         }
         Ok(())
@@ -408,6 +611,20 @@ impl Live {
                     scenes[*index].description
                 );
                 self.fly = calib_fly(stage);
+            }
+            World::Cube(cube) => {
+                let index = cube.next_shot % SHOWCASE.len();
+                cube.next_shot += 1;
+                if let Some(shot) = cube.world.showcase(index) {
+                    log::info!("cube: showcase camera {index} `{}`", SHOWCASE[index].name);
+                    let up = cube.world.up_at(shot.camera.position);
+                    cube.fly = FreeFly::new(shot.camera, up);
+                    // The shot's sun stays where it stands when the camera moves on.
+                    let sun = cube.world.lighting(&shot.camera, shot.sun).sun;
+                    cube.sun = Some(SunAt::Direction(sun));
+                    cube.route = None;
+                    cube.start_loading();
+                }
             }
         }
         Ok(())
@@ -468,29 +685,34 @@ impl Live {
             format: Some(self.config.format),
             ..wgpu::TextureViewDescriptor::default()
         });
-        let camera = self.fly.scene_camera().render_camera();
-        let mut lighting = daylight(self.fly.sun);
-        lighting.horizon_fade = match self.world {
-            World::Hills(_) => Reach::RUN.horizon_fade(),
-            World::Structures { .. } => crate::scene::structures::horizon_fade(),
-            World::Calib { .. } => [0.0, 0.0],
-        };
+        let size = (self.config.width, self.config.height);
+        let (camera, lighting) = self.camera_and_light(size);
         let mut overlay = Overlay::new();
-        if self.hud {
+        if let World::Cube(cube) = &self.world
+            && let Some(line) = cube.loading_line()
+        {
+            // The loading screen: the stream settles behind it.
+            overlay.rect(0, 0, size.0, size.1, OverlayColor::rgb(12, 14, 20));
+            let scale = (size.1 / 360).max(1);
+            overlay.text_panel(
+                16,
+                16,
+                scale,
+                &[line.as_str()],
+                OverlayColor::WHITE,
+                OverlayColor::PANEL,
+            );
+        } else if self.hud {
             self.draw_hud(&mut overlay);
         }
         if let World::Structures { stage, .. } = &self.world {
-            stage.draw_labels(
-                &mut overlay,
-                &camera,
-                (self.config.width, self.config.height),
-            );
+            stage.draw_labels(&mut overlay, &camera, size);
         }
         let input = FrameInput {
             camera: &camera,
             lighting: &lighting,
             target: &view,
-            target_size: (self.config.width, self.config.height),
+            target_size: size,
             overlay: (!overlay.is_empty()).then_some(&overlay),
         };
         let stats = self
@@ -503,6 +725,25 @@ impl Live {
         Ok(true)
     }
 
+    /// The renderer's camera and light of this frame; the cube scene runs its stream here,
+    /// before the frame is rendered.
+    fn camera_and_light(&mut self, size: (u32, u32)) -> (Camera, Lighting) {
+        if let World::Cube(cube) = &mut self.world {
+            cube.update(&mut self.renderer, &self.gpu, size);
+            let camera = cube.camera();
+            let light = cube.world.lighting(&camera, cube.sun());
+            return (camera.render_camera(), light.lighting);
+        }
+        let camera = self.fly.scene_camera().render_camera();
+        let mut lighting = daylight(self.fly.sun);
+        lighting.horizon_fade = match self.world {
+            World::Hills(_) => Reach::RUN.horizon_fade(),
+            World::Structures { .. } => crate::scene::structures::horizon_fade(),
+            World::Calib { .. } | World::Cube(_) => [0.0, 0.0],
+        };
+        (camera, lighting)
+    }
+
     /// Moves the camera by the input of the last `dt` seconds.
     fn steer(&mut self, dt: f64) {
         if let World::Hills(hills) = &mut self.world
@@ -513,40 +754,44 @@ impl Live {
             self.mouse = (0.0, 0.0);
             return;
         }
+        let pressed = |code| self.keys.contains(&code);
+        let axis = |plus: &[KeyCode], minus: &[KeyCode]| {
+            let on = |codes: &[KeyCode]| codes.iter().any(|&code| pressed(code));
+            f64::from(i8::from(on(plus)) - i8::from(on(minus)))
+        };
+        let fast = pressed(KeyCode::ShiftLeft) || pressed(KeyCode::ShiftRight);
+        if let World::Cube(cube) = &mut self.world {
+            let input = FlyInput {
+                yaw: self.mouse.0 * MOUSE_RADIANS,
+                pitch: -self.mouse.1 * MOUSE_RADIANS,
+                motion: DVec3::new(
+                    axis(&[KeyCode::KeyD], &[KeyCode::KeyA]),
+                    axis(&[KeyCode::Space], &[KeyCode::KeyC, KeyCode::ControlLeft]),
+                    axis(&[KeyCode::KeyW], &[KeyCode::KeyS]),
+                ),
+                fast,
+            };
+            self.mouse = (0.0, 0.0);
+            cube.steer(dt, &input);
+            return;
+        }
         self.fly.yaw =
             (self.fly.yaw + self.mouse.0 * MOUSE_RADIANS).rem_euclid(std::f64::consts::TAU);
         self.fly.pitch =
             (self.fly.pitch - self.mouse.1 * MOUSE_RADIANS).clamp(-MAX_PITCH, MAX_PITCH);
         self.mouse = (0.0, 0.0);
-        let pressed = |code| self.keys.contains(&code);
         let forward = view_direction(self.fly.yaw, self.fly.pitch);
         let (sin, cos) = det::sin_cos(self.fly.yaw);
         let right = DVec3::new(cos, 0.0, sin);
-        let mut motion = DVec3::ZERO;
-        if pressed(KeyCode::KeyW) {
-            motion += forward;
-        }
-        if pressed(KeyCode::KeyS) {
-            motion -= forward;
-        }
-        if pressed(KeyCode::KeyD) {
-            motion += right;
-        }
-        if pressed(KeyCode::KeyA) {
-            motion -= right;
-        }
-        if pressed(KeyCode::Space) {
-            motion += DVec3::Y;
-        }
-        if pressed(KeyCode::KeyC) || pressed(KeyCode::ControlLeft) {
-            motion -= DVec3::Y;
-        }
+        let motion = forward * axis(&[KeyCode::KeyW], &[KeyCode::KeyS])
+            + right * axis(&[KeyCode::KeyD], &[KeyCode::KeyA])
+            + DVec3::Y * axis(&[KeyCode::Space], &[KeyCode::KeyC, KeyCode::ControlLeft]);
         let Some(direction) = motion.try_normalize() else {
             return;
         };
         let height = self.fly.position.y - self.world.ground(self.fly.position);
         let mut speed = BASE_SPEED * (1.0 + height.max(0.0) / 10.0);
-        if pressed(KeyCode::ShiftLeft) || pressed(KeyCode::ShiftRight) {
+        if fast {
             speed *= FAST;
         }
         self.fly.position += direction * speed * dt;
@@ -554,8 +799,13 @@ impl Live {
 
     fn draw_hud(&self, overlay: &mut Overlay) {
         let mut lines = vec![format!(
-            "cpe run - {}   F1 HUD  F2 view  F3 path  F4 camera  F5 flight  Esc mouse/quit",
-            self.world.name()
+            "cpe run - {}   F1 HUD  F2 view  F3 path  F4 camera  F5 {}  Esc mouse/quit",
+            self.world.name(),
+            if matches!(self.world, World::Cube(_)) {
+                "route"
+            } else {
+                "flight"
+            }
         )];
         if let Some(progress) = self.world.progress() {
             lines.push(progress);
@@ -607,16 +857,64 @@ impl Live {
             view.description(),
             self.renderer.draw_mode().id()
         ));
-        let p = self.fly.position;
-        lines.push(format!(
-            "position {:.1} {:.1} {:.1}  yaw {:.0}  pitch {:.0}  height {:.1} m",
-            p.x,
-            p.y,
-            p.z,
-            self.fly.yaw.to_degrees(),
-            self.fly.pitch.to_degrees(),
-            p.y - self.world.ground(p)
-        ));
+        match &self.world {
+            World::Cube(cube) => {
+                let report = &cube.report;
+                let scene = self.renderer.scene().stats();
+                let pool = 100.0 * (scene.pool_quads - scene.pool_free_quads) as f64
+                    / scene.pool_quads.max(1) as f64;
+                lines.push(format!(
+                    "stream: resident {} (in frustum {}), queued {}, running {}, {:.0} chunks/s, \
+                     upload {:.0} KB/frame",
+                    report.resident,
+                    report.in_frustum,
+                    report.queued,
+                    report.running,
+                    cube.world.streamer().stats().chunks_per_s,
+                    report.upload_bytes as f64 / 1024.0
+                ));
+                lines.push(format!(
+                    "bias {:.3}, lag {:.2} % (e max {:.2}), open fades {}, pool {pool:.1} %, \
+                     refusals {}",
+                    report.bias,
+                    100.0 * report.lag_share,
+                    report.lag_max,
+                    report.open_families,
+                    cube.world.streamer().stats().refusals
+                ));
+                let camera = cube.camera();
+                let p = camera.position;
+                let route = cube.route.as_ref().map_or_else(String::new, |(route, t)| {
+                    format!(
+                        "  route {} {:.1}/{:.0} s",
+                        route.name(),
+                        t,
+                        route.duration()
+                    )
+                });
+                lines.push(format!(
+                    "position {:.1} {:.1} {:.1}  altitude {:.1} m  height {:.1} m  speed {:.0} m/s{route}",
+                    p.x,
+                    p.y,
+                    p.z,
+                    cube.world.terrain().altitude(p),
+                    cube.world.height_above_ground(p),
+                    camera.velocity.length()
+                ));
+            }
+            World::Hills(_) | World::Structures { .. } | World::Calib { .. } => {
+                let p = self.fly.position;
+                lines.push(format!(
+                    "position {:.1} {:.1} {:.1}  yaw {:.0}  pitch {:.0}  height {:.1} m",
+                    p.x,
+                    p.y,
+                    p.z,
+                    self.fly.yaw.to_degrees(),
+                    self.fly.pitch.to_degrees(),
+                    p.y - self.world.ground(p)
+                ));
+            }
+        }
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let scale = (self.config.height / 540).max(1);
         overlay.text_panel(8, 8, scale, &refs, OverlayColor::WHITE, OverlayColor::PANEL);
@@ -646,6 +944,7 @@ impl World {
         gpu: &GpuContext,
         scene: SceneName,
         engine: &Engine,
+        cube: CubeRunOptions,
     ) -> Result<(Self, Fly), Failure> {
         match scene {
             SceneName::Hills => {
@@ -704,6 +1003,41 @@ impl World {
                 let fly = calib_fly(&stage);
                 Ok((Self::Calib { stage, index: 0 }, fly))
             }
+            SceneName::Cube => {
+                let options = CubeOptions {
+                    generator: cube.generator,
+                    ..CubeOptions::interactive()
+                };
+                match &options.stream.disk {
+                    Some(disk) => log::info!("cube: disk mesh cache in {}", disk.dir.display()),
+                    None => log::info!("cube: no directory for the disk mesh cache"),
+                }
+                let world = CubeWorld::load(renderer, gpu, engine, &options)?;
+                let camera = world.start_camera();
+                let up = world.up_at(camera.position);
+                let mut run = CubeRun {
+                    world,
+                    fly: FreeFly::new(camera, up),
+                    route: None,
+                    next_route: 0,
+                    next_shot: 0,
+                    queued_route: cube.route,
+                    loading: None,
+                    clock: 0.0,
+                    sun: None,
+                    report: FrameReport::default(),
+                };
+                run.start_loading();
+                // The plane scenes' camera is unused in the cube scene.
+                let fly = Fly {
+                    position: camera.position,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    fov_y: camera.fov_y,
+                    sun: Sun::default_from(135.0),
+                };
+                Ok((Self::Cube(Box::new(run)), fly))
+            }
         }
     }
 
@@ -714,14 +1048,15 @@ impl World {
             Self::Calib { index, .. } => {
                 format!("calib `{}`", sub_scenes()[*index].name)
             }
+            Self::Cube(cube) => format!("cube ({})", cube.world.source().generator().id()),
         }
     }
 
-    /// Ground height under `position` (m), for the flying speed.
+    /// Ground height under `position` (m), for the flying speed of the plane scenes.
     fn ground(&self, position: DVec3) -> f64 {
         match self {
             Self::Hills(hills) => hills.scene.ground(position.x, position.z),
-            Self::Structures { .. } | Self::Calib { .. } => 0.0,
+            Self::Structures { .. } | Self::Calib { .. } | Self::Cube(_) => 0.0,
         }
     }
 
@@ -736,6 +1071,7 @@ impl World {
                 hills.report.drawn,
                 hills.batch.elapsed().as_secs_f64()
             )),
+            Self::Cube(cube) => cube.loading_line(),
             _ => None,
         }
     }

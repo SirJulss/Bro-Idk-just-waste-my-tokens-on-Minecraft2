@@ -2,6 +2,7 @@
 //! benchmark.
 
 mod bench;
+mod codec;
 mod equivalence;
 mod fixtures;
 mod golden;

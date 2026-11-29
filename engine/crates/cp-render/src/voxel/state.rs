@@ -13,13 +13,18 @@ use super::camera::GridPose;
 use super::layout::{
     CellBounds, DRAW_CLASSES, FACE_STORAGE_ORDER, Fade, GpuDrawItem, MAX_ITEM_DRAWS,
     MAX_REGULAR_RANGE_QUADS, MAX_WALL_RANGE_QUADS, MESH_LAYERS, MeshLayer, POOL_UNIT_QUADS,
-    QUAD_BYTES, RANGES_PER_LAYER, WallMask,
+    QUAD_BYTES, RANGES_PER_LAYER, UpMode, WallMask,
 };
 use super::pool::{PoolRange, RangeAllocator, units_for};
 use super::scene::{
-    ChunkId, ChunkUpload, LayerCounts, ObjectDesc, ObjectId, PreparedChunk, RefusedChunk,
-    SceneLimits, SceneStats, UploadReport, VoxelError,
+    ChunkDisplay, ChunkId, ChunkUpload, Lane, LayerCounts, ObjectDesc, ObjectId, PreparedChunk,
+    RefusedChunk, RefusedGroup, SceneLimits, SceneStats, UploadGroup, UploadReport, VoxelError,
 };
+
+/// Dirty item runs closer than this many clean items are written as one range: a few clean
+/// items rewritten with their unchanged contents cost less than another `write_buffer` call
+/// (docs/STREAMING.md §6.5).
+pub(crate) const ITEM_WRITE_GAP: usize = 16;
 
 /// One non-empty layer of an uploaded mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,8 +71,51 @@ struct Chunk {
     level: u8,
     walls: WallMask,
     fade: Fade,
+    up: UpMode,
+    /// The LodLag heat byte of the debug view.
+    debug: u8,
+    /// Frame clock (ms) when the resident mesh completed.
+    resident_since_ms: u32,
     resident: Option<ResidentMesh>,
     pending: Option<PendingRef>,
+    /// The display that a pending group sets in the next flush, with every direct display
+    /// change made since the group was applied written into it as well: the flush then leaves
+    /// the chunk as the calls left it in their order (docs/STREAMING.md §6.5). `None` while no
+    /// pending group names the chunk.
+    staged: Option<ChunkDisplay>,
+}
+
+impl Chunk {
+    fn new(object: u32, origin: IVec3, level: u8) -> Self {
+        Self {
+            object,
+            origin,
+            level,
+            walls: WallMask::NONE,
+            fade: Fade::FULL,
+            up: UpMode::Legacy,
+            debug: 0,
+            resident_since_ms: 0,
+            resident: None,
+            pending: None,
+            staged: None,
+        }
+    }
+
+    /// Walls, fade and debug byte as they are drawn.
+    fn display(&self) -> ChunkDisplay {
+        ChunkDisplay {
+            walls: self.walls,
+            fade: self.fade,
+            debug: self.debug,
+        }
+    }
+
+    fn set_display(&mut self, display: ChunkDisplay) {
+        self.walls = display.walls;
+        self.fade = display.fade;
+        self.debug = display.debug;
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -85,12 +133,25 @@ struct PendingUpload {
     layers: [Option<LayerMesh>; MESH_LAYERS],
 }
 
+/// A group of [`VoxelScene::apply_group`](super::VoxelScene::apply_group) waiting for the next
+/// flush, which completes it whole.
+#[derive(Debug)]
+struct PendingGroup {
+    uploads: Vec<PendingUpload>,
+    removes: Vec<ChunkId>,
+    /// The chunks whose display the group changes, in the group's order; the displays wait on
+    /// the chunks (`Chunk::staged`), where later direct changes amend them.
+    displays: Vec<ChunkId>,
+}
+
 /// A grid of the scene.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ObjectEntry {
     pub(crate) desc: ObjectDesc,
     /// The pose of the last rendered frame.
     pub(crate) prev_pose: GridPose,
+    /// The lattice centre `o` (level-0 voxels, every axis); 0 by default.
+    pub(crate) lattice_centre: i32,
     chunks: u32,
 }
 
@@ -228,13 +289,20 @@ pub(crate) struct SceneState {
     /// Per draw class, the sum of [`item_draw_bound`] over its items: the most draws the class
     /// can have in any frame.
     draw_bounds: [u64; DRAW_CLASSES as usize],
+    /// Single uploads of the streaming lane, oldest first.
     pending: VecDeque<PendingUpload>,
+    /// Single uploads of the interactive lane, oldest first; served before the streaming lane.
+    interactive: VecDeque<PendingUpload>,
+    /// Groups, oldest first; the next flush completes every one of them.
+    groups: VecDeque<PendingGroup>,
     pending_chunks: u32,
     pending_bytes: u64,
     /// Item slots reserved by queued uploads. `items.len() + pending_items` never exceeds
     /// `max_draw_items`, so every queued upload finds its slots when it completes.
     pending_items: u32,
     next_serial: u64,
+    /// The frame clock (ms) that completed uploads record as their resident-since time.
+    clock_ms: u32,
 }
 
 /// The most draws `item` can produce from any camera position: runs of visible slots are
@@ -265,15 +333,23 @@ impl SceneState {
             dirty: vec![0; (limits.max_draw_items as usize).div_ceil(64)],
             draw_bounds: [0; DRAW_CLASSES as usize],
             pending: VecDeque::new(),
+            interactive: VecDeque::new(),
+            groups: VecDeque::new(),
             pending_chunks: 0,
             pending_bytes: 0,
             pending_items: 0,
             next_serial: 0,
+            clock_ms: 0,
         }
     }
 
     pub(crate) fn limits(&self) -> &SceneLimits {
         &self.limits
+    }
+
+    /// Sets the frame clock (ms) that uploads completing from now on record.
+    pub(crate) fn set_clock_ms(&mut self, clock_ms: u32) {
+        self.clock_ms = clock_ms;
     }
 
     /// Per draw class, the most draws the current items can produce: the `max_count` of the
@@ -318,6 +394,7 @@ impl SceneState {
         self.objects[slot] = Some(ObjectEntry {
             desc,
             prev_pose: desc.pose,
+            lattice_centre: 0,
             chunks: 0,
         });
         self.live_objects += 1;
@@ -345,6 +422,15 @@ impl SceneState {
         pose: GridPose,
     ) -> Result<(), VoxelError> {
         self.object_mut(id)?.desc.pose = pose;
+        Ok(())
+    }
+
+    pub(crate) fn set_object_lattice_centre(
+        &mut self,
+        id: ObjectId,
+        centre: i32,
+    ) -> Result<(), VoxelError> {
+        self.object_mut(id)?.lattice_centre = centre;
         Ok(())
     }
 
@@ -438,6 +524,14 @@ impl SceneState {
         &mut self,
         chunk: PreparedChunk,
     ) -> Result<ChunkId, RefusedChunk> {
+        self.insert_prepared_in(chunk, Lane::Streaming)
+    }
+
+    pub(crate) fn insert_prepared_in(
+        &mut self,
+        chunk: PreparedChunk,
+        lane: Lane,
+    ) -> Result<ChunkId, RefusedChunk> {
         if let Err(error) = self.object(chunk.object) {
             return Err(RefusedChunk { error, chunk });
         }
@@ -446,6 +540,13 @@ impl SceneState {
             Ok(range) => range,
             Err(error) => return Err(RefusedChunk { error, chunk }),
         };
+        let id = self.new_chunk(Chunk::new(chunk.object.0, chunk.origin, chunk.level));
+        self.queue(id, chunk, range, items, lane);
+        Ok(id)
+    }
+
+    /// Takes a free chunk slot for `chunk` and counts it.
+    fn new_chunk(&mut self, chunk: Chunk) -> ChunkId {
         let index = match self.free_chunks.pop() {
             Some(index) => index,
             None => {
@@ -458,21 +559,148 @@ impl SceneState {
             index,
             generation: self.chunks[index as usize].generation,
         };
-        self.chunks[index as usize].chunk = Some(Chunk {
-            object: chunk.object.0,
-            origin: chunk.origin,
-            level: chunk.level,
-            walls: WallMask::NONE,
-            fade: Fade::FULL,
-            resident: None,
-            pending: None,
-        });
+        let object = chunk.object as usize;
+        self.chunks[index as usize].chunk = Some(chunk);
         self.live_chunks += 1;
-        if let Some(Some(object)) = self.objects.get_mut(chunk.object.0 as usize) {
+        if let Some(Some(object)) = self.objects.get_mut(object) {
             object.chunks += 1;
         }
-        self.queue(id, chunk, range, items);
-        Ok(id)
+        id
+    }
+
+    /// Applies `group` atomically (docs/STREAMING.md §6.5): either every insert and replace
+    /// gets its pool range and item slots, or nothing changes and the group comes back. The
+    /// group's uploads complete in the next flush whatever the budget, and its removes and
+    /// display changes take effect in that same flush. A display change waits on its chunk
+    /// (`Chunk::staged`), so that a direct change of the same chunk made before that flush
+    /// still wins over it: the scene keeps the order of the calls.
+    pub(crate) fn apply_group(&mut self, group: UploadGroup) -> Result<Vec<ChunkId>, RefusedGroup> {
+        if let Err(error) = self.check_group(&group) {
+            return Err(RefusedGroup {
+                error,
+                group: Box::new(group),
+            });
+        }
+        // Reserve every range first; give them back on the first failure.
+        let mut items = 0_u64;
+        for insert in &group.inserts {
+            items += u64::from(insert.chunk.mesh.layer_count());
+        }
+        for (id, chunk) in &group.replaces {
+            let resident = self.chunk(*id).map_or(0, |chunk| {
+                chunk.resident.as_ref().map_or(0, ResidentMesh::item_count)
+            });
+            items += u64::from(chunk.mesh.layer_count().saturating_sub(resident));
+        }
+        let used = self.items.len() as u64 + u64::from(self.pending_items);
+        if used + items > u64::from(self.limits.max_draw_items) {
+            let error = VoxelError::TooManyDrawItems {
+                limit: self.limits.max_draw_items,
+            };
+            return Err(RefusedGroup {
+                error,
+                group: Box::new(group),
+            });
+        }
+        let quads = group
+            .inserts
+            .iter()
+            .map(|insert| insert.chunk.quads.len())
+            .chain(group.replaces.iter().map(|(_, chunk)| chunk.quads.len()));
+        let mut ranges = Vec::with_capacity(group.inserts.len() + group.replaces.len());
+        for quads in quads {
+            match self.reserve(quads as u64, 0) {
+                Ok(range) => ranges.push(range),
+                Err(error) => {
+                    for range in ranges.into_iter().flatten() {
+                        self.allocator.free(range);
+                    }
+                    return Err(RefusedGroup {
+                        error,
+                        group: Box::new(group),
+                    });
+                }
+            }
+        }
+        // Everything fits: from here on nothing fails.
+        let UploadGroup {
+            inserts,
+            replaces,
+            removes,
+            displays,
+        } = group;
+        let mut ranges = ranges.into_iter();
+        let mut uploads = Vec::with_capacity(inserts.len() + replaces.len());
+        let mut ids = Vec::with_capacity(inserts.len());
+        for insert in inserts {
+            let mut chunk = Chunk::new(
+                insert.chunk.object.0,
+                insert.chunk.origin,
+                insert.chunk.level,
+            );
+            chunk.walls = insert.display.walls;
+            chunk.fade = insert.display.fade;
+            chunk.debug = insert.display.debug;
+            chunk.up = insert.up;
+            let id = self.new_chunk(chunk);
+            let range = ranges.next().flatten();
+            let items = insert.chunk.mesh.layer_count();
+            uploads.push(self.pend(id, insert.chunk, range, items));
+            ids.push(id);
+        }
+        for (id, prepared) in replaces {
+            // The superseded upload gives its reservation back.
+            self.cancel_pending(id);
+            let resident = self.chunk(id).map_or(0, |chunk| {
+                chunk.resident.as_ref().map_or(0, ResidentMesh::item_count)
+            });
+            let items = prepared.mesh.layer_count().saturating_sub(resident);
+            let range = ranges.next().flatten();
+            uploads.push(self.pend(id, prepared, range, items));
+        }
+        // The displays wait on their chunks, which `check_group` found and nothing above
+        // removed; a chunk named twice keeps the later display, as if both were applied in
+        // order.
+        let mut staged = Vec::with_capacity(displays.len());
+        for (id, display) in displays {
+            if let Ok(chunk) = self.chunk_mut(id) {
+                chunk.staged = Some(display);
+                staged.push(id);
+            }
+        }
+        self.groups.push_back(PendingGroup {
+            uploads,
+            removes,
+            displays: staged,
+        });
+        Ok(ids)
+    }
+
+    /// Checks that every chunk a group names exists, that inserts name live objects, that
+    /// replacements keep their placement and that no chunk is replaced twice.
+    fn check_group(&self, group: &UploadGroup) -> Result<(), VoxelError> {
+        for insert in &group.inserts {
+            self.object(insert.chunk.object)?;
+        }
+        let mut replaced = Vec::with_capacity(group.replaces.len());
+        for (id, chunk) in &group.replaces {
+            self.replaced_items(*id, chunk.object, chunk.origin, chunk.level)?;
+            replaced.push(*id);
+        }
+        replaced.sort_unstable();
+        if replaced.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(VoxelError::InvalidGroup {
+                reason: "a group replaces a chunk twice",
+            });
+        }
+        for id in group
+            .removes
+            .iter()
+            .chain(group.displays.iter().map(|(id, _)| id))
+        {
+            self.chunk(*id)?;
+        }
+        Ok(())
     }
 
     /// The draw items of the chunk's resident mesh, once the chunk exists and a replacement
@@ -523,7 +751,7 @@ impl SceneState {
             Ok(range) => range,
             Err(error) => return Err(RefusedChunk { error, chunk }),
         };
-        self.queue(id, chunk, range, items);
+        self.queue(id, chunk, range, items, Lane::Streaming);
         Ok(())
     }
 
@@ -546,13 +774,47 @@ impl SceneState {
     }
 
     pub(crate) fn set_wall_mask(&mut self, id: ChunkId, walls: WallMask) -> Result<(), VoxelError> {
-        self.chunk_mut(id)?.walls = walls;
+        self.change_display(id, |display| display.walls = walls)
+    }
+
+    pub(crate) fn set_fade(&mut self, id: ChunkId, fade: Fade) -> Result<(), VoxelError> {
+        self.change_display(id, |display| display.fade = fade)
+    }
+
+    pub(crate) fn set_display(
+        &mut self,
+        id: ChunkId,
+        display: ChunkDisplay,
+    ) -> Result<(), VoxelError> {
+        self.change_display(id, |current| *current = display)
+    }
+
+    pub(crate) fn set_debug_byte(&mut self, id: ChunkId, debug: u8) -> Result<(), VoxelError> {
+        self.change_display(id, |display| display.debug = debug)
+    }
+
+    /// Applies a direct display change (`change` on walls, fade and debug byte) to chunk `id`
+    /// at once, and to the display a pending group sets for it in the next flush, if any: the
+    /// group's display came first, so the flush must keep what this later call changed and
+    /// only that (docs/STREAMING.md §6.5).
+    fn change_display(
+        &mut self,
+        id: ChunkId,
+        change: impl Fn(&mut ChunkDisplay),
+    ) -> Result<(), VoxelError> {
+        let chunk = self.chunk_mut(id)?;
+        let mut display = chunk.display();
+        change(&mut display);
+        chunk.set_display(display);
+        if let Some(staged) = &mut chunk.staged {
+            change(staged);
+        }
         self.rebuild_items(id);
         Ok(())
     }
 
-    pub(crate) fn set_fade(&mut self, id: ChunkId, fade: Fade) -> Result<(), VoxelError> {
-        self.chunk_mut(id)?.fade = fade;
+    pub(crate) fn set_up_mode(&mut self, id: ChunkId, up: UpMode) -> Result<(), VoxelError> {
+        self.chunk_mut(id)?.up = up;
         self.rebuild_items(id);
         Ok(())
     }
@@ -565,25 +827,49 @@ impl SceneState {
         Ok(self.chunk(id)?.pending.is_some())
     }
 
-    /// Queues a mesh whose pool range and `items` item slots are reserved; an empty mesh
-    /// becomes resident at once. The quads move into the queue without a copy.
-    fn queue(&mut self, id: ChunkId, chunk: PreparedChunk, range: Option<PoolRange>, items: u32) {
-        let serial = self.next_serial;
-        self.next_serial += 1;
-        let upload = PendingUpload {
-            chunk: id,
-            serial,
-            range,
-            quads: chunk.quads,
-            layers: chunk.mesh.layers,
-        };
-        if upload.quads.is_empty() {
-            self.complete(upload);
+    /// Queues a mesh whose pool range and `items` item slots are reserved in `lane`; an empty
+    /// mesh becomes resident at once. The quads move into the queue without a copy.
+    fn queue(
+        &mut self,
+        id: ChunkId,
+        chunk: PreparedChunk,
+        range: Option<PoolRange>,
+        items: u32,
+        lane: Lane,
+    ) {
+        if chunk.quads.is_empty() {
+            let serial = self.next_serial;
+            self.next_serial += 1;
+            self.complete(PendingUpload {
+                chunk: id,
+                serial,
+                range,
+                quads: chunk.quads,
+                layers: chunk.mesh.layers,
+            });
             return;
         }
-        let bytes = upload.quads.len() as u64 * QUAD_BYTES;
-        if let Ok(chunk) = self.chunk_mut(id) {
-            chunk.pending = Some(PendingRef {
+        let upload = self.pend(id, chunk, range, items);
+        match lane {
+            Lane::Interactive => self.interactive.push_back(upload),
+            Lane::Streaming => self.pending.push_back(upload),
+        }
+    }
+
+    /// Records a reserved upload in its chunk and the pending counts, and returns it for a
+    /// queue or a group.
+    fn pend(
+        &mut self,
+        id: ChunkId,
+        chunk: PreparedChunk,
+        range: Option<PoolRange>,
+        items: u32,
+    ) -> PendingUpload {
+        let serial = self.next_serial;
+        self.next_serial += 1;
+        let bytes = chunk.quads.len() as u64 * QUAD_BYTES;
+        if let Ok(entry) = self.chunk_mut(id) {
+            entry.pending = Some(PendingRef {
                 serial,
                 range,
                 items,
@@ -593,7 +879,39 @@ impl SceneState {
         self.pending_chunks += 1;
         self.pending_bytes += bytes;
         self.pending_items += items;
-        self.pending.push_back(upload);
+        PendingUpload {
+            chunk: id,
+            serial,
+            range,
+            quads: chunk.quads,
+            layers: chunk.mesh.layers,
+        }
+    }
+
+    /// Whether `upload` is still the queued mesh of its chunk (not superseded or removed).
+    fn is_current(&self, upload: &PendingUpload) -> bool {
+        self.chunk(upload.chunk)
+            .ok()
+            .and_then(|chunk| chunk.pending)
+            .is_some_and(|pending| pending.serial == upload.serial)
+    }
+
+    /// Completes `upload` if it is current: takes it out of the pending counts, makes it
+    /// resident and pushes its pool write. Returns its bytes, or `None` when it was stale.
+    fn finish(&mut self, upload: PendingUpload, writes: &mut Vec<QuadWrite>) -> Option<u64> {
+        if !self.is_current(&upload) {
+            return None;
+        }
+        let chunk = self.chunk_mut(upload.chunk).expect("checked above");
+        let pending = chunk.pending.take().expect("checked above");
+        self.pending_chunks -= 1;
+        self.pending_bytes -= pending.bytes;
+        self.pending_items -= pending.items;
+        let bytes = upload.quads.len() as u64 * QUAD_BYTES;
+        if let Some(write) = self.complete(upload) {
+            writes.push(write);
+        }
+        Some(bytes)
     }
 
     /// Drops the queued upload of `id`, if any: its pool range is freed at once, its entry in
@@ -613,40 +931,93 @@ impl SceneState {
         self.pending_items -= pending.items;
     }
 
-    /// Completes queued uploads in order while `budget_bytes` allows, at least one per call,
-    /// and pushes their pool writes to `writes`.
+    /// Completes queued uploads and pushes their pool writes to `writes` (docs/STREAMING.md
+    /// §6.5): first every group, whole, whatever the budget (their removes and display changes
+    /// apply after their uploads, in this call; a display carries the direct changes made
+    /// since its group was applied); then single uploads of the interactive lane, then of the
+    /// streaming lane, oldest first, while `budget_bytes` allows. At least one group or upload
+    /// completes per call when any waits.
     pub(crate) fn take_uploads(
         &mut self,
         budget_bytes: u64,
         writes: &mut Vec<QuadWrite>,
     ) -> UploadReport {
         let mut report = UploadReport::default();
-        while let Some(front) = self.pending.front() {
-            let current = self
-                .chunk(front.chunk)
-                .ok()
-                .and_then(|chunk| chunk.pending)
-                .is_some_and(|pending| pending.serial == front.serial);
-            if !current {
-                self.pending.pop_front();
-                continue;
+        let mut units = 0_u32;
+        while let Some(group) = self.groups.pop_front() {
+            let PendingGroup {
+                uploads,
+                removes,
+                displays,
+            } = group;
+            for upload in uploads {
+                if let Some(bytes) = self.finish(upload, writes) {
+                    report.chunks += 1;
+                    report.bytes += bytes;
+                }
             }
-            let bytes = front.quads.len() as u64 * QUAD_BYTES;
-            if report.chunks > 0 && report.bytes + bytes > budget_bytes {
-                break;
+            for id in removes {
+                // A chunk removed since the group was applied is gone already.
+                let _ = self.remove_chunk(id);
             }
-            let Some(upload) = self.pending.pop_front() else {
-                break;
-            };
-            let chunk = self.chunk_mut(upload.chunk).expect("checked above");
-            let pending = chunk.pending.take().expect("checked above");
-            self.pending_chunks -= 1;
-            self.pending_bytes -= pending.bytes;
-            self.pending_items -= pending.items;
-            report.chunks += 1;
-            report.bytes += bytes;
-            if let Some(write) = self.complete(upload) {
-                writes.push(write);
+            for id in displays {
+                // The staged display is the last one a group named for the chunk, with the
+                // direct changes made since on top. A removed chunk took it along; a chunk
+                // named again (twice in a group, or by several groups of this flush) applies
+                // it at its first name, before anything of the flush is drawn.
+                let staged = self
+                    .chunk_mut(id)
+                    .ok()
+                    .and_then(|chunk| chunk.staged.take());
+                if let Some(display) = staged {
+                    self.chunk_mut(id)
+                        .expect("checked above")
+                        .set_display(display);
+                    self.rebuild_items(id);
+                }
+            }
+            report.groups += 1;
+            units += 1;
+        }
+        for interactive in [true, false] {
+            loop {
+                let queue = if interactive {
+                    &self.interactive
+                } else {
+                    &self.pending
+                };
+                let Some(front) = queue.front() else {
+                    break;
+                };
+                if !self.is_current(front) {
+                    let queue = if interactive {
+                        &mut self.interactive
+                    } else {
+                        &mut self.pending
+                    };
+                    queue.pop_front();
+                    continue;
+                }
+                let bytes = front.quads.len() as u64 * QUAD_BYTES;
+                if units > 0 && report.bytes + bytes > budget_bytes {
+                    // The interactive lane comes first: the streaming lane waits as well.
+                    report.pending_chunks = self.pending_chunks;
+                    report.pending_bytes = self.pending_bytes;
+                    return report;
+                }
+                let queue = if interactive {
+                    &mut self.interactive
+                } else {
+                    &mut self.pending
+                };
+                let Some(upload) = queue.pop_front() else {
+                    break;
+                };
+                if let Some(bytes) = self.finish(upload, writes) {
+                    report.chunks += 1;
+                    report.bytes += bytes;
+                    units += 1;
+                }
             }
         }
         report.pending_chunks = self.pending_chunks;
@@ -656,6 +1027,7 @@ impl SceneState {
 
     /// Makes an upload the chunk's resident mesh, replacing the old one.
     fn complete(&mut self, upload: PendingUpload) -> Option<QuadWrite> {
+        let clock_ms = self.clock_ms;
         let Ok(chunk) = self.chunk_mut(upload.chunk) else {
             if let Some(range) = upload.range {
                 self.allocator.free(range);
@@ -663,6 +1035,7 @@ impl SceneState {
             return None;
         };
         let old = chunk.resident.take();
+        chunk.resident_since_ms = clock_ms;
         if let Some(old) = &old {
             self.drop_mesh(old);
         } else {
@@ -762,8 +1135,10 @@ impl SceneState {
         self.dirty[index / 64] |= 1 << (index % 64);
     }
 
-    /// The ranges of item indices changed since the last call, coalesced, below the current
-    /// item count; clears the record.
+    /// The ranges of item indices changed since the last call, below the current item count,
+    /// in ascending order; runs separated by at most [`ITEM_WRITE_GAP`] clean items are merged
+    /// into one range (whose clean items are rewritten with the contents they have). Clears
+    /// the record.
     pub(crate) fn take_dirty_items(&mut self) -> Vec<Range<usize>> {
         let mut runs: Vec<Range<usize>> = Vec::new();
         let len = self.items.len();
@@ -777,7 +1152,7 @@ impl SceneState {
                     continue;
                 }
                 match runs.last_mut() {
-                    Some(run) if run.end == index => run.end += 1,
+                    Some(run) if index <= run.end + ITEM_WRITE_GAP => run.end = index + 1,
                     _ => runs.push(index..index + 1),
                 }
             }
@@ -787,6 +1162,16 @@ impl SceneState {
 
     pub(crate) fn items(&self) -> &[GpuDrawItem] {
         &self.items
+    }
+
+    /// The chunk that draw item `index` belongs to, `None` past the last item (tests).
+    #[cfg(test)]
+    pub(crate) fn item_chunk(&self, index: usize) -> Option<ChunkId> {
+        let &(slot, _) = self.owners.get(index)?;
+        Some(ChunkId {
+            index: slot,
+            generation: self.chunks.get(slot as usize)?.generation,
+        })
     }
 
     pub(crate) fn stats(&self) -> SceneStats {
@@ -801,6 +1186,8 @@ impl SceneState {
             pool_largest_free_quads: u64::from(self.allocator.largest_free()) * unit,
             pending_chunks: self.pending_chunks,
             pending_bytes: self.pending_bytes,
+            pending_groups: self.groups.len() as u32,
+            pending_items: self.pending_items,
         }
     }
 }
@@ -813,16 +1200,17 @@ fn build_item(chunk: &Chunk, layer: MeshLayer, mesh: &LayerMesh, first_quad: u32
         (None, Some(walls)) => walls,
         (None, None) => CellBounds::CHUNK,
     };
+    let [fade, ramp_start] = chunk.fade.pack();
     GpuDrawItem {
         origin: chunk.origin.to_array(),
-        lod_flags: GpuDrawItem::pack_lod_flags(chunk.level, layer, chunk.walls),
+        lod_flags: GpuDrawItem::pack_lod_flags_up(chunk.level, layer, chunk.walls, chunk.up),
         cell_bounds: cells.pack(),
         quad_base: first_quad + mesh.offset,
         counts: [0, 1, 2, 3, 4, 5]
             .map(|slot| mesh.counts.regular[slot] | mesh.counts.walls[slot] << 16),
         object: chunk.object,
-        fade: chunk.fade.pack(),
-        reserved: [0; 2],
+        fade: fade | u32::from(chunk.debug) << 8,
+        reserved: [ramp_start, chunk.resident_since_ms],
     }
 }
 
@@ -833,7 +1221,8 @@ mod tests {
     use cp_core::math::IAabb;
 
     use super::*;
-    use crate::voxel::layout::storage_slot;
+    use crate::voxel::layout::{FadeRamp, FadeRole, storage_slot};
+    use crate::voxel::scene::GroupInsert;
 
     fn limits() -> SceneLimits {
         SceneLimits {
@@ -1425,5 +1814,418 @@ mod tests {
             }),
             Err(VoxelError::TooManyObjects { limit: 2 })
         ));
+    }
+
+    /// A prepared mesh of `count` quads on the +Y range at `origin` (level 0).
+    fn prepared(object: ObjectId, count: u32, origin: IVec3) -> PreparedChunk {
+        let (quads, layers) = mesh(&one_slot(0, 1, count));
+        PreparedChunk::from_vec(quads, layers, origin, 0, object).unwrap()
+    }
+
+    fn resident(state: &SceneState, id: ChunkId) -> bool {
+        state.is_resident(id).unwrap()
+    }
+
+    #[test]
+    fn a_group_lands_whole_in_one_flush_whatever_the_budget() {
+        let mut state = SceneState::new(SceneLimits {
+            max_draw_items: 64,
+            ..limits()
+        });
+        let grid = object(&mut state);
+        // Two resident chunks: one the group replaces, one it removes; one whose display it
+        // changes.
+        let kept = state
+            .insert_prepared(prepared(grid, 4, IVec3::new(0, 0, 0)))
+            .unwrap();
+        let gone = state
+            .insert_prepared(prepared(grid, 4, IVec3::new(32, 0, 0)))
+            .unwrap();
+        let shown = state
+            .insert_prepared(prepared(grid, 4, IVec3::new(64, 0, 0)))
+            .unwrap();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        // A streaming upload queued before the group.
+        let streamed = state
+            .insert_prepared(prepared(grid, 300, IVec3::new(96, 0, 0)))
+            .unwrap();
+        let display = ChunkDisplay {
+            walls: WallMask::ALL,
+            fade: Fade::ramp(FadeRole::Parent, FadeRamp::Up, 0, 1000, 250),
+            debug: 7,
+        };
+        let ids = state
+            .apply_group(UploadGroup {
+                inserts: vec![
+                    GroupInsert {
+                        chunk: prepared(grid, 600, IVec3::new(0, 32, 0)),
+                        display: ChunkDisplay {
+                            walls: WallMask::from_bits(5),
+                            fade: Fade::HIDDEN,
+                            debug: 9,
+                        },
+                        up: UpMode::Face(cp_core::face::Face::PosZ),
+                    },
+                    GroupInsert {
+                        chunk: prepared(grid, 0, IVec3::new(32, 32, 0)),
+                        display: ChunkDisplay::default(),
+                        up: UpMode::PerCell,
+                    },
+                ],
+                replaces: vec![(kept, prepared(grid, 700, IVec3::new(0, 0, 0)))],
+                removes: vec![gone],
+                displays: vec![(shown, display)],
+            })
+            .unwrap();
+        assert_eq!(ids.len(), 2);
+        // Nothing of the group shows before the flush: not even the empty mesh.
+        assert!(!resident(&state, ids[0]) && !resident(&state, ids[1]));
+        assert!(resident(&state, gone));
+        assert_eq!(state.stats().pending_groups, 1);
+        assert_eq!(state.items().len(), 3);
+        state.set_clock_ms(4321);
+        // A budget of one byte: the group still lands whole, first; the streaming upload
+        // waits for the next flush.
+        let mut writes = Vec::new();
+        let report = state.take_uploads(1, &mut writes);
+        assert_eq!(report.groups, 1);
+        assert_eq!(report.chunks, 3, "two inserts and a replacement");
+        assert!(resident(&state, ids[0]) && resident(&state, ids[1]));
+        assert!(matches!(
+            state.is_resident(gone),
+            Err(VoxelError::UnknownChunk { .. })
+        ));
+        assert!(!resident(&state, streamed));
+        assert_eq!(report.pending_chunks, 1);
+        assert_eq!(writes.len(), 2, "the empty mesh writes nothing");
+        // The display change and the insert displays are in the items.
+        let item_of = |state: &SceneState, origin: [i32; 3]| {
+            *state
+                .items()
+                .iter()
+                .find(|item| item.origin == origin)
+                .unwrap()
+        };
+        let changed = item_of(&state, [64, 0, 0]);
+        assert_eq!(changed.walls(), WallMask::ALL);
+        assert_eq!(changed.fade(), display.fade);
+        assert_eq!(changed.debug_byte(), 7);
+        let inserted = item_of(&state, [0, 32, 0]);
+        assert_eq!(inserted.fade(), Fade::HIDDEN);
+        assert_eq!(inserted.walls(), WallMask::from_bits(5));
+        assert_eq!(inserted.up_mode(), UpMode::Face(cp_core::face::Face::PosZ));
+        assert_eq!(inserted.debug_byte(), 9);
+        assert_eq!(inserted.resident_since_ms(), 4321);
+        assert_eq!(item_of(&state, [0, 0, 0]).quad_count(), 700);
+        // The next flush takes the streaming upload.
+        let report = state.take_uploads(1, &mut Vec::new());
+        assert_eq!((report.chunks, report.groups), (1, 0));
+        assert!(resident(&state, streamed));
+        assert_eq!(state.stats().pending_items, 0);
+    }
+
+    #[test]
+    fn display_changes_take_effect_in_call_order_around_a_pending_group() {
+        // cp-stream applies an edit group and, later in the same update, sets the displays of
+        // chunks the group names (reversals, starts, wall updates); the flush that completes
+        // the group must not undo those later calls (docs/STREAMING.md §3.4, §6.5).
+        let mut state = SceneState::new(SceneLimits {
+            max_draw_items: 64,
+            ..limits()
+        });
+        let grid = object(&mut state);
+        let ids: Vec<ChunkId> = (0..7)
+            .map(|k| {
+                state
+                    .insert_prepared(prepared(grid, 4, IVec3::new(32 * k, 0, 0)))
+                    .unwrap()
+            })
+            .collect();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        let display = |walls: u8, level: u8, debug: u8| ChunkDisplay {
+            walls: WallMask::from_bits(walls),
+            fade: Fade::level(FadeRole::Child, level),
+            debug,
+        };
+        let group = |displays: Vec<(ChunkId, ChunkDisplay)>, removes: Vec<ChunkId>| UploadGroup {
+            displays,
+            removes,
+            ..UploadGroup::default()
+        };
+        // 0: a whole display after the group's. 1: single fields after it; the others keep
+        // the group's. 2: a display before the group: the group's comes later and wins.
+        // 4: named twice by the group, then a fade. 5: removed by the group after a direct
+        // change. 6: not named; a direct change only.
+        state.set_display(ids[2], display(7, 9, 1)).unwrap();
+        state
+            .apply_group(group(
+                vec![
+                    (ids[0], display(1, 4, 10)),
+                    (ids[1], display(3, 5, 11)),
+                    (ids[2], display(8, 10, 2)),
+                    (ids[3], display(9, 11, 3)),
+                    (ids[4], display(11, 1, 5)),
+                    (ids[4], display(12, 2, 6)),
+                ],
+                vec![ids[5]],
+            ))
+            .unwrap();
+        state.set_display(ids[0], display(2, 8, 20)).unwrap();
+        state.set_wall_mask(ids[1], WallMask::from_bits(6)).unwrap();
+        state.set_debug_byte(ids[1], 33).unwrap();
+        // 3: a fade between two groups that name it: the later group wins.
+        state
+            .set_fade(ids[3], Fade::level(FadeRole::Parent, 12))
+            .unwrap();
+        state
+            .apply_group(group(vec![(ids[3], display(10, 13, 4))], Vec::new()))
+            .unwrap();
+        state
+            .set_fade(ids[4], Fade::level(FadeRole::Child, 14))
+            .unwrap();
+        state.set_display(ids[5], display(5, 5, 5)).unwrap();
+        state.set_display(ids[6], display(4, 6, 8)).unwrap();
+        // Direct changes show at once in the items (the flush writes them).
+        let item_of = |state: &SceneState, k: i32| {
+            *state
+                .items()
+                .iter()
+                .find(|item| item.origin == [32 * k, 0, 0])
+                .unwrap()
+        };
+        assert_eq!(item_of(&state, 0).debug_byte(), 20);
+        let report = state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(report.groups, 2);
+        let shown = |state: &SceneState, k: i32| {
+            let item = item_of(state, k);
+            (item.walls(), item.fade(), item.debug_byte())
+        };
+        let expected = |walls: u8, level: u8, debug: u8| {
+            (
+                WallMask::from_bits(walls),
+                Fade::level(FadeRole::Child, level),
+                debug,
+            )
+        };
+        assert_eq!(
+            shown(&state, 0),
+            expected(2, 8, 20),
+            "a later whole display"
+        );
+        assert_eq!(shown(&state, 1), expected(6, 5, 33), "later single fields");
+        assert_eq!(shown(&state, 2), expected(8, 10, 2), "an earlier display");
+        assert_eq!(
+            shown(&state, 3),
+            expected(10, 13, 4),
+            "the later of two groups"
+        );
+        assert_eq!(
+            shown(&state, 4),
+            expected(12, 14, 6),
+            "named twice, then a fade"
+        );
+        assert!(matches!(
+            state.is_resident(ids[5]),
+            Err(VoxelError::UnknownChunk { .. })
+        ));
+        assert_eq!(
+            shown(&state, 6),
+            expected(4, 6, 8),
+            "a chunk no group names"
+        );
+        // Nothing is left staged: later flushes and changes behave as without groups.
+        state.set_debug_byte(ids[0], 1).unwrap();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(shown(&state, 0), expected(2, 8, 1));
+        assert!(
+            state
+                .chunks
+                .iter()
+                .filter_map(|slot| slot.chunk.as_ref())
+                .all(|chunk| chunk.staged.is_none())
+        );
+        assert_eq!(state.draw_bounds(), recomputed_bounds(&state));
+    }
+
+    #[test]
+    fn a_refused_group_changes_nothing_and_comes_back() {
+        let mut state = SceneState::new(SceneLimits {
+            max_draw_items: 3,
+            ..limits()
+        });
+        let grid = object(&mut state);
+        let a = state
+            .insert_prepared(prepared(grid, 4, IVec3::ZERO))
+            .unwrap();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        // A queued replacement that a refused group must not drop.
+        state
+            .replace_prepared(a, prepared(grid, 8, IVec3::ZERO))
+            .unwrap();
+        let before = state.stats();
+        let group = UploadGroup {
+            inserts: (0..3)
+                .map(|k| GroupInsert {
+                    chunk: prepared(grid, 4, IVec3::new(32 * (k + 1), 0, 0)),
+                    display: ChunkDisplay::default(),
+                    up: UpMode::Legacy,
+                })
+                .collect(),
+            ..UploadGroup::default()
+        };
+        let refused = state.apply_group(group.clone()).unwrap_err();
+        assert_eq!(refused.error, VoxelError::TooManyDrawItems { limit: 3 });
+        assert_eq!(*refused.group, group);
+        assert_eq!(state.stats(), before);
+        assert!(state.has_pending_upload(a).unwrap());
+        // The pool: a group whose meshes do not fit together gives every range back.
+        let mut small = SceneState::new(SceneLimits {
+            pool_quads: 4 * u64::from(POOL_UNIT_QUADS),
+            max_draw_items: 64,
+            max_objects: 1,
+        });
+        let grid = object(&mut small);
+        let big = UploadGroup {
+            inserts: (0..3)
+                .map(|k| GroupInsert {
+                    chunk: prepared(grid, 500, IVec3::new(32 * k, 0, 0)),
+                    display: ChunkDisplay::default(),
+                    up: UpMode::Legacy,
+                })
+                .collect(),
+            ..UploadGroup::default()
+        };
+        let free = small.stats().pool_free_quads;
+        let refused = small.apply_group(big).unwrap_err();
+        assert!(matches!(refused.error, VoxelError::PoolFull { .. }));
+        assert_eq!(small.stats().pool_free_quads, free);
+        assert_eq!(small.stats().chunks, 0);
+        // Unknown chunks and double replacements are refused before anything is reserved.
+        let mut state = SceneState::new(limits());
+        let grid = object(&mut state);
+        let a = state
+            .insert_prepared(prepared(grid, 4, IVec3::ZERO))
+            .unwrap();
+        let twice = UploadGroup {
+            replaces: vec![
+                (a, prepared(grid, 4, IVec3::ZERO)),
+                (a, prepared(grid, 5, IVec3::ZERO)),
+            ],
+            ..UploadGroup::default()
+        };
+        assert!(matches!(
+            state.apply_group(twice).unwrap_err().error,
+            VoxelError::InvalidGroup { .. }
+        ));
+        state.remove_chunk(a).unwrap();
+        let stale = UploadGroup {
+            removes: vec![a],
+            ..UploadGroup::default()
+        };
+        assert!(matches!(
+            state.apply_group(stale).unwrap_err().error,
+            VoxelError::UnknownChunk { .. }
+        ));
+    }
+
+    #[test]
+    fn the_interactive_lane_is_served_first() {
+        let mut state = SceneState::new(SceneLimits {
+            max_draw_items: 64,
+            ..limits()
+        });
+        let grid = object(&mut state);
+        let streamed: Vec<ChunkId> = (0..3)
+            .map(|k| {
+                state
+                    .insert_prepared(prepared(grid, 10, IVec3::new(32 * k, 0, 0)))
+                    .unwrap()
+            })
+            .collect();
+        let edit = state
+            .insert_prepared_in(prepared(grid, 10, IVec3::new(0, 32, 0)), Lane::Interactive)
+            .unwrap();
+        // One mesh per flush: the interactive one first, then the streaming ones in order.
+        state.take_uploads(1, &mut Vec::new());
+        assert!(resident(&state, edit));
+        assert!(streamed.iter().all(|&id| !resident(&state, id)));
+        for (k, &id) in streamed.iter().enumerate() {
+            state.take_uploads(1, &mut Vec::new());
+            assert!(resident(&state, id), "{k}");
+        }
+        // A superseded interactive upload is skipped, not completed twice.
+        let again = state
+            .insert_prepared_in(prepared(grid, 10, IVec3::new(32, 32, 0)), Lane::Interactive)
+            .unwrap();
+        state
+            .replace_prepared(again, prepared(grid, 20, IVec3::new(32, 32, 0)))
+            .unwrap();
+        let report = state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(report.chunks, 1);
+        assert_eq!(
+            state
+                .items()
+                .iter()
+                .find(|item| item.origin == [32, 32, 0])
+                .unwrap()
+                .quad_count(),
+            20
+        );
+    }
+
+    #[test]
+    fn dirty_runs_close_together_are_written_as_one() {
+        let mut state = SceneState::new(SceneLimits {
+            pool_quads: 128 * u64::from(POOL_UNIT_QUADS),
+            max_draw_items: 256,
+            max_objects: 1,
+        });
+        let grid = object(&mut state);
+        let ids: Vec<ChunkId> = (0..100)
+            .map(|k| {
+                state
+                    .insert_prepared(prepared(grid, 1, IVec3::new(32 * k, 0, 0)))
+                    .unwrap()
+            })
+            .collect();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(state.take_dirty_items(), vec![0..100]);
+        // Items 3, 10 (gap of 6), 40 (gap of 29), 57 (gap of 16) and 75 (gap of 17).
+        for k in [3, 10, 40, 57, 75] {
+            state.set_debug_byte(ids[k], 1).unwrap();
+        }
+        assert_eq!(state.take_dirty_items(), vec![3..11, 40..58, 75..76]);
+        // Item indices follow the chunk order here; the merged ranges only add clean items.
+        assert!(state.take_dirty_items().is_empty());
+        state.set_up_mode(ids[99], UpMode::PerCell).unwrap();
+        assert_eq!(state.take_dirty_items(), vec![99..100]);
+        assert_eq!(state.items()[99].up_mode(), UpMode::PerCell);
+    }
+
+    #[test]
+    fn meshes_record_the_clock_when_they_become_resident() {
+        let mut state = SceneState::new(limits());
+        let grid = object(&mut state);
+        state.set_clock_ms(100);
+        let a = state
+            .insert_prepared(prepared(grid, 1, IVec3::ZERO))
+            .unwrap();
+        state.set_clock_ms(250);
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(state.items()[0].resident_since_ms(), 250);
+        // A display change keeps the time; a replacement records its own.
+        state.set_clock_ms(900);
+        state.set_fade(a, Fade::new(0.5, false)).unwrap();
+        assert_eq!(state.items()[0].resident_since_ms(), 250);
+        state
+            .replace_prepared(a, prepared(grid, 2, IVec3::ZERO))
+            .unwrap();
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        assert_eq!(state.items()[0].resident_since_ms(), 900);
+        assert_eq!(state.items()[0].fade(), Fade::new(0.5, false));
+        // The lattice centre of an object.
+        state.set_object_lattice_centre(grid, 1365).unwrap();
+        assert_eq!(state.object(grid).unwrap().lattice_centre, 1365);
+        assert!(state.set_object_lattice_centre(ObjectId(7), 1).is_err());
     }
 }

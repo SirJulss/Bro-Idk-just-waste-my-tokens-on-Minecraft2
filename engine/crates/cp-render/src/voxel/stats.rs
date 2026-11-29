@@ -4,7 +4,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use super::layout::{COUNTER_QUADS, COUNTER_WORDS};
+use super::layout::{
+    COUNTER_EARLY_ITEMS, COUNTER_HIZ_CULLED, COUNTER_IN_FRUSTUM, COUNTER_LATE_DRAWS, COUNTER_QUADS,
+    COUNTER_WORDS,
+};
 use super::renderer::DrawMode;
 use super::scene::UploadReport;
 use crate::error::RenderError;
@@ -16,17 +19,27 @@ use crate::scope::capture;
 pub struct VisibleCounts {
     /// The frame they were counted in (path A reports a few frames late).
     pub frame: u64,
-    /// Draws (visible buckets) of the opaque and the cutout pipeline.
+    /// Draws (visible buckets) of the opaque and the cutout pipeline in the early phase (the
+    /// only phase without Hi-Z culling).
     pub draws: [u32; 2],
-    /// Quads in the visible ranges.
+    /// Draws of the opaque and the cutout pipeline in the late phase of Hi-Z culling (path A
+    /// with Hi-Z on); zero otherwise.
+    pub late_draws: [u32; 2],
+    /// Quads in the visible ranges of both phases.
     pub quads: u64,
+    /// Items whose box meets the frustum and that keep a dither threshold.
+    pub in_frustum_items: u32,
+    /// Items drawn in the early phase.
+    pub early_items: u32,
+    /// In-frustum items that neither phase drew because the Hi-Z test found them occluded.
+    pub hiz_culled_items: u32,
 }
 
 impl VisibleCounts {
-    /// Draws of both pipelines.
+    /// Draws of both pipelines and both phases.
     #[must_use]
     pub fn total_draws(&self) -> u32 {
-        self.draws[0] + self.draws[1]
+        self.draws[0] + self.draws[1] + self.late_draws[0] + self.late_draws[1]
     }
 
     /// Triangles submitted: two per quad.
@@ -58,6 +71,21 @@ pub struct FrameStats {
     pub cpu_frame_ms: f64,
     /// The uploads of this frame.
     pub uploads: UploadReport,
+    /// Whether the frame culled in two phases against the Hi-Z pyramid (path A, Hi-Z on, no
+    /// Holes view).
+    pub hiz: bool,
+    /// Early-phase draws per pipeline, of the same frame as [`Self::visible`].
+    pub early_draws: Option<[u32; 2]>,
+    /// Late-phase draws per pipeline, of the same frame as [`Self::visible`].
+    pub late_draws: Option<[u32; 2]>,
+    /// In-frustum items that keep a dither threshold, of the same frame as [`Self::visible`].
+    pub in_frustum_items: Option<u32>,
+    /// Items the Hi-Z test culled, of the same frame as [`Self::visible`].
+    pub hiz_culled_items: Option<u32>,
+    /// CPU time of the upload flush and the draw item writes of this frame, milliseconds.
+    pub upload_ms: f64,
+    /// Bytes of draw items written this frame.
+    pub item_write_bytes: u64,
 }
 
 const IDLE: u8 = 0;
@@ -170,11 +198,7 @@ impl CountersReadback {
                     if let Some(words) = words
                         && self.latest.is_none_or(|latest| latest.frame < frame)
                     {
-                        self.latest = Some(VisibleCounts {
-                            frame,
-                            draws: [words[0], words[1]],
-                            quads: u64::from(words[COUNTER_QUADS]),
-                        });
+                        self.latest = Some(counts_of_words(frame, &words));
                     }
                 }
                 FAILED => {
@@ -191,6 +215,24 @@ impl CountersReadback {
     pub(crate) fn latest(&self) -> Option<VisibleCounts> {
         self.latest
     }
+
+    /// Bytes of the read-back buffers.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.slots.iter().map(|slot| slot.buffer.size()).sum()
+    }
+}
+
+/// The counts of frame `frame` from the words of the counter buffer.
+pub(crate) fn counts_of_words(frame: u64, words: &[u32; COUNTER_WORDS]) -> VisibleCounts {
+    VisibleCounts {
+        frame,
+        draws: [words[0], words[1]],
+        late_draws: [words[COUNTER_LATE_DRAWS], words[COUNTER_LATE_DRAWS + 1]],
+        quads: u64::from(words[COUNTER_QUADS]),
+        in_frustum_items: words[COUNTER_IN_FRUSTUM],
+        early_items: words[COUNTER_EARLY_ITEMS],
+        hiz_culled_items: words[COUNTER_HIZ_CULLED],
+    }
 }
 
 #[cfg(test)]
@@ -202,9 +244,19 @@ mod tests {
         let counts = VisibleCounts {
             frame: 3,
             draws: [10, 4],
+            late_draws: [2, 1],
             quads: 500,
+            ..VisibleCounts::default()
         };
-        assert_eq!(counts.total_draws(), 14);
+        assert_eq!(counts.total_draws(), 17);
         assert_eq!(counts.triangles(), 1000);
+        let words = [1, 2, 3, 4, 5, 6, 7, 8];
+        let counts = counts_of_words(9, &words);
+        assert_eq!(counts.draws, [1, 2]);
+        assert_eq!(counts.quads, 3);
+        assert_eq!(counts.in_frustum_items, 4);
+        assert_eq!(counts.late_draws, [5, 6]);
+        assert_eq!(counts.hiz_culled_items, 7);
+        assert_eq!(counts.early_items, 8);
     }
 }

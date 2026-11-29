@@ -8,6 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use cp_app::bench::schema2::{ROUTE_LAYOUT, check_layout};
+use cp_app::json::Json;
 use cp_content::Registry;
 
 /// Runs `cpe` with `args` and without the environment variables that change its behaviour.
@@ -61,6 +63,7 @@ fn without_arguments_and_with_help_the_usage_is_printed() {
         "cpe run [--scene <name>]",
         "cpe shot --scene <name> --out <file.png>",
         "cpe bench --scene <name> --out <file.json>",
+        "cpe probe holes|pop|silhouette",
     ] {
         assert!(text.contains(synopsis), "{synopsis}\n{text}");
     }
@@ -92,6 +95,18 @@ fn bad_command_lines_fail_with_exit_code_2_and_a_message() {
             "shot", "--scene", "hills", "--out", "x.png", "--view", "pretty",
         ],
         &["bench", "--out", "x.json"],
+        &["bench", "--scene", "cube", "--out", "x.json"],
+        &[
+            "bench", "--scene", "cube", "--route", "flight", "--hiz", "maybe", "--out", "x.json",
+        ],
+        &[
+            "bench", "--scene", "hills", "--route", "flight", "--out", "x.json",
+        ],
+        &["shot", "--scene", "cube", "--time", "3", "--out", "x.png"],
+        &["run", "--route", "flight"],
+        &["probe"],
+        &["probe", "cracks"],
+        &["probe", "silhouette", "--route", "flight"],
     ] {
         let output = cpe(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
@@ -430,5 +445,174 @@ fn caps_prints_and_saves_the_report() {
     let json_text = fs::read_to_string(&json).expect("caps.json");
     assert!(json_text.contains("\"schema\": 2"), "{json_text}");
     assert!(json_text.contains("\"draw_path\""));
+    fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
+}
+
+/// The JSON report at `path`.
+fn report(path: &Path) -> Json {
+    let text = fs::read_to_string(path).expect("the report exists");
+    Json::parse(&text).expect("the report is valid JSON")
+}
+
+/// A number of a report.
+fn number(report: &Json, path: &str) -> f64 {
+    report
+        .at(path)
+        .and_then(Json::as_f64)
+        .unwrap_or_else(|| panic!("`{path}` is missing"))
+}
+
+/// Needs a GPU adapter and a release build (benchmarks refuse debug builds). The paced
+/// real-time bench of 600 frames of `lowpass` writes a report with every field of schema 2.
+#[test]
+fn the_cube_bench_writes_a_valid_schema_2_report() {
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "the_cube_bench_writes_a_valid_schema_2_report: skipped: benchmarks measure release \
+             builds only (run `cargo test -p cp-app --release`)"
+        );
+        return;
+    }
+    let dir = scratch("cube-bench");
+    let path = dir.join("lowpass.json");
+    let output = cpe(&[
+        "bench",
+        "--scene",
+        "cube",
+        "--route",
+        "lowpass",
+        "--frames",
+        "600",
+        "--out",
+        path.to_str().expect("Unicode"),
+    ]);
+    if skipped_without_gpu(&output, "the_cube_bench_writes_a_valid_schema_2_report") {
+        return;
+    }
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("lowpass: 600 frames"), "{text}");
+    let report = report(&path);
+    check_layout(&report, ROUTE_LAYOUT).expect("the report has the layout of schema 2");
+    assert_eq!(number(&report, "schema"), 2.0);
+    assert_eq!(number(&report, "frames.count"), 600.0);
+    assert!(number(&report, "stream.resident.max") > 0.0);
+    assert!(number(&report, "stream.resident.max") <= 5_500.0);
+    assert_eq!(
+        report
+            .at("timeline")
+            .and_then(Json::as_array)
+            .map(<[Json]>::len),
+        Some(20)
+    );
+    eprintln!(
+        "lowpass 600 frames: frame_ms p99 {:.2} ms (max {:.2}), GPU p99 {:.2} ms, CPU p99 {:.2} \
+         ms, resident max {:.0}, in-frustum max {:.0}, chunks/s mean {:.0}, lag p99 {:.4}",
+        number(&report, "frames.frame_ms.p99"),
+        number(&report, "frames.frame_ms.max"),
+        number(&report, "frames.gpu_total_ms.p99"),
+        number(&report, "frames.cpu_frame_ms.p99"),
+        number(&report, "stream.resident.max"),
+        number(&report, "stream.in_frustum.max"),
+        number(&report, "stream.chunks_per_s.mean"),
+        number(&report, "stream.lag.share_p99"),
+    );
+    fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
+}
+
+/// Needs a GPU adapter. Two processes that shoot `lowpass` at 42 s (a deterministic replay of
+/// the 8 s before it) write identical PNG bytes (gate A16).
+#[test]
+fn two_route_shots_at_42_s_are_identical() {
+    let dir = scratch("cube-shots");
+    let mut images = Vec::new();
+    for run in 0..2 {
+        let path = dir.join(format!("lowpass-{run}.png"));
+        let output = cpe(&[
+            "shot",
+            "--scene",
+            "cube",
+            "--route",
+            "lowpass",
+            "--time",
+            "42",
+            "--width",
+            "320",
+            "--height",
+            "180",
+            "--out",
+            path.to_str().expect("Unicode"),
+        ]);
+        if skipped_without_gpu(&output, "two_route_shots_at_42_s_are_identical") {
+            return;
+        }
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert!(
+            stdout(&output).contains("cube route `lowpass` t = 42 s"),
+            "{}",
+            stdout(&output)
+        );
+        images.push(fs::read(&path).expect("the shot exists"));
+    }
+    let (width, height, pixels) = decode(&dir.join("lowpass-0.png"));
+    assert_eq!((width, height), (320, 180));
+    let mut colours: Vec<&[u8]> = pixels.chunks(4).collect();
+    colours.sort_unstable();
+    colours.dedup();
+    assert!(colours.len() > 20, "{} colours", colours.len());
+    if images[0] != images[1] {
+        let (_, _, second) = decode(&dir.join("lowpass-1.png"));
+        let diff = cp_app::metrics::image_difference(&pixels, &second, width, height);
+        panic!("the two shots differ: {diff:?}");
+    }
+    fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
+}
+
+/// Needs a GPU adapter. The holes probe over the first second of `lowpass` finds no crack, and
+/// with its test switch that draws no wall quads it finds the cracks of the LOD borders.
+#[test]
+fn the_holes_probe_finds_cracks_only_without_walls() {
+    let dir = scratch("holes");
+    let mut found = Vec::new();
+    for switch in [false, true] {
+        let path = dir.join(format!("holes-{switch}.json"));
+        let mut args = vec![
+            "probe",
+            "holes",
+            "--route",
+            "lowpass",
+            "--frames",
+            "61",
+            "--width",
+            "960",
+            "--height",
+            "540",
+            "--out",
+            path.to_str().expect("Unicode"),
+        ];
+        if switch {
+            args.push("--test-no-walls");
+        }
+        let output = cpe(&args);
+        if skipped_without_gpu(&output, "the_holes_probe_finds_cracks_only_without_walls") {
+            return;
+        }
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let report = report(&path);
+        assert_eq!(number(&report, "totals.frames_checked"), 3.0);
+        let magenta = number(&report, "totals.magenta_pixels");
+        let enclosed = number(&report, "totals.enclosed_background_pixels");
+        eprintln!(
+            "holes on the first second of lowpass{}: {magenta} magenta, {enclosed} enclosed \
+             background pixels",
+            if switch { " without walls" } else { "" }
+        );
+        found.push(magenta + enclosed);
+    }
+    assert_eq!(found[0], 0.0, "the streamed cut has cracks");
+    assert!(
+        found[1] > 0.0,
+        "without walls the probe must find the LOD borders' cracks"
+    );
     fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
 }

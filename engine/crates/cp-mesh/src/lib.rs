@@ -91,6 +91,13 @@
 //! identical order, whatever the mesher meshed before or which state ids the tables use.
 //! A golden test pins it next to [`MESH_FORMAT_VERSION`] and [`MESHER_VERSION`].
 //!
+//! # Codec
+//! [`ChunkMesh::encode`] and [`ChunkMesh::decode`] turn a mesh into the record of the disk
+//! mesh cache and back (STREAMING.md §5.5). `decode` validates everything the record claims
+//! against the invariants above and returns a [`MeshDecodeError`] for a corrupt or foreign
+//! record, never a panic; layout and checks in the [`codec`] module, versioned by
+//! [`MESH_CODEC_VERSION`].
+//!
 //! # Deviations from contract §5.2
 //! - **Plain slices instead of cp-voxel types.** §5.2 names a `PaddedChunk` and the chunk's
 //!   authored mask as the input. [`MeshInput`] takes the same data as slices (see *Input*), so
@@ -104,12 +111,14 @@
 //!   coarse levels mesh differently, for example that cutout cells of `LodClass::Solid` hide
 //!   their neighbours from level 2 on; they do not, on any level.
 
+pub mod codec;
 mod mesh;
 mod mesher;
 
 #[cfg(test)]
 mod tests;
 
+pub use codec::{MESH_CODEC_VERSION, MeshDecodeError};
 pub use mesh::{
     CUTOUT_MAX_LEVEL, CellBounds, ChunkMesh, FACE_STORAGE_ORDER, Layer, LayerRanges,
     RANGES_PER_LAYER, WALL_RANGE_OFFSET, storage_slot,

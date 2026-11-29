@@ -6,15 +6,25 @@
 //! | [`hills`] | cp-worldgen's rolling hills around each camera, level 0 near it and coarser rings out to the horizon | eight cameras found by a deterministic search, and a flight path |
 //! | [`structures`] | cp-worldgen's structure field at levels 0 to 3 side by side | an overview and two close-ups |
 //! | [`calib`] | cp-render's calibration scenes | one per sub-scene |
+//! | [`cube`] | Heimat, the 41 km cube of the home system, streamed by cp-stream (E3) | the routes of STREAMING.md §8.3 and the twenty showcase shots |
 //!
 //! Shared here: the scene names of the command line and the camera of a shot.
 
 pub mod build;
 pub mod calib;
+pub mod cube;
 pub mod hills;
 pub mod lod;
 pub mod sky;
 pub mod structures;
+
+// The generator factory and the stream glue (docs/STREAMING.md §4.10, §8.2) are crate-level
+// modules of WP-G, but `src/lib.rs` belongs to WP-H: they are declared here until the
+// integrator moves the declarations to `lib.rs` (`pub mod generators; pub mod stream_glue;`).
+#[path = "../generators.rs"]
+pub mod generators;
+#[path = "../stream_glue.rs"]
+pub mod stream_glue;
 
 use std::fmt;
 
@@ -32,11 +42,13 @@ pub enum SceneName {
     Structures,
     /// The renderer's calibration scenes ([`calib`]).
     Calib,
+    /// Heimat streamed with every LOD level ([`cube`]).
+    Cube,
 }
 
 impl SceneName {
     /// Every scene, in the order of the usage text.
-    pub const ALL: [Self; 3] = [Self::Hills, Self::Structures, Self::Calib];
+    pub const ALL: [Self; 4] = [Self::Hills, Self::Structures, Self::Calib, Self::Cube];
 
     /// The name on the command line.
     pub const fn id(self) -> &'static str {
@@ -44,6 +56,7 @@ impl SceneName {
             Self::Hills => "hills",
             Self::Structures => "structures",
             Self::Calib => "calib",
+            Self::Cube => "cube",
         }
     }
 

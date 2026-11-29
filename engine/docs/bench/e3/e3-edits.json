@@ -1,0 +1,1192 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "route",
+  "route": "edits",
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": true,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "fresh C:\\Users\\schwulz\\AppData\\Local\\Temp\\cpe-mesh-cache-14332-1795927039706143400"
+  },
+  "method": "paced real time: frame n starts at t0 + n * 16.667 ms with the camera at route time n / 60 s, after Settle at the route's start and 60 warm-up frames, followed by 3 unmeasured frames; at most two frames in flight, no wait for the GPU per frame; frame_ms = max(CPU wall time of the frame, GPU total of the same frame index), where the frame's timestamps did not arrive (cp-render keeps the newest frame's only) its GPU latency instead: from no later than its submission to the poll that saw it finished, polled every 0.5 ms while frames wait for their start (an upper bound of its GPU time); statistics are mean and nearest-rank percentiles over the measured frames",
+  "settle": {
+    "frames": 817,
+    "seconds": 1.1100579,
+    "resident": 2802
+  },
+  "wall_seconds": 30.0166672,
+  "frames": {
+    "count": 1801,
+    "frame_ms": {
+      "count": 1801,
+      "mean": 6.261666043,
+      "p50": 6.255776,
+      "p95": 6.3512,
+      "p99": 6.36304,
+      "min": 6.145568,
+      "max": 6.422304
+    },
+    "cpu_frame_ms": {
+      "count": 1801,
+      "mean": 0.352742254,
+      "p50": 0.2999,
+      "p95": 0.6052,
+      "p99": 0.8613,
+      "min": 0.192,
+      "max": 5.7642
+    },
+    "gpu_total_ms": {
+      "count": 1801,
+      "mean": 6.261666043,
+      "p50": 6.255776,
+      "p95": 6.3512,
+      "p99": 6.36304,
+      "min": 6.145568,
+      "max": 6.422304
+    },
+    "gpu_latency_ms": {
+      "count": 1801,
+      "mean": 6.753852637,
+      "p50": 6.6605,
+      "p95": 7.1171,
+      "p99": 7.3151,
+      "min": 6.392,
+      "max": 7.5035
+    },
+    "over_16_6": 0,
+    "over_20": 0,
+    "missing_gpu_timings": 0,
+    "bounded_frames": 0,
+    "unknown_frames": 0,
+    "late_frames": 0,
+    "late_share": 0,
+    "late_ms_max": 0.010624
+  },
+  "gpu_ms": {
+    "cull": {
+      "count": 1801,
+      "mean": 0.035983423,
+      "p50": 0.036,
+      "p95": 0.036608,
+      "p99": 0.0368,
+      "min": 0.03504,
+      "max": 0.037696
+    },
+    "gbuffer": {
+      "count": 1801,
+      "mean": 1.196486521,
+      "p50": 1.19808,
+      "p95": 1.25952,
+      "p99": 1.265664,
+      "min": 1.125376,
+      "max": 1.272832
+    },
+    "hiz": null,
+    "cull_late": null,
+    "gbuffer_late": null,
+    "lighting": {
+      "count": 1801,
+      "mean": 4.244366907,
+      "p50": 4.267008,
+      "p95": 4.282368,
+      "p99": 4.310016,
+      "min": 4.10624,
+      "max": 4.344832
+    },
+    "taa": {
+      "count": 1801,
+      "mean": 0.66085071,
+      "p50": 0.66048,
+      "p95": 0.67072,
+      "p99": 0.673792,
+      "min": 0.64512,
+      "max": 0.676864
+    },
+    "composite": {
+      "count": 1801,
+      "mean": 0.123978483,
+      "p50": 0.123904,
+      "p95": 0.124928,
+      "p99": 0.124928,
+      "min": 0.12288,
+      "max": 0.124928
+    },
+    "visibility": {
+      "count": 1801,
+      "mean": 0.035983423,
+      "p50": 0.036,
+      "p95": 0.036608,
+      "p99": 0.0368,
+      "min": 0.03504,
+      "max": 0.037696,
+      "p99_all": 0.0368
+    },
+    "gbuffer_both": {
+      "count": 1801,
+      "mean": 1.196486521,
+      "p50": 1.19808,
+      "p95": 1.25952,
+      "p99": 1.265664,
+      "min": 1.125376,
+      "max": 1.272832,
+      "p99_all": 1.265664
+    }
+  },
+  "cpu": {
+    "select_us": {
+      "count": 1801,
+      "mean": 23.800388673,
+      "p50": 2,
+      "p95": 110.4,
+      "p99": 135.4,
+      "min": 0.4,
+      "max": 316.7
+    },
+    "apply_us": {
+      "count": 1801,
+      "mean": 13.151471405,
+      "p50": 3,
+      "p95": 65.1,
+      "p99": 89.4,
+      "min": 1,
+      "max": 199.6
+    },
+    "walls_us": {
+      "count": 1801,
+      "mean": 23.01426985,
+      "p50": 15,
+      "p95": 65.9,
+      "p99": 92.8,
+      "min": 11.9,
+      "max": 172.7
+    },
+    "publish_us": {
+      "count": 1801,
+      "mean": 1.106496391,
+      "p50": 0.9,
+      "p95": 1.6,
+      "p99": 2.4,
+      "min": 0.3,
+      "max": 75.3
+    },
+    "flush_uploads_us": {
+      "count": 1801,
+      "mean": 14.372848418,
+      "p50": 0.4,
+      "p95": 107.8,
+      "p99": 167.7,
+      "min": 0.3,
+      "max": 253.3
+    },
+    "write_items": {
+      "bytes": {
+        "count": 1801,
+        "mean": 2817.314825097,
+        "p50": 0,
+        "p95": 19072,
+        "p99": 19712,
+        "min": 0,
+        "max": 34624
+      },
+      "note": "cp-render times the scene flush and the draw item writes together (FrameStats::upload_ms, in flush_uploads_us); this is their byte count"
+    },
+    "selection_us": {
+      "count": 1801,
+      "mean": 24.906885064,
+      "p50": 3.2,
+      "p95": 112.1,
+      "p99": 137.3,
+      "min": 0.8,
+      "max": 392
+    },
+    "items_and_uploads_us": {
+      "count": 1801,
+      "mean": 50.538589672,
+      "p50": 18.5,
+      "p95": 221.5,
+      "p99": 269.1,
+      "min": 13.4,
+      "max": 447.5
+    },
+    "frame_thread_ms": {
+      "count": 1801,
+      "mean": 0.352742254,
+      "p50": 0.2999,
+      "p95": 0.6052,
+      "p99": 0.8613,
+      "min": 0.192,
+      "max": 5.7642
+    }
+  },
+  "stream": {
+    "resident": {
+      "max": 2796,
+      "mean": 2675.406440866
+    },
+    "in_frustum": {
+      "max": 687,
+      "mean": 684.481399223
+    },
+    "drawn": {
+      "max": 2796,
+      "mean": 2667.825097168
+    },
+    "hidden_max": 153,
+    "dormant_resident_max": 35,
+    "drawn_by_level": {
+      "samples": 61,
+      "mean": [
+        446.524590164,
+        377,
+        337.836065574,
+        309.081967213,
+        399.62295082,
+        324.131147541,
+        412.344262295,
+        43,
+        0,
+        12,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max": [
+        448,
+        377,
+        352,
+        327,
+        475,
+        344,
+        415,
+        43,
+        0,
+        12,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "chunks_per_s": {
+      "mean": 1.6,
+      "saturated_min": null,
+      "saturated_mean": null,
+      "windows": 30,
+      "saturated_windows": 0
+    },
+    "completed": 15260,
+    "non_empty": 10122,
+    "void_quick": 922,
+    "void_job": 5138,
+    "dormant": 6376,
+    "cancelled": 758,
+    "stale": 83,
+    "failed": 0,
+    "mem_hits": 6979,
+    "disk_hits": 58,
+    "disk_misses": 7503,
+    "disk_corrupt": 0,
+    "disk_writes_dropped": 0,
+    "job_ms": {
+      "p50": 0.467900008,
+      "p99": 6.118800163
+    },
+    "lag": {
+      "share_p99": 0,
+      "share_max": 0,
+      "e_eye_max": 0.998693146,
+      "refine_ms_p50": 0,
+      "refine_ms_p99": 0,
+      "refine_ms_max": 0,
+      "refinements": 17,
+      "refinements_lagging": 0,
+      "refine_ms_lagging_p99": 0
+    },
+    "transitions": 2414,
+    "fast_fades": 0,
+    "instant_switches": 940,
+    "fast_fade_share": 0,
+    "frame_fast_fades": 0,
+    "frame_instant_switches": 0,
+    "frame_transitions": 1415,
+    "bias": {
+      "mean": 1,
+      "max": 1,
+      "share_at_most_1_2": 1
+    },
+    "budget_limited_frames": 0,
+    "budget_limited_share": 0,
+    "open_families_max": 44,
+    "preparing_families_max": 36,
+    "queued_max": 14,
+    "running_max": 5,
+    "refusals": {
+      "frames": 0,
+      "stream_total": 0,
+      "sink_total": 0
+    },
+    "receipts": 21,
+    "groups_applied": 21,
+    "group_frames_max": 1,
+    "removed_while_drawn": 0,
+    "walk_mismatches": 0,
+    "invariant_failures": 0,
+    "limit_causes": {
+      "admit_resident": 20,
+      "admit_frustum": 19,
+      "admit_sink": 0,
+      "bootstrap": 353192,
+      "forced_merge": 0,
+      "start_frustum": 0,
+      "insert_cap": 0,
+      "sink_refusal": 0,
+      "group_room": 0
+    },
+    "slot_waits": 0,
+    "unseen_transitions": 438
+  },
+  "uploads": {
+    "mb_per_s": 1.008849928,
+    "kb_per_frame": {
+      "max": 451.736,
+      "mean": 16.814165464
+    },
+    "stream_kb_per_frame_max": 451.736,
+    "pending_bytes_max": 0
+  },
+  "pool": {
+    "quads_max": 1241088,
+    "capacity_quads": 16777216,
+    "use_max_share": 0.073974609,
+    "largest_free_min": 15535616,
+    "refusals": 0,
+    "wall_share": 0.13471382,
+    "wall_share_method": "wall quads among the quads a streamed chunk uploads, over the generation sample"
+  },
+  "hiz": {
+    "frames_counted": 1801,
+    "phase1_items": {
+      "count": 1801,
+      "mean": 1173.548028873,
+      "p50": 1173,
+      "p95": 1176,
+      "p99": 1176,
+      "min": 1172,
+      "max": 1176
+    },
+    "phase2_items": {
+      "count": 1801,
+      "mean": 75,
+      "p50": 75,
+      "p95": 75,
+      "p99": 75,
+      "min": 75,
+      "max": 75
+    },
+    "culled_share": 0,
+    "in_frustum_items": {
+      "count": 1801,
+      "mean": 1248.548028873,
+      "p50": 1248,
+      "p95": 1251,
+      "p99": 1251,
+      "min": 1247,
+      "max": 1251
+    }
+  },
+  "vram": {
+    "pool": 134217728,
+    "items": 53405896,
+    "objects": 57984,
+    "targets": 53913600,
+    "history": 33177600,
+    "hiz": 262144,
+    "textures": 128580,
+    "ground_maps": 9830404,
+    "staging": 128,
+    "total": 284994064,
+    "samples": 62
+  },
+  "generation": {
+    "fill_ms": {
+      "count": 48,
+      "mean": 1.25833125,
+      "p50": 1.2847,
+      "p95": 1.6161,
+      "p99": 1.8029,
+      "min": 0.0032,
+      "max": 1.8029
+    },
+    "family_ms_per_child": {
+      "count": 12,
+      "mean": 0.603527083,
+      "p50": 0.5946375,
+      "p95": 0.6952125,
+      "p99": 0.6952125,
+      "min": 0.563975,
+      "max": 0.6952125
+    },
+    "mesh_ms": {
+      "count": 48,
+      "mean": 0.036754167,
+      "p50": 0.0336,
+      "p95": 0.0553,
+      "p99": 0.0951,
+      "min": 0.0144,
+      "max": 0.0951
+    },
+    "classify_ms": {
+      "count": 48,
+      "mean": 0.004725,
+      "p50": 0.0023,
+      "p95": 0.0172,
+      "p99": 0.0834,
+      "min": 0.0001,
+      "max": 0.0834
+    },
+    "chunks": 48,
+    "families": 12,
+    "method": "after the route, on the frame thread: drawn non-empty chunks of levels 0-6 and the families of their parents, generated again from the snapshot"
+  },
+  "timeline": [
+    {
+      "t": 0.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.238336,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 0.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.289888,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 1.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.247488,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 1.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.249632,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 2.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.242912,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 2.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.241408,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 3.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.268544,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 3.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.295104,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 4.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.309728,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 4.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.321728,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 5.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.363296,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 5.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.324448,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 6.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.309408,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 6.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.277952,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 7.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.281632,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 7.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.284576,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 8.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.333376,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 8.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.374656,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 9.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.333792,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 9.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.329632,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 10.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.296128,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 10.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.291552,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 11.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.361344,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 11.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.363648,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 12.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.349312,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 12.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.345728,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 13.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.343136,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 13.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.28144,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 14.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.283232,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 14.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.286752,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 15.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.3616,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 15.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.358848,
+      "resident": 2595,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 16.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.354432,
+      "resident": 2796,
+      "in_frustum": 687,
+      "chunks_per_s": 48,
+      "queued": 0
+    },
+    {
+      "t": 16.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.316032,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 48,
+      "queued": 0
+    },
+    {
+      "t": 17.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.297632,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 17.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.300992,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 18.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.300448,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 18.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.313856,
+      "resident": 2779,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 19.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.314336,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 19.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.316672,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 20.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.304512,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 20.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.268736,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 21.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.371968,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 21.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.347008,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 22.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.372416,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 22.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.422304,
+      "resident": 2779,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 23.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.355904,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 23.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.297248,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 24.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.368864,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 24.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.367552,
+      "resident": 2779,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 25.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.359936,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 25.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.19072,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 26.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.187936,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 26.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.189184,
+      "resident": 2780,
+      "in_frustum": 683,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 27.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.186624,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 27.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.19712,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 28.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.187392,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 28.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.191808,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 29.483333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.18896,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 29.983333333,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.187104,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    },
+    {
+      "t": 30,
+      "altitude": 5.7,
+      "height": 1.7,
+      "speed": 0,
+      "frame_ms_max": 6.176064,
+      "resident": 2780,
+      "in_frustum": 687,
+      "chunks_per_s": 0,
+      "queued": 0
+    }
+  ],
+  "segments": [
+    {
+      "name": "stand",
+      "start": 0,
+      "end": 30,
+      "frames": 1800,
+      "frame_ms": {
+        "p50": 6.255776,
+        "p95": 6.3512,
+        "p99": 6.36304,
+        "max": 6.422304
+      },
+      "resident_max": 2796,
+      "in_frustum_max": 687,
+      "lag_share_max": 0,
+      "e_eye_max": 0.998693146,
+      "chunks_per_s_mean": 10.746666667
+    }
+  ]
+}

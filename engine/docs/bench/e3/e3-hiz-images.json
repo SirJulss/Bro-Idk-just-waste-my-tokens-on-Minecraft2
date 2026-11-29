@@ -1,0 +1,84 @@
+{
+  "schema": 2,
+  "mode": "hiz-images",
+  "shots": [
+    {
+      "name": "showcase 0",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 2",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 3",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 4",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 5",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 8",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 11",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    },
+    {
+      "name": "showcase 15",
+      "pixels": 0,
+      "share": 0,
+      "blocks": 0,
+      "max_channel": 0
+    }
+  ],
+  "route_frames": {
+    "route": "lowpass",
+    "from_s": 30,
+    "frames": 100,
+    "method": "two sessions settle deterministically at the route's camera of from_s and replay the frames after it in Deterministic mode; one renders with Hi-Z off, the other with Hi-Z on from its first frame and never switched",
+    "settle_updates": 89,
+    "settled": true,
+    "replays_identical": true,
+    "first_diverging_frame": null,
+    "hiz_frames_counted": 100,
+    "hiz_culled_items": 7078,
+    "hiz_late_draws": 81,
+    "max_share": 0,
+    "blocks": 0,
+    "frames_differing": 0
+  },
+  "images": {
+    "compared": 108,
+    "max_share": 0,
+    "max_channel": 0,
+    "blocks": 0
+  }
+}

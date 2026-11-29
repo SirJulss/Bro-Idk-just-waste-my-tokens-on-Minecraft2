@@ -1,0 +1,374 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "probe-silhouette",
+  "route": null,
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "off"
+  },
+  "method": "12 fixed cameras, each settled in Inline mode (reproducible, the view's bias kept) from a cut of the roots (pressure levers relaxed) at LOD bias 1.15 and then at 1.00 (the nodes of the hysteresis band switch), rendered without temporal anti-aliasing; per image column the distance between the skylines of the two depth images as curves in the image (columns with geometry in both; max_rows_px is the largest row difference of one column, which counts a sideways step of a steep silhouette as its whole height); a camera passes only with both cuts settled",
+  "probe": "silhouette",
+  "biases": [
+    1.15,
+    1
+  ],
+  "cameras": [
+    {
+      "name": "eye +u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 4,
+      "max_rows_px": 36,
+      "sky_changes": 702,
+      "resident": [
+        2027,
+        2429
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        64,
+        17
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    },
+    {
+      "name": "eye -u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 3.5,
+      "max_rows_px": 7,
+      "sky_changes": 165,
+      "resident": [
+        1819,
+        2346
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        52,
+        17
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    },
+    {
+      "name": "eye +v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3,
+      "max_px": 5,
+      "max_rows_px": 6,
+      "sky_changes": 806,
+      "resident": [
+        1819,
+        2110
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        52,
+        10
+      ],
+      "effective_bias": [
+        1.15,
+        1.05
+      ],
+      "passes": true
+    },
+    {
+      "name": "eye -v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 0,
+      "max_rows_px": 0,
+      "sky_changes": 0,
+      "resident": [
+        1819,
+        1962
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        52,
+        5
+      ],
+      "effective_bias": [
+        1.15,
+        1.1025
+      ],
+      "passes": true
+    },
+    {
+      "name": "500 m",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 0,
+      "max_rows_px": 0,
+      "sky_changes": 0,
+      "resident": [
+        1394,
+        1394
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        37,
+        1
+      ],
+      "effective_bias": [
+        1.157625,
+        1.157625
+      ],
+      "passes": true
+    },
+    {
+      "name": "2 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 0,
+      "max_rows_px": 0,
+      "sky_changes": 0,
+      "resident": [
+        925,
+        925
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        26,
+        1
+      ],
+      "effective_bias": [
+        1.157625,
+        1.157625
+      ],
+      "passes": true
+    },
+    {
+      "name": "8 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 459,
+      "resident": [
+        563,
+        678
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        18,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    },
+    {
+      "name": "15 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 705,
+      "resident": [
+        445,
+        520
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        16,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    },
+    {
+      "name": "across +u edge",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 3,
+      "max_rows_px": 5,
+      "sky_changes": 891,
+      "resident": [
+        2477,
+        3072
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        56,
+        16
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    },
+    {
+      "name": "across +v edge",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 1,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 152,
+      "resident": [
+        1635,
+        2244
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        42,
+        15
+      ],
+      "effective_bias": [
+        1.15,
+        1.05
+      ],
+      "passes": true
+    },
+    {
+      "name": "limb +u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 0,
+      "max_rows_px": 0,
+      "sky_changes": 0,
+      "resident": [
+        293,
+        313
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        9,
+        3
+      ],
+      "effective_bias": [
+        1.15,
+        1.1025
+      ],
+      "passes": true
+    },
+    {
+      "name": "limb +v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3.905124838,
+      "max_px": 4.609772229,
+      "max_rows_px": 7,
+      "sky_changes": 2039,
+      "resident": [
+        331,
+        433
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        10,
+        4
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "passes": true
+    }
+  ],
+  "summary": {
+    "cameras": 12,
+    "cameras_passing": 12,
+    "p95_px": 2,
+    "max_px": 5,
+    "p95_limit_px": 6,
+    "max_limit_px": 12
+  },
+  "wall_seconds": 22.8243953
+}

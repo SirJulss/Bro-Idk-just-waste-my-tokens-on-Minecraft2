@@ -15,3 +15,7 @@ cp-voxel = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+# The cube timing test meshes generated chunks (STREAMING.md §4.9: meshing <= 0.2 ms mean).
+[dev-dependencies]
+cp-mesh = { workspace = true }

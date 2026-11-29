@@ -1,10 +1,13 @@
-# Cubeplanet Engine – Architecture Contract (v3)
+# Cubeplanet Engine – Architecture Contract (v5)
 
 **Status:** binding for all work under `engine/`. Maintained by the lead session. Implement against this
 document; if something here is wrong, contradictory or impossible, **report it** (do not silently
 deviate). v2 (2026-11-26) incorporates three independent contract reviews (wgpu 30.0.1 reality,
 frame budget on the baseline GPU, data model) and the decisions taken while building E0; v3 adds the
-physics engine, specified in the companion document `PHYSIK.md`. §11 lists the changes.
+physics engine, specified in the companion document `PHYSIK.md`; v4 (2026-11-28) applies the
+amendments of the E3 contract `STREAMING.md` (its §12), which specifies streaming and LOD in detail;
+v5 (2026-11-28) replaces the player character (`PHYSIK.md` v4, Characters and items). §11 lists the
+changes.
 
 The game design lives in `../../docs/SPIELPLAN.md` (German). The old prototype in `../../src` is a
 quarry for ideas and tested maths only; nothing in `engine/` may depend on it.
@@ -54,7 +57,7 @@ No hardware ray tracing and no mesh shaders on the baseline.
 |---|---|---|
 | Galaxy | `GalaxyPos { sector: [i64; 3], local: DVec3 }` | sectors of 2^40 m |
 | System | `DVec3` | inertial frame, origin at the system barycentre |
-| Body | `DVec3` / `IVec3` | body-fixed rotating frame, origin at the cube centre; voxel `(x,y,z)` spans `[x, x+1)` m |
+| Body | `DVec3` / `IVec3` | body-fixed rotating frame, origin at the cube centre; voxel `(x,y,z)` spans `[x − o, x − o + 1)` m of the body frame (`o` = lattice offset, below); lattice = body + o |
 | Construct | `DVec3` / `IVec3` | local grid of a moving construct; pose relative to its parent frame |
 | Chunk | `LodKey { level: u8, pos: IVec3 }` | 32³ cells, cell size `2^level` m, min corner at `pos * (32 << level)` voxels |
 | Render | `Vec3` | origin near the camera, axes of the camera's reference frame |
@@ -113,6 +116,12 @@ No hardware ray tracing and no mesh shaders on the baseline.
   `Orientation::uv_rot(world_face)` is the unique value that maps the rotated block-local texture
   axes onto this frame. Sampling uses `(fract(s), 1 - fract(t))` because image row 0 is the top.
   One texture tile per metre at every LOD.
+- **Up mode** (E3, `STREAMING.md` §6.8). Shading that depends on "up" (tint, ground cover, grass
+  fringe) is face-planar and takes its up face per draw item: legacy `+Y` (the E2 plane scenes), one
+  face, or per cell (`from_dominant_axis(cell − o)` in integers, with the tie rule above). Its plane
+  coordinates are the up face's two tangent axes in ascending order; ground cover goes only on faces
+  equal to the up face, the grass fringe only on faces whose axis differs from the up axis. Until
+  E6's macro maps, cube bodies tint from per-face ground maps (one texture layer per face).
 
 ### 2.4 Projection and depth
 - View space right-handed, camera looks along `-Z`.
@@ -124,6 +133,8 @@ No hardware ray tracing and no mesh shaders on the baseline.
   comparison `GreaterEqual`; Hi-Z reduces with `min` (farthest).
 - Texture origin top-left: `uv = ndc.xy * vec2(0.5, -0.5) + 0.5`.
 - All vertex positions reach the GPU camera-relative (§5.3). Absolute positions never enter an `f32`.
+  Fragment stages take cell, texel, hash and owner-face indices from a flat integer base plus a
+  small f32 offset; no absolute position is interpolated in f32.
 
 ### 2.5 Determinism rules
 Apply to `cp-core`, `cp-voxel`, `cp-worldgen`, `cp-universe`, `cp-physics`, `cp-sim`, `cp-save`,
@@ -187,7 +198,7 @@ engine/
 | `cp-worldgen` | `BaseSource` implementations: test generators (E1), Terrain 2.0 (E6) | core, voxel, jobs |
 | `cp-universe` | bodies, orbits, rotation, gravity potential, atmosphere, SOI table, Kepler conics, star catalogue | core |
 | `cp-physics` | rigid bodies of voxel grids, collision, contact and joint solver, prescribed motion, forces, characters and items, stages, physics save section (`PHYSIK.md`) | core, voxel, universe, jobs |
-| `cp-stream` | LOD selection, residency, streaming scheduler, mesh cache, upload budgets | core, voxel, mesh, jobs, save |
+| `cp-stream` | LOD selection, render and simulation residency, streaming scheduler, mesh caches, upload budgets | core, voxel, mesh, jobs, save (worldgen as a dev-dependency only) |
 | `cp-render` | wgpu renderer, frame graph, all shaders | core |
 | `cp-sim` | simulation kernel: commands, tick, sites, machines and networks, joint/train/route schedules, player data; drives `cp-physics` | core, voxel, universe, physics, jobs |
 | `cp-save` | manifest + generation files, pack store, sections, migrations | core, voxel |
@@ -213,7 +224,9 @@ worldgen: serde, thiserror, log · universe: serde, thiserror · physics: smallv
 thiserror, log · stream: parking_lot,
 crossbeam-channel, rustc-hash, log · render: wgpu, bytemuck, log, thiserror, parking_lot,
 futures-lite, arrayvec · sim: log, thiserror, smallvec · save: flate2, memmap2, serde, toml,
-thiserror · app: winit, png, log, futures-lite, serde, toml.
+thiserror · app: winit, png, log, futures-lite, serde, toml. cp-save's pack store (E3) uses std I/O
+only (positioned reads and writes, `File::try_lock`; thiserror for its error type); memmap2 stays
+unused until the lead approves it.
 
 ### 3.3 Lints, formatting, profiles
 - Edition 2024, stable toolchain. `rustfmt.toml`: `edition = "2024"`, `max_width = 100`,
@@ -226,8 +239,9 @@ thiserror · app: winit, png, log, futures-lite, serde, toml.
 - From P1, clippy also disallows glam's `DVec2/DVec3::{min, max, clamp, min_element, max_element}`
   (they call `f64::min/max`); `cp_core::det` gains `vmin/vmax/vclamp`.
 - Profiles: `dev` → `opt-level = 1`, `debug = "line-tables-only"`; dependencies and the hot crates
-  (`cp-core`, `cp-voxel`, `cp-mesh`, `cp-worldgen`, `cp-physics`) → `opt-level = 3` in dev; `release` →
-  `opt-level = 3`, `lto = "thin"`, `debug = "line-tables-only"`. Benchmarks use release builds only.
+  (`cp-core`, `cp-voxel`, `cp-mesh`, `cp-worldgen`, `cp-stream`, `cp-physics`) → `opt-level = 3` in
+  dev; `release` → `opt-level = 3`, `lto = "thin"`, `debug = "line-tables-only"`. Benchmarks use
+  release builds only.
 
 ### 3.4 Commands
 - Whole workspace (lead / integrator / acceptance only):
@@ -272,6 +286,12 @@ while clones exist). Worker policy for streaming: `threads = logical cores - 3`;
 `physical cores - 1` jobs of class `Streaming` or `Background` run at once so the frame thread keeps
 a physical core.
 
+**Usage by cp-stream** (E3, `STREAMING.md` §7.7, §7.11): cp-jobs fixes a job's queue key at submit,
+so streaming keeps its own priority queue, drained by at most `bulk_limit + 2` pump jobs of class
+`Streaming` (key 1); simulation prefetch runs as at most two pumps in `Streaming` key 0; edit groups
+are `Interactive` jobs. Housekeeping (disk writes, deferred drops) runs on a dedicated thread,
+because `Background` jobs never start while `Streaming` work is queued.
+
 ### 4.3 `cp-proctex`
 As built in E0 (recipes, presets per species/ore, tint-neutral recipes documented, contact sheet).
 Quality bar unchanged: seamless tiling, limited harmonious palette, one art direction, clustered
@@ -288,7 +308,8 @@ impl Registry {
     pub fn rotated(&self, id: BlockStateId, o: Orientation) -> BlockStateId;   // Δ
     pub fn blocks(&self) -> &[BlockDef];  pub fn materials(&self) -> &[MaterialDef];
     pub fn material(&self, key: &str) -> Option<MaterialId>;  pub fn textures(&self) -> &[TextureDef];
-    pub fn content_hash(&self) -> u64;
+    pub fn characters(&self) -> &[CharacterDef];   // Δ v5: player.toml and species files, by key
+    pub fn content_hash(&self) -> u64;              // Δ v5: covers the character definitions
 }
 pub struct BlockTables {                     // indexed by BlockStateId, immutable after load
     pub flags: Arc<[BlockFlags]>, pub render: Arc<[BlockRender]>,
@@ -311,6 +332,10 @@ pub struct BlockTables {                     // indexed by BlockStateId, immutab
 - `rotated(state, o)`: the state whose orientation is `o ∘ orientation(state)` projected onto the
   block's orientation kind (`up6` drops the turn, `axis3` keeps the axis, `none` is unchanged).
 - Block defs may carry an `[ext.<namespace>]` table that the engine stores without interpreting it.
+- **Character definitions** (v5): `player.toml` and one file per animal species with the same keys
+  (`PHYSIK.md`, Characters and items) load into `CharacterDef`s, a plain `cp_core` type that
+  cp-physics reads through `WorldView::characters`. `content_hash` covers them, so a co-op client
+  predicts with the host's numbers.
 - Hot reload may change textures and material parameters only; anything that adds, removes or
   renames states requires a restart (remap comes with the save format).
 - Base pack: as built in E0; ice is opaque until a translucent layer exists; logs are `axis3` and
@@ -375,8 +400,13 @@ pub trait BaseSource: Send + Sync {
     fn classify(&self, key: LodKey) -> NodeClass;
     /// Conservative: true only if no cell of any descendant at any level is non-air.
     fn subtree_empty(&self, key: LodKey) -> bool;
+    /// E3: conservative O(1) shape, valid at every level (default None).
+    fn shape(&self) -> Option<SourceShape> { None }
 }
 ```
+`macro_hash` is the hash of every input besides key, version and seed that decides the output:
+parameters, palettes, body shape and baked macro maps.
+
 Rules: a cell at level `L` is solid iff the generator's band-limited field at the cell centre says
 so (the same rule on every level, no bias); features (trees, boulders) are placed independently of
 the level and evaluated pull-based within a declared maximum radius; every feature class names the
@@ -416,6 +446,21 @@ coarse cell, differing-cell fraction below a pinned threshold.
   state, distance }>` (DDA, exact at chunk borders and negative coordinates) and
   `overlaps(aabb, flags) -> bool`.
 
+**Planning, sampling and residency** (E3, additive; `STREAMING.md` §3.2)
+- `SourceShape { core, hull }` (lattice voxels, half-open): every cell of every level whose centre
+  lies inside `core` is opaque, every cell whose centre lies outside `hull` is air; `shape` never
+  contradicts `classify`, `subtree_empty` or `fill`.
+- Planning on the frame thread, O(1): `VoxelSnapshot::{shape, edited_within, quick_class,
+  quick_subtree_empty}` (the shape's answer unless an override layer lies within the key).
+- Sampling: `try_sample_padded_with` (into a caller buffer, which a cancel hands back) and
+  `try_sample_padded_family` (the eight padded children of a parent from one fill of the 66³ family
+  region, with exactly the overlays of `sample_padded`).
+- Residency: `try_pin(key) -> BasePin`: pinned base chunks are never evicted, only pinned bytes may
+  exceed the cache budget; `ReadStats` counts the calling thread's base-cache hits, generations,
+  waits and blocked time (`take_thread_read_stats`).
+- `WorldConfig::for_root_level(root_level)`: a body's world uses `top_level = root_level` (Home: 10);
+  the plane worlds keep the default.
+
 ### 5.2 `cp-mesh` (E1)
 - Input: one `PaddedChunk`, the chunk's `authored` mask, its level and `MeshTables { flags, render,
   cull_group, lod }`. No other chunk is read.
@@ -435,6 +480,9 @@ coarse cell, differing-cell fraction below a pinned threshold.
   covers exactly the face set of a naive one-face-per-cell mesher, as a set of
   `(cell, face, material, uv_rot, authored)`; wall set checked the same way. Target ≤ 0.2 ms per chunk
   (release, typical terrain).
+- **Codec** (E3, `STREAMING.md` §5.5): `ChunkMesh::encode` / `decode` with `MESH_CODEC_VERSION`,
+  little-endian; `decode` checks both versions, every quad, the range slots, counts and boxes and
+  returns an error, never a panic. The disk mesh cache stores these bytes.
 
 ### 5.3 `cp-render` (E2)
 **Data on the GPU**
@@ -443,8 +491,10 @@ coarse cell, differing-cell fraction below a pinned threshold.
   size classes of 256 quads). Created and bound once; never reallocated in game.
 - *Static index buffer*: `QUAD_INDEX_PATTERN` repeated for the largest range (u32).
 - *Draw items* (64 bytes): `origin: vec3<i32>` (level-0 voxels, grid-local), `lod_flags` (level,
-  layer, wall mask), packed cell AABB, `quad_base`, six regular counts and six wall counts (as six
-  `u32` in WGSL), `object`, `fade`.
+  layer, wall mask; E3: up mode in bits 14–16), packed cell AABB, `quad_base`, six regular counts and
+  six wall counts (as six `u32` in WGSL), `object`, `fade` (E3: start level, role, ramp, debug byte
+  and ramp duration) and `reserved[0..2]` (E3: ramp start and resident-since, frame clock ms); the
+  word layout is `STREAMING.md` §6.2.
 - *Objects*: one per grid that is drawn: integer `anchor` (grid-local voxel), `local_to_clip`,
   `prev_local_to_clip`, `local_to_render`, composed in `f64` on the CPU. The anchor is the voxel that
   contains the camera when the camera is inside the grid's bounds (expanded by 1 km), otherwise the
@@ -458,21 +508,37 @@ coarse cell, differing-cell fraction below a pinned threshold.
   count, prefix sum and scatter into per-level segments (level 0 first: deterministic and near to
   far); one `multi_draw_indexed_indirect_count` per view.
 - Path B: the same culling on the CPU into a compact indirect buffer with a known count;
-  `multi_draw_indexed_indirect`; optional occlusion from last frame's read-back Hi-Z.
+  `multi_draw_indexed_indirect`. Paths B and direct draws have no occlusion culling (frustum only;
+  a one-phase test against last frame's depth would drop newly visible chunks for frames).
 - The vertex shader takes `buckets` as vertex buffer 0 (`VertexStepMode::Instance`, `Uint32x2`,
   addressed by `first_instance`). It never uses `@builtin(instance_index)` and never depends on a
   non-zero `base_vertex`/`first_vertex` (DX12 does not add them in count draws).
   `quad = quads[bucket.y + (vertex_index >> 2)]`, corner = `CORNER_MAP[face sign][vertex_index & 3]`.
-- Wall ranges are emitted only when the item's wall mask has the face (LOD boundary, or the face
-  between an edited and an unedited chunk of the same level).
+- Wall ranges are drawn only when the item's wall mask has the face. Streamed chunks (E3) always
+  upload the wall ranges of the opaque and fluid layers and never those of the cutout layer, so a
+  mask change is an item rebuild, never a re-upload; their mask follows the exact rule of
+  `STREAMING.md` §5.3 (a face is on iff the chunk has wall quads there and a coexisting non-opaque
+  node of another level borders it). The static E2 scenes upload only the walls of their mask.
 - **G-buffer:** albedo `Rgba8UnormSrgb`, normal + roughness `Rgb10a2Unorm` (octahedral), material
   `Rgba8Unorm` (incl. emissive strength), depth `Depth32Float`. Only moving objects write velocity
   (`Rg16Float`); static motion is reconstructed from depth.
 - **Pixel-art sampling:** one sampler, linear mag/min/mip, `Repeat`, anisotropy from the tier; the
   fragment shader snaps UVs to texel centres with an analytic one-pixel edge ramp and samples with
   `textureSampleGrad` using the gradients of the unsnapped UV.
-- **Hi-Z** (E3): `R32Float` pyramid built by compute from the depth buffer (`textureLoad`, `min`),
-  each mip through its own single-mip storage view; two-phase culling.
+- **Hi-Z** (E3, path A; `STREAMING.md` §6.6): a persistent `R32Float` pyramid built by compute from
+  the depth buffer (`textureLoad`, `min`), each mip through its own single-mip storage view;
+  two-phase culling with one visibility history entry per item index (phase 1 draws what was
+  visible, phase 2 tests the rest against the pyramid of phase 1's depth). Hi-Z is the default only
+  if it does not raise the GPU frame time's P95 on the E3 routes (gate A8).
+- **Fades** (E3, `STREAMING.md` §6.3): GPU-timed integer ramps on the 16 dither thresholds; parent
+  and children of a family carry identical (start level, ramp, start, duration) and opposite roles,
+  so every threshold belongs to exactly one of them in every frame. Items that keep no threshold at
+  the frame clock are culled and cost no draws.
+- **Uploads** (E3): an Interactive and a Streaming lane; atomic upload groups (every reservation or
+  none; uploads, removes and display changes of a group take effect in one flush); coalesced item
+  writes.
+- **Six faces** (E3): per-item up mode (§2.3) and per-face ground maps; fragment positions are a
+  flat integer base plus a small f32 offset (§2.4).
 
 **No shader stutter:** every render and compute pipeline is created at start-up (behind a loading
 screen if needed), never inside the frame loop. Materials are data (texture arrays + material table),
@@ -492,6 +558,12 @@ Binary `cpe`. Subcommands: `caps`, `proctex-sheet`, `content-check` (E0); `run` 
 --scene <name> --out <png>`, `bench --scene <name> --frames N --out <json>` (E2). Free-fly camera
 whose speed scales with altitude. Scenes are deterministic camera scripts.
 
+E3 (`STREAMING.md` §8): the cube scene streams Home (`cubeplanet:heimat`) through cp-stream, with
+the routes `flight`, `lowpass`, `descent`, `edge` and `edits`; `bench --scene cube` writes report
+schema 2 with paced 60 Hz frames (`--route`, `--throughput`, `--check`, `--acceptance`); `shot
+--scene cube` settles a camera or replays a route deterministically; `cpe probe holes|pop|silhouette`
+measures cracks and silhouette steps.
+
 ---
 
 ## 6. Later crates *(interface level)*
@@ -507,33 +579,67 @@ whose speed scales with altitude. Scenes are deterministic camera scripts.
   overrides. A save pins per body its `GeneratorIdentity` and the content hash; released generator
   versions stay runnable; every change of generator output bumps `version` (enforced by golden
   hashes over fixed keys at all levels).
+  **Cube bodies** (E3, `STREAMING.md` §4): `cubeplanet:cube_hills` (the test body of every cube in
+  the hand-made system until E6) and the analytic `cubeplanet:cube_flat`. Cube-frame rules: a cell
+  belongs to the face of its dominant axis (`from_dominant_axis` of cell centre − cube centre, the
+  same rule on every level); each face's chart measures heights from an integer reference plane
+  `Z_F`, so every level keeps the grid's own cell lattice; columns beyond an edge are clamped to the
+  edge point; a land bridge keeps the ground at or above the reference surface near edges.
+  Generators of cube bodies are bit-continuous across edges and corners; goldens of bounded bodies
+  cover levels `0..=root_level`; relief must fit the root set (validated at construction).
 - **`cp-universe`** – `SystemDef`/`BodyDef` (edge, `root_level`, `grid_offset`, sea level, generator)
   from TOML; analytic ephemeris `body_frame(body, t)`; gravity potential blending cube → sphere
   (port of the prototype's `src/physics/mod.rs`); procedural star catalogue in galaxy coordinates.
-- **`cp-stream`** – one chunk cache per grid with two residency sets: **render** (LOD selection) and
-  **simulation** (level-0 boxes around registered anchors: players, dynamic constructs, sites with
-  voxel needs). Simulation reads are blocking and deterministic (generate on miss in class
-  `Critical`); the frame thread never blocks. LOD metric: level `L` is acceptable when
-  `cell_size · focal_px / distance_to_chunk_box ≤ τ`, `τ = 6 px` at 1080p / 60° vertical FOV, scaled
-  by the `lod_bias` governor; 15 % hysteresis; a parent stays until its children and their walls are
-  ready; children of one parent share a priority key; Empty/Opaque children count as ready at once;
-  nodes occluded by the body's conservative core box are not refined. Budgets on a 41 km body:
-  ≤ 5,500 resident and ≤ 1,400 in-frustum chunks. Dithered cross-fade 250 ms with a per-frame
-  rotating pattern (parent uses the complement); shadow passes switch without dither. Mesh cache:
-  levels ≥ 3 in pack files (cp-save pack store, LRU, default 1 GiB), key = hash(GeneratorIdentity,
-  GridId, LodKey, content_hash, MESH_FORMAT_VERSION, MESHER_VERSION, apron revision of the chunk and
-  its six neighbours); levels 0–2 are always rebuilt.
+- **`cp-stream`** (E3; binding specification in `STREAMING.md`) – two independent residency sets
+  over any number of grids: **render** (`Streamer`: LOD selection and the chunks the renderer
+  holds) and **simulation** (`SimResidency`: level-0 boxes around registered anchors: players,
+  dynamic constructs, sites with voxel needs). Per grid an octree of nodes; entries in one shared
+  class cache (≤ 2^20), one 256 MiB memory mesh cache and the disk mesh cache. The frame thread never
+  blocks and never evaluates a generator field: it plans with O(1) declared shapes and job results.
+  - **Views:** Primary (the player camera, one per frame), Omni (other cameras that need every
+    direction) and Frustum (telescope, map camera: refine only inside their frustum), each with its
+    own focal length `f_v = min(H_v, 1080) / 2 / tan(fov_y / 2)` (capped at 1,080 px).
+  - **Metric:** level `L` is acceptable when `2^L · f_v · σ / (τ · b · d) ≤ 1`, `τ = 6 px`, `d` the
+    distance from the eye or from the eye plus 0.5 s of velocity (at most 2 km) to the chunk box,
+    `b` the `lod_bias` (governor and pressure, `[1.0, 1.5]`), `σ = 1.5` in the cube-edge silhouette
+    band and on skyline nodes below 5 km altitude; 15 % hysteresis; the level-0/1 split stays
+    ≥ 240 m at any bias (level-1 floor). Nodes occluded by the body's core box (shrunk around
+    edits) are not refined.
+  - **Budgets:** hard caps over all grids, ≤ 5,500 resident and ≤ 1,400 in-frustum chunks, by
+    priority-ordered admission: new splits only below 80 %, forced merges above 100 %.
+  - **Transitions:** GPU-timed dithered fades (250 ms; 66 ms when lagging; instant in Settle mode
+    and TAA-cut frames); a transition waits for its children and for every chunk whose walls it
+    switches on. Empty children count as ready at once. Opaque children are meshed; a walls-only
+    (dormant) chunk is resident only while one of its walls is drawn. Shadow passes switch without
+    dither (a member is in the shadow map iff it keeps threshold 8).
+  - **Walls:** the exact wall rule of `STREAMING.md` §5.3 in every frame.
+  - **Production:** an own priority queue drained by pump jobs (§4.2); family jobs build the eight
+    children of a split from one fill; edits are applied as atomic groups (all meshes of one edit
+    receipt become visible in the same frame).
+  - **Disk mesh cache:** levels ≥ 3 in cp-save pack files (LRU by pack, default 1 GiB) under a
+    64-byte key stored and compared verbatim: `GeneratorIdentity::stable_hash`, a persistent grid
+    salt (hash of the body key), `LodKey`, content hash, `MESH_FORMAT_VERSION`, `MESHER_VERSION`,
+    `APRON_STAMP_VERSION`, `MESH_CODEC_VERSION` and the `apron_stamp` of the chunk; levels 0–2 are
+    always rebuilt.
+  - **Simulation reads** never go through cp-stream: a read that misses generates on the reading
+    thread at once (cp-voxel's single-flight cache); cp-stream prefetches anchor boxes in
+    `Streaming` jobs, pins them, and the simulation counts its own blocking reads per thread.
 - **`cp-physics`** – binding specification in `PHYSIK.md`. In short: one physics scene per SOI body
   (its rotating frame) plus a system scene; contacts only from admissible surface features of the
   voxel geometry (no seam catching); TGS-Soft solver with 4 substeps at 240 Hz; mechanisms (bearings,
   pistons, elevators, trains, routes) are prescribed integer motion owned by sites, never stiff
   constraints; exact integer mass sums; stages (Active, FreeFlight, Asleep, Passenger, Rails,
-  Prescribed, Anchored, Frozen) so that cost follows what moves and touches; Minecraft-parity
-  characters with roll-over at cube edges; no block damage. Coupled to sites through tick-boundary
+  Prescribed, Anchored, Frozen) so that cost follows what moves and touches; kinematic
+  characters from data-driven definitions, with mantling and a crest roll at cube edges; no block damage. Coupled to sites through tick-boundary
   messages and the `MotionBoard`; not partitioned by site.
-- **`cp-sim`** – command queue in, events out; fixed 60 Hz tick. Character dimensions, eye height,
-  step-up height, reach and movement constants are data in the content pack (`player.toml`), never
-  code constants, so the player-to-block scale can be tuned without touching code (voxels stay 1 m). **Site** = one grid. Sites interact
+- **`cp-sim`** – command queue in, events out; fixed 60 Hz tick. Character dimensions, eye heights,
+  step-up and mantle heights, reach, movement, feel, edge and fall constants are data in the content
+  pack (`player.toml` for the player, one file with the same keys per animal species; tables `body`,
+  `abilities`, `load`, `reach`, `feel`, `move`, `jump`, `lope`, `guard`, `mantle`, `hang`, `climb`,
+  `swim`, `air`, `wind`, `edge`, `fall`, `float`, `riding`, `coupling`, `view`), never
+  code constants, so the player-to-block scale can be tuned without touching code (voxels stay 1 m).
+  cp-sim sends each character's kit (worn gear and carried mass, assist, traction floor, swim factor,
+  ability bits) with its commands. **Site** = one grid. Sites interact
   only through messages stamped with an arrival tick ≥ send tick + 1, applied at tick boundaries
   ordered by (arrival tick, source site, sequence), so sites may run in parallel. Machine ids are
   site-local; `EntityId`s of constructs, characters and items are save-wide (lowest free slot first).
@@ -560,7 +666,13 @@ whose speed scales with altitude. Scenes are deterministic camera scripts.
   `cubeplanet:missing` and keep their original key. Stored per grid: level-0 overrides, pyramid
   levels (rebuildable), stamps. Named sections let cp-sim and cp-universe serialise themselves into
   the same commit. Mapped files are never truncated or replaced in place. Also provides the generic
-  pack store used by the mesh cache.
+  pack store used by the mesh cache (E3, `STREAMING.md` §7.9): records (key ≤ 64 B compared
+  verbatim, value ≤ 4 MiB, FNV-1a per record) appended to pack files of 64 MiB that a sealed index
+  closes and that are never rewritten; newest record wins; budget eviction deletes whole packs,
+  oldest generation first, and hits in old packs are refreshed into the current one; one writer per
+  directory (`LOCK` through `File::try_lock`, a second opener gets `Locked` and reads only); corrupt
+  records are misses, never panics; positioned reads and writes, no memory mapping; equal put
+  sequences give byte-identical files.
 
 ---
 
@@ -590,7 +702,10 @@ Formats: HDR scene colour and TAA history `Rgba16Float`; `Rg11b10Ufloat` only fo
 intermediates without alpha (bloom, half-resolution reflections). Light clipmap `Rgba8Unorm` (the
 only 8-bit format guaranteed writable from compute); noise volumes generated on the CPU and uploaded;
 froxels `Rgba16Float`, ping-pong for temporal accumulation; macro height maps `R16Unorm` (fallback
-`R32Float`). GTAO, contact shadows and SSR only below 240 m where no LOD fade occurs.
+`R32Float`). GTAO, contact shadows and SSR only below 240 m where no LOD fade occurs; the LOD
+level-1 floor (§6 cp-stream) guarantees this at every bias. The TAA cut distance is a frame input
+(cp-app passes `max(50 m, 0.1 · altitude)`). Until E5, a space factor fades sky, clouds and fog out
+above the atmosphere (interim orbit lighting).
 
 **VRAM plan** (limit 3 GB): render targets ≤ 400 MB, quad pool 128 MiB, macro maps ≤ 300 MB (only
 mips ≤ 512² for bodies other than the current one), clipmaps ≤ 100 MB, block textures ≤ 50 MB,
@@ -601,7 +716,7 @@ rest ≤ 250 MB.
 | Distance | Representation |
 |---|---|
 | 0–300 m | exact blocks, full textures, light clipmap, detail vegetation |
-| to the horizon | levels 1 … root_level of the same octree (far cells are 3–6 px); generated far surfaces tinted from macro maps, authored quads keep their material colour |
+| to the horizon | levels 1 … root_level of the same octree (far cells are at most 6 px, at most 4 px on silhouette and skyline nodes); generated far surfaces tinted from macro maps, authored quads keep their material colour |
 | another body in the sky | its own octree, coarsest levels only (at least 16 cells across), own atmosphere, phases, eclipses |
 | body below 2 px | emissive point with correct brightness |
 | other stars | points from the star catalogue at their real positions |
@@ -619,16 +734,42 @@ buildings until a ray-traced tier exists.
 | E1 | voxel core, overrides + pyramid, snapshots, greedy mesher, test generators | mesh equals naive reference (regular and walls); structure set (pillar, one-thick wall, beam, hollow cube, tree) keeps a connected representation at levels 1–3; ≤ 0.2 ms meshing per chunk |
 | P1 | physics core, headless, after E1 and in parallel with E2–E7 (`PHYSIK.md`): step 0 physics-facing cp-voxel API, `cp-physics`, `BlockPhysics` tables, gravity potential port, exact mass, collision caches, broad- and narrowphase, CCD, TGS-Soft, islands, sleep, free flight, passengers, determinism harness, `cpe physics-lab`, `cpe bench-physics` | physics tests 1–10; budgets B3, B4, B5; gate after two weeks: tests 1, 2, 4, 5 and B3 pass, otherwise the narrowphase switches to per-cell feature SAT under the same admissibility rule |
 | E2 | renderer core: GPU-driven voxel pipeline (paths A and B), G-buffer, simple sun/sky lighting, debug views, timings, `cpe run/shot/bench` | test world of ≥ 4,000 chunks; headless PNG; identical images via path A, path B and direct draws; calibration bench: G-buffer ≤ 2.0 ms at 1.0 M visible triangles, cull ≤ 0.1 ms, ns per indirect draw reported |
-| E3 | streaming + LOD | seamless flight block → orbit on a 41 km cube; chunk budgets of §6; ≥ 1,500 chunks/s throughput; no LOD lag at 321 m/s; silhouette deviation at LOD borders measured |
+| E3 | streaming + LOD (`STREAMING.md`) | gates A1–A20 (below the table) |
 | E4 | universe | see moon and planets from the surface, fly there without loading; zoom to galaxy; `Conic`, SOI table, atmosphere density and r_K tested |
 | E5 | light + atmosphere | golden images noon/dusk/night/cave/orbit; passes within §7 |
 | E6 | terrain 2.0 | repetition test and landmark spacing test pass |
 | E7 | clouds, water, volumetrics, reflections, fluid channel | golden images coast/waterfall/storm sky/planet from orbit |
-| E8 | sim core (commands, tick, sites, messages), characters and items from `cp-physics`, riding on prescribed test platforms, edits with receipts to physics, saves incl. the physics section | walk, dig, build on all six faces; physics tests 11–13; B6; state hash identical across save/resume; save survives restart and crash |
+| E8 | sim core (commands, tick, sites, messages), characters and items from `cp-physics`, riding on prescribed test platforms, edits with receipts to physics, saves incl. the physics section | walk, dig, build on all six faces; physics tests 11–13 and 25–27; B6 and B7; state hash identical across save/resume; save survives restart and crash |
 | E9 | weather + detail vegetation | snowstorm and rain scenes within budget |
-| P2 | contraptions, ground and water vehicles (before game step "first loop"): `MotionBoard`, `swept_clear`, assembly, docking, splits, passive joints, wheels, buoyancy, drag panels, build report | physics tests 14–19; B1 without routes; B2 |
+| P2 | contraptions, ground and water vehicles (before game step "first loop"): `MotionBoard`, `swept_clear`, assembly, docking, splits, passive joints, wheels, buoyancy, drag panels, build report | physics tests 14–19 and 29; B1 without routes; B2 |
 | P3 | trains, flight, routes (before "steam and electricity"): train consists, lifting parts, propellers, balloons, routes, weather wind and tornado field | physics tests 20–21; B1 with routes |
-| P4 | space (before "spaceflight"): rails, timer wheel, SOI changes, system scene, rockets, stations, floating movement, docking in orbit | physics tests 22–23; B5 complete; B6 descent counter = 0 |
+| P4 | space (before "spaceflight"): rails, timer wheel, SOI changes, system scene, rockets, stations, floating movement, docking in orbit | physics tests 22–23 and 28; B5 complete; B6 descent counter = 0 |
+
+**E3 gates** (`STREAMING.md` §9 has methods and exact thresholds; release builds on the baseline,
+1080p, path A unless stated, no other build running): **A1 seamless** – along the flight block →
+orbit → block on the 41 km cube no crack pixel in the holes probe, no background enclosed by
+geometry, `validate()` in every frame; **A2 chunk budgets** – ≤ 5,500 resident and ≤ 1,400
+in-frustum chunks in every frame, budget-limited in ≤ 2 % of frames, no sink refusal, bias ≤ 1.2 in
+≥ 90 % of frames; **A3 throughput** – non-empty chunks accepted per second, mean ≥ 1,500 over
+saturated windows and every window ≥ 1,200; **A4 no LOD lag at 321 m/s** – lag share P99 ≤ 1 % and
+max ≤ 3 %, `e_eye` ≤ 1.5, refine latency P99 ≤ 250 ms and max ≤ 500 ms, fast fades ≤ 2 %, no instant
+switch; **A5 frame time while streaming** – P99 < 16.6 ms, no frame > 20 ms; **A6 frame-thread CPU**
+– selection P99 ≤ 0.5 ms, apply + flush + item writes P99 ≤ 0.8 ms, CPU frame P99 ≤ 4 ms; **A7
+visibility GPU** – cull + Hi-Z + late cull P99 ≤ 0.25 ms, G-buffer P99 reported against §7;
+**A8 Hi-Z** – images with and without it within 0.005 % of pixels, culled items have no fragment in
+front of the final depth, default decided by GPU P95; **A9 exact fades** – every dither threshold
+owned by exactly one family member; **A10 silhouette deviation** – skyline step P95 ≤ 0.5 and max
+≤ 1.0 coarse cell, the analytic generator within ±0.5 px, bias probe P95 ≤ 6 px and max ≤ 12 px;
+**A11 edits** – every receipt's meshes visible in one frame, at most 2 frames late; **A12
+generator** – the cube generator tests including timing; **A13 precision and six faces** – a lattice
+offset of 21,845 renders like the origin, temporally stable over a cube edge, every face like the
+rotated `+Y` reference; **A14 disk mesh cache** – ≥ 90 % disk hits on a second run, entries
+byte-equal to fresh builds, ≤ 1 GiB plus one pack; **A15 simulation residency** – an anchor of
+≤ 2,048 chunks pinned within 2 s, then no generation in the reader; **A16 determinism** – identical
+route shots and sink command logs, incremental cut = full walk; **A17 budget forecast** – desired
+drawn leaves ≤ 4,400 and in-frustum ≤ 1,120 on Home; **A18 E2 unchanged** – E2 images within
+0.05 %, calibration bench as E2; **A19 memory** – VRAM < 3 GB, quad pool peak ≤ 60 %; **A20
+beauty** – the beauty review below, with A1–A19 still passing after every fix.
 
 **Beauty review.** Every milestone that changes what is rendered (E2 onwards) ends with a beauty
 review before acceptance: a fixed showcase set of shots (same cameras, sun positions and sizes each
@@ -703,3 +844,53 @@ VRAM < 3 GB.
 - v2 Owner confirmed 1 m world blocks (finer world grids multiply per-block costs on planet scales).
   Fine detail comes from shapes (slabs, stairs, slopes), the model path and later "Feinbau": a single
   block carved into 8×8×8 sub-cells, stored per block as entity data, rendered through the model path.
+- v4 2026-11-28 Streaming and LOD (`STREAMING.md`, decisions D1–D30 there), synthesised from three
+  independent designs (base "zukunft"):
+  - Fades are GPU-timed integer ramps on the 16 dither thresholds: exact partition in integers, two
+    CPU writes per member per transition (per-frame coverage writes, CPU-driven nested bands and
+    float complement pairs rejected). No nested fades; 66 ms fast fades when lagging; instant
+    switches only in Settle mode or a TAA-cut frame (D2, D5).
+  - τ = 6 px on every quality tier plus the 240 m level-1 floor (D3).
+  - Family fill through a cp-voxel API with exact overlays: 2.24× fewer column evaluations and atomic
+    family results (D4).
+  - Exact wall masks; opaque and fluid wall ranges always uploaded, cutout walls never. Walls-only
+    chunks are resident only while a wall is drawn; readiness includes every chunk whose walls a
+    transition switches on ("Opaque children count as ready at once" left holes) (D6, D7).
+  - Never-split rules: core box, buried with a 32-cell shell and override check, core occlusion with
+    an edit-shrunk occluder (D8).
+  - Views Primary, Omni and Frustum with their own focal length; LOD independent of the view
+    direction for Primary and Omni unless a cap binds (the prototype's grazing factor rejected);
+    cube-edge silhouette band and skyline gains (D9, D10).
+  - Hard caps by priority-ordered admission (splits below 80 %, forced merges above 100 %, slow
+    pressure levers); an incremental walk with odometer and slack, checked against a full walk
+    (D11, D12).
+  - cp-stream owns its priorities: the K most urgent requests per frame, `bulk_limit + 2` Streaming
+    pump tokens; housekeeping on a dedicated thread; simulation prefetch in Streaming key 0 with
+    pins and thread-local read counts (D13–D15).
+  - Disk mesh cache: a 64-byte verbatim key; a std-only pack store with positioned reads, a LOCK
+    file and FNV-1a records in a per-user cache directory (hashed keys, memmap2 and a cache inside
+    the repository rejected); the `ChunkMesh` codec lives in cp-mesh (D16, D17).
+  - Cube test generator: its own 3D channels at the reference-surface point, clamped columns, land
+    bridge, no settling, its own tree placer: watertight and bit-continuous at edges by
+    construction; relief scaled by body size and validated against the root set; far canopy and
+    per-face ground maps (D18–D20).
+  - Up mode per item with an integer per-cell owner near edges; integer fragment bases (D21, D22).
+  - Hi-Z history per item index; the default decided by measurement (gate A8); paths B and direct
+    without occlusion (D23).
+  - Setters instead of new struct fields, so that E4 and P1 build in parallel (D24); cp-core stays
+    unchanged in E3 (D29).
+  - Deterministic mode with a fixed 4-frame result latency for reproducible shots and probes; the
+    probes validate themselves (holes view and background flood fill, the pop probe on the analytic
+    `cube_flat`, the bias probe) (D25, D26).
+  - No GPU grace period: chunks that keep pool space count as resident (D27).
+  - Eight work packages with disjoint files (D28); the E2 scenes keep the static planner, protected
+    by gate A18 (D30).
+- v5 2026-11-28 Player character redesigned (owner's request: not a Minecraft copy), synthesised from
+  four independent designs and checked adversarially: the 20 Hz Java locomotion phases of the v3
+  entry and PHYSIK's 0.6 × 1.8 m box are retired. A 0.5 × 1.70 m body with crouch and prone; a 60 Hz
+  SI target-velocity controller whose feel factors follow each body's face gravity; a 0.5 m jump with
+  mantling, lowering, hanging and vaulting instead of a 1-block hop; a one-tick crest roll with a
+  position-driven lean at cube edges; guarded air flips and a wall stop; impact-speed fall bands
+  measured at contact; an absolute look that carries its frame; `CharacterDef`s in the registry and
+  the content hash; all numbers in `player.toml` (`PHYSIK.md` v4). Porting `src/physics/player.rs`
+  is dropped.

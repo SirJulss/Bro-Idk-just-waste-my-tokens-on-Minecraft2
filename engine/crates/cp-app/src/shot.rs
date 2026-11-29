@@ -7,6 +7,12 @@
 //! flies the 0.8 s before its time at 30 frames per second, so that two shots 1/30 s apart are
 //! consecutive frames of one flight), path A's counters arrive a frame late. The last frame is
 //! read back from an sRGB target and written with the PNG `sRGB` chunk.
+//!
+//! The cube scene streams its world instead ([`replay`], docs/STREAMING.md §8.6): a showcase
+//! camera settles and renders 32 frames of temporal anti-aliasing; a route time replays 8 s of
+//! the route deterministically.
+
+pub mod replay;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -35,7 +41,7 @@ const WARM_UP_FRAMES: usize = 2 * cp_render::voxel::JITTER_PHASES as usize;
 
 /// Frames drawn before the one that is saved by a camera on the flight path, at
 /// [`FLIGHT_FRAME_RATE`]: the history of temporal anti-aliasing is then the flight's own.
-const FLIGHT_HISTORY_FRAMES: usize = 24;
+pub const FLIGHT_HISTORY_FRAMES: usize = 24;
 
 /// Frame rate of the flight history (frames per second); the beauty review's motion pairs are
 /// 1/30 s apart.
@@ -116,6 +122,9 @@ impl ShotCamera {
 /// # Errors
 /// A [`Failure`] for an unknown camera, a GPU problem, or a file that cannot be written.
 pub fn run(args: &ShotArgs) -> Result<ShotInfo, Failure> {
+    if args.scene == SceneName::Cube {
+        return replay::run(args);
+    }
     let engine = Engine::new()?;
     let gpu = open_headless()?;
     let config = renderer_config(&gpu, SHOT_FORMAT);
@@ -124,6 +133,9 @@ pub fn run(args: &ShotArgs) -> Result<ShotInfo, Failure> {
         renderer
             .set_draw_mode(mode)
             .map_err(|error| Failure::new(error.to_string()))?;
+    }
+    if let Some(on) = args.hiz {
+        renderer.set_hiz(on);
     }
     renderer
         .debug_view_mut()
@@ -273,5 +285,9 @@ fn load(
                 format!("calibration `{}`: {}", sub.name, sub.description),
             ))
         }
+        // The cube scene streams its world: `run` hands it to `replay` before loading.
+        SceneName::Cube => Err(Failure::new(
+            "the cube scene is shot by `shot::replay`, not loaded as a stage",
+        )),
     }
 }

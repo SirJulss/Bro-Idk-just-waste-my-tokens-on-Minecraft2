@@ -16,11 +16,12 @@
 @group(0) @binding(2) var normal_texture: texture_2d<f32>;
 @group(0) @binding(3) var material_texture: texture_2d<f32>;
 @group(0) @binding(4) var depth_texture: texture_depth_2d;
-// The ground map (cp_render::voxel::GroundMap), its relief and their sampler, from the texture
-// group of the G-buffer pass.
-@group(1) @binding(2) var ground_map: texture_2d<f32>;
+// The ground map (cp_render::voxel::GroundMap, layer 0), its relief and their sampler, from the
+// texture group of the G-buffer pass. With face ground maps (frame.mode.w = 1) the pass draws
+// no patterns of the land and no relief: it cannot tell the face of a pixel.
+@group(1) @binding(2) var ground_map: texture_2d_array<f32>;
 @group(1) @binding(3) var ground_sampler: sampler;
-@group(1) @binding(4) var relief_map: texture_2d<f32>;
+@group(1) @binding(4) var relief_map: texture_2d_array<f32>;
 
 const PI: f32 = 3.14159265358979;
 
@@ -176,6 +177,18 @@ const CROWN_DEPTH: f32 = 5.0;
 const CROWN_SKY_MIN: f32 = 0.38;
 const CROWN_SUN_MIN: f32 = 0.42;
 const CROWN_UNDERSIDE: f32 = 0.6;
+// Leaves of a cube body turn from crown shading to canopy shading between these metres per
+// pixel across the view (about 330 to 750 m away at 1080p). The crown heuristics are made for
+// cells of 1 m: on the 4 to 16 m leaf blocks of the coarse levels every probe of
+// crown_openness lands on the block itself and the sun's march finds the block as leaves, so a
+// far forest got a third to a fifth of the light of the meadow beside it and read as slate
+// plates (beauty review E3, round 5). A far canopy is lit like far ground: mostly open, its
+// sides tilted towards up, no screen-space creases, and occluders of the sun only count above
+// COARSE_LIFT_PIXELS pixels' worth of metres.
+const FAR_LEAF: vec2<f32> = vec2<f32>(0.35, 0.8);
+// The openness of a far canopy within its crowns (see crown_openness): the mean of a near
+// crown seen from above, so that a forest keeps its tone from near to far.
+const FAR_LEAF_OPEN: f32 = 0.7;
 // How much of the sun's diffuse light a fully glossy surface (water) keeps in a screen-space
 // shadow (see the direct light in fs_lighting).
 const GLOSSY_SHADOW_FLOOR: f32 = 0.75;
@@ -245,18 +258,306 @@ fn sky(direction: vec3<f32>, with_sun: bool) -> vec3<f32> {
     let horizon = horizon_color(direction);
     var color = mix(horizon, frame.sky_zenith.rgb * rayleigh, above);
     color += frame.sun_color.rgb * (0.06 * pow(max(mu, 0.0), 8.0) * (1.0 - 0.7 * above));
-    let below = clamp(-height * 3.0, 0.0, 1.0);
-    color = mix(color, frame.ground.rgb * 0.6 + horizon * 0.25, below);
+    if cube_body() {
+        // On a cube there is no ground below the horizon past an edge, only more air: the
+        // horizon band goes on, with the tint of the fog (fog_color), so that fogged land and
+        // the air behind its silhouette meet in one colour, and a little darker towards the
+        // nadir (beauty review E3, round 1: the ground colour drew a khaki wall behind every
+        // edge and corner).
+        let tint = mix(vec3<f32>(1.0), FOG_TINT, smoothstep(0.0, 0.03, -height));
+        color *= tint;
+        // Below the first two degrees the gradient of the sky goes on towards a deeper blue,
+        // as it does above the band: the band alone drew one flat milk wall behind every edge
+        // and corner, two thirds of an image from 1 km above a corner (beauty review E3,
+        // round 3). The band next to the horizon stays, so that fogged land and the air
+        // behind its silhouette still meet in one colour.
+        let below = 1.0 - exp(-max(-height - 0.03, 0.0) / SKY_BELOW_BAND);
+        color = mix(color, frame.sky_zenith.rgb * (rayleigh * SKY_BELOW_ZENITH), SKY_BELOW_SHARE * below);
+    } else {
+        let below = clamp(-height * 3.0, 0.0, 1.0);
+        color = mix(color, frame.ground.rgb * 0.6 + horizon * 0.25, below);
+    }
+    // Above the atmosphere the sky fades to black; the sun disc stays.
+    color *= air();
     if with_sun {
         color += sun_light(direction);
     }
     return color;
 }
 
+// The sky of a cube body below the horizon (see sky): the sine of the depression over which
+// it turns towards the zenith's colour, how much of the zenith's brightness that colour has,
+// and how far it turns.
+// (Beauty review E3, round 5: with a band of 0.25 and a share of 0.55 the air behind an edge or
+// a corner was still a pale lavender wall; ten degrees below the horizon the sky is now about
+// two thirds of the way to the zenith's blue.)
+const SKY_BELOW_BAND: f32 = 0.12;
+const SKY_BELOW_ZENITH: f32 = 0.75;
+const SKY_BELOW_SHARE: f32 = 0.85;
+// On a cube body the fog takes the sky's own colour in its direction from these sines of the
+// depression on (see fog_color).
+const FOG_BELOW: vec2<f32> = vec2<f32>(0.03, 0.06);
+// The fog hides at most this share of a place on another face of a cube body than the
+// camera's (until E5's atmosphere colours the long ways through the air): the faces beyond an
+// edge or a corner were silhouettes of one pale colour (beauty review E3, round 5). The limit
+// sets in between these cosines of the angle between the place's up and the camera's.
+const FOG_OTHER_FACE_MAX: f32 = 0.65;
+const FOG_OTHER_FACE: vec2<f32> = vec2<f32>(0.5, 0.9);
+
+// The tint of the fog against the sky at the horizon: a little bluer.
+const FOG_TINT: vec3<f32> = vec3<f32>(0.94, 0.98, 1.04);
+
+// Whether the camera's frame is the body frame of a cube body (frame.body,
+// VoxelRenderer::set_cube_body): heights are then cube altitudes.
+fn cube_body() -> bool {
+    return frame.body.w > 0.0;
+}
+
+// The cube altitude above the sea (m) of the render-space point `position` on a cube body:
+// the largest coordinate of its body position less the sea level's distance from the centre.
+fn cube_altitude(position: vec3<f32>) -> f32 {
+    let q = abs(frame.body.xyz + position);
+    return max(q.x, max(q.y, q.z)) - frame.body.w;
+}
+
+// The cube normal (the up direction of the owner face) at the render-space point `position`.
+fn cube_up(position: vec3<f32>) -> vec3<f32> {
+    let q = frame.body.xyz + position;
+    let a = abs(q);
+    if a.x >= a.y && a.x >= a.z {
+        return vec3<f32>(sign(q.x), 0.0, 0.0);
+    }
+    if a.y >= a.z {
+        return vec3<f32>(0.0, sign(q.y), 0.0);
+    }
+    return vec3<f32>(0.0, 0.0, sign(q.z));
+}
+
+// Occluders of the sun count for a wall quad of a streamed chunk only this many pixels'
+// worth of metres above it.
+const WALL_LIFT_PIXELS: f32 = 16.0;
+// The body colour of the sea of a cube body against the water material's.
+const SEA_BODY: vec3<f32> = vec3<f32>(0.55, 0.68, 0.78);
+// Number of pieces of a ray over which CUBE_AIR integrates the air of a cube body.
+const CUBE_AIR_STEPS: u32 = 4u;
+// No point counts as lower than this below the sea (m): the sea floor is not in denser air.
+const CUBE_AIR_FLOOR: f32 = -64.0;
+
+// The integral of e^(-falloff * altitude) along the ray from the camera to the render-space
+// point `position`, `distance` metres away, on a cube body (metres of air at sea-level
+// density): the cube altitude is taken at the ends of CUBE_AIR_STEPS equal pieces and runs
+// evenly inside each (exact above one face, where it equals the plane's formula; across an
+// edge the altitude is a convex function of the way, which the pieces follow).
+fn cube_air(position: vec3<f32>, distance: f32, falloff: f32) -> f32 {
+    var a = falloff * max(cube_altitude(vec3<f32>(0.0)), CUBE_AIR_FLOOR);
+    var sum = 0.0;
+    for (var i = 1u; i <= CUBE_AIR_STEPS; i += 1u) {
+        let t = f32(i) / f32(CUBE_AIR_STEPS);
+        let b = falloff * max(cube_altitude(position * t), CUBE_AIR_FLOOR);
+        let rise = b - a;
+        // The mean of e^(-falloff * altitude) over the piece.
+        var mean = exp(-a) * (1.0 - 0.5 * rise);
+        if abs(rise) > 1e-3 {
+            mean = (exp(-a) - exp(-b)) / rise;
+        }
+        sum += mean;
+        a = b;
+    }
+    return distance * sum / f32(CUBE_AIR_STEPS);
+}
+
+// The up direction of the air around the body point `q` (body frame, any length): the owner
+// face's normal over the inner part of a face, turning evenly into the neighbour's towards an
+// edge (the eighth power of the coordinates' ratio: half and half on the edge's bisector).
+// With the owner face alone ([`cube_up`]) the light of the thin air jumped where a ray's
+// nearest point crossed the bisector between a lit and a shaded face: a seam down the limb
+// glow above a corner seen from orbit (beauty review E3, round 2).
+fn cube_up_smooth(q: vec3<f32>) -> vec3<f32> {
+    let a = abs(q);
+    let most = max(max(a.x, max(a.y, a.z)), 1e-6);
+    let r = a / most;
+    let r2 = r * r;
+    let r4 = r2 * r2;
+    return normalize(sign(q) * (r4 * r4));
+}
+
+// `v` turned by the rotation that takes the unit vector `from` to the unit vector `to` (about
+// the axis at right angles to both; `v` itself when they agree or oppose each other).
+fn turned(v: vec3<f32>, from_dir: vec3<f32>, to_dir: vec3<f32>) -> vec3<f32> {
+    let axis = cross(from_dir, to_dir);
+    let s = length(axis);
+    if s < 1e-4 {
+        return v;
+    }
+    let k = axis / s;
+    let c = dot(from_dir, to_dir);
+    return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0 - c));
+}
+
+// Ripples of the sea of a cube body (an interim until E7's water): the tilt of the surface
+// normal along the two axes of the face plane at the body point `q` (m), from two octaves of
+// crossing wave trains around 7 m and 2.3 m long with slopes of 0.035 and 0.03. A train fades
+// out where a pixel covers more than a quarter of its wavelength along it, or the camera
+// travels that far per frame (see ripple_train).
+// Without them the sea was a perfect mirror: every cloud stood razor-sharp in the water down
+// to 20 degrees below the horizon (beauty review E3, round 2).
+// The sea at a grazing view (see fs_lighting): the cosine of the view against the surface
+// between which the ripples fade, how much of them fades, and the largest tilt along the
+// view of the smear.
+const SEA_GRAZING: vec2<f32> = vec2<f32>(0.1, 0.35);
+const SEA_GRAZING_CALM: f32 = 0.8;
+const SEA_SMEAR: f32 = 0.025;
+// Mirrored clouds of a cube body's sea (see fs_lighting): the sine of the mirrored ray's
+// elevation over its face between which they appear, and the cosine between the face's up
+// and the camera's.
+const MIRROR_CLOUD_RISE: vec2<f32> = vec2<f32>(0.05, 0.17);
+const MIRROR_CLOUD_FACE: vec2<f32> = vec2<f32>(0.75, 0.9);
+const RIPPLE_LENGTHS: vec2<f32> = vec2<f32>(7.0, 2.3);
+const RIPPLE_SLOPES: vec2<f32> = vec2<f32>(0.035, 0.03);
+// Wave trains per octave of ripple_tilt, the golden angle between their directions (radians)
+// and the root-mean-square slope of all of them together (for the gloss of the mirror).
+const RIPPLE_TRAINS: u32 = 7u;
+const RIPPLE_TURN: f32 = 2.39996323;
+const RIPPLE_RMS: f32 = 0.046;
+
+// The distance the camera moved since the last accumulated frame (m), 0 without temporal
+// anti-aliasing.
+fn camera_travel() -> f32 {
+    return max(frame.anchor.w - 1.0, 0.0);
+}
+
+// One wave train of ripple_tilt: its tilt along its direction `d`, faded out where a pixel
+// covers more than a quarter of its wavelength along `d`. A pixel is `across` metres wide
+// across the view and `across / facing` metres long along it (`along`: the unit view
+// direction in the plane), so a train that runs along a grazing view fades long before one
+// that runs across it. With one footprint for all, the trains along the view aliased into an
+// egg-carton lattice that crawled with the camera (beauty review E3, round 3).
+// A train also fades where the camera travels more than a quarter of its wavelength per
+// frame: the accumulated frames then no longer show the same waves and the image of the sea
+// boiled (at 321 m/s the camera moves 5 m per frame, most of a 7 m wave; beauty review E3,
+// round 4). What is left there is the glossy mirror.
+fn ripple_train(
+    p: vec2<f32>,
+    d: vec2<f32>,
+    wavelength: f32,
+    phase: f32,
+    across: f32,
+    facing: f32,
+    along: vec2<f32>,
+) -> vec2<f32> {
+    let footprint = across * mix(1.0, 1.0 / facing, abs(dot(d, along)));
+    let keep = (1.0 - smoothstep(0.125 * wavelength, 0.25 * wavelength, footprint))
+        * (1.0 - smoothstep(0.125 * wavelength, 0.25 * wavelength, camera_travel()));
+    return d * (cos(6.2831853 / wavelength * dot(p, d) + phase) * keep);
+}
+
+// Seven wave trains per octave, their directions a golden angle apart, their lengths spread
+// between 0.6 and 1.6 times the octave's and their phases unrelated; each carries 1/sqrt(7)
+// of the octave's slope. Three equal trains per octave interfered into a hexagonal lattice
+// that cut the mirrored clouds into a honeycomb of white and blue cells (beauty review E3,
+// round 4).
+fn ripple_tilt(p: vec2<f32>, across: f32, facing: f32, along: vec2<f32>) -> vec2<f32> {
+    var tilt = vec2<f32>(0.0);
+    for (var octave = 0u; octave < 2u; octave += 1u) {
+        let wavelength = select(RIPPLE_LENGTHS.x, RIPPLE_LENGTHS.y, octave == 1u);
+        let slope = select(RIPPLE_SLOPES.x, RIPPLE_SLOPES.y, octave == 1u);
+        if across > 0.4 * wavelength || camera_travel() > 0.4 * wavelength {
+            continue;
+        }
+        var wave = vec2<f32>(0.0);
+        for (var train = 0u; train < RIPPLE_TRAINS; train += 1u) {
+            let k = f32(train) + 0.37 * f32(octave);
+            let angle = RIPPLE_TURN * k;
+            let d = vec2<f32>(cos(angle), sin(angle));
+            let stretch = 0.6 + fract(0.618034 * k + 0.25);
+            let phase = 6.2831853 * fract(0.754878 * k + 0.31 * f32(octave));
+            wave += ripple_train(p, d, wavelength * stretch, phase, across, facing, along);
+        }
+        tilt += wave * (slope * 0.37796447);
+    }
+    return tilt;
+}
+
+
+// The thin air of a cube body, which shows from high up and from orbit (an interim until E5's
+// atmosphere; beauty review E3, round 1: from orbit the body was a saturated slab on black,
+// with nothing between near and far): density at the sea (1/m), scale height (m), and the
+// glow along the limb, which falls off over LIMB_SCALE metres from the body's hull.
+const THIN_AIR_DENSITY: f32 = 1.2e-5;
+const THIN_AIR_HEIGHT: f32 = 8000.0;
+const LIMB_GLOW: f32 = 0.7;
+const LIMB_SCALE: f32 = 1100.0;
+// The share of the day side's light that the air above a face turned away from the sun keeps.
+// With 0.3 the limb glowed all around the body like a lamp (beauty review E3, round 5).
+const NIGHT_SIDE: f32 = 0.05;
+// Steps of the search for the lowest point of a view ray above the hull (limb_glow).
+const LIMB_STEPS: u32 = 20u;
+// The clear sky at the horizon by day (cp-app's daylight model), the colour of the thin air
+// seen from space.
+const THIN_AIR_COLOR: vec3<f32> = vec3<f32>(0.50, 0.66, 0.98);
+
+// How brightly the sun lights the air above the cube face whose up direction is `up`.
+fn sun_side(up: vec3<f32>) -> f32 {
+    let day = min(luminance(frame.sun_color.rgb) / 3.0, 1.0);
+    return (NIGHT_SIDE + (1.0 - NIGHT_SIDE) * max(dot(up, frame.sun_direction.xyz), 0.0)) * day;
+}
+
+// `color` of the render-space point `position`, `distance` metres away in `direction`, seen
+// through the thin air of a cube body: inside the atmosphere the haze has the fog's colour,
+// from space the colour of the day's horizon on the sunlit side.
+fn thin_air(color: vec3<f32>, position: vec3<f32>, direction: vec3<f32>, distance: f32) -> vec3<f32> {
+    let optical = THIN_AIR_DENSITY * cube_air(position, distance, 1.0 / THIN_AIR_HEIGHT);
+    let from_space = THIN_AIR_COLOR * sun_side(cube_up_smooth(frame.body.xyz + position)) * sky_gain();
+    let haze = mix(from_space, fog_color(direction, distance), air());
+    return mix(color, haze, 1.0 - exp(-optical));
+}
+
+// The glow of the air along the limb of a cube body in the view `direction`, for a pixel that
+// shows no geometry: the lowest point of the ray decides, by its cube altitude (the largest
+// coordinate less the half edge frame.body.w, the height the thin air is layered by), so the
+// glow is as wide over a corner as over an edge. The altitude is a convex function of the way
+// along the ray, so a ternary search finds its minimum. (The Euclidean distance of the ray's
+// point nearest to the centre from the box drew a halo a hundred pixels wide over a corner and
+// forty beside an edge; beauty review E3, round 5.) It fades in with the space factor; inside
+// the atmosphere the sky's horizon band is the limb.
+fn limb_glow(direction: vec3<f32>) -> vec3<f32> {
+    if air() >= 1.0 {
+        return vec3<f32>(0.0);
+    }
+    let eye = frame.body.xyz;
+    var lo = 0.0;
+    var hi = 2.0 * max(-dot(eye, direction), 0.0);
+    for (var i = 0u; i < LIMB_STEPS; i += 1u) {
+        let third = (hi - lo) / 3.0;
+        let a = abs(eye + direction * (lo + third));
+        let b = abs(eye + direction * (hi - third));
+        if max(a.x, max(a.y, a.z)) < max(b.x, max(b.y, b.z)) {
+            hi -= third;
+        } else {
+            lo += third;
+        }
+    }
+    let nearest = eye + direction * (0.5 * (lo + hi));
+    let q = abs(nearest);
+    let outside = max(max(q.x, max(q.y, q.z)) - frame.body.w, 0.0);
+    let glow = LIMB_GLOW * exp(-outside / LIMB_SCALE) * (1.0 - air());
+    // The light of the air turns from face to face over a wider angle than cube_up_smooth's:
+    // with its eighth power the glow over a lit face ended in a hard line above a corner.
+    let ratio = q / max(max(q.x, max(q.y, q.z)), 1e-6);
+    let soft_up = normalize(sign(nearest) * (ratio * ratio * ratio));
+    return THIN_AIR_COLOR * (glow * sun_side(soft_up) * sky_gain());
+}
+
 // The gain of the sky's own brightness against the land's (Lighting::sky_gain): the sky, its
 // clouds, the fog and the mirrored sky are scaled by it.
 fn sky_gain() -> f32 {
     return frame.sky_light.w;
+}
+
+// What is left of the atmosphere's sky, horizon band, clouds and fog at the camera: 1 - the
+// space factor of VoxelRenderer::set_space (until E5's atmosphere; docs/STREAMING.md §6.9).
+fn air() -> f32 {
+    return 1.0 - frame.sky_sunset.w;
 }
 
 // How low the sun stands, 0 from about 23 degrees up to 1 at the horizon: the light of dusk.
@@ -275,8 +576,20 @@ fn fog_color(direction: vec3<f32>, distance: f32) -> vec3<f32> {
     let height = dot(direction, up);
     let edge = world_edge(distance);
     let level = normalize(direction - up * min(height, 0.0) + up * (0.02 * (1.0 - edge)));
-    let tint = mix(vec3<f32>(0.94, 0.98, 1.04), vec3<f32>(1.0), edge);
-    return (sky(level, false) + sun_glow(level) * edge) * tint * sky_gain();
+    let tint = mix(FOG_TINT, vec3<f32>(1.0), edge);
+    let lifted = (sky(level, false) + sun_glow(level) * edge) * tint * sky_gain();
+    if cube_body() {
+        // Past an edge of a cube the air behind fogged land is the sky below the horizon,
+        // which deepens towards the zenith's blue (sky): the fog in such a direction takes
+        // that very colour (it carries FOG_TINT already). Lifted to the horizon band, far
+        // land ended a tenth paler than the sky behind its silhouette, a pale straight line
+        // along every face's horizon (beauty review E3, round 5).
+        let below = smoothstep(FOG_BELOW.x, FOG_BELOW.y, -height);
+        if below > 0.0 {
+            return mix(lifted, sky(direction, false) * sky_gain(), below);
+        }
+    }
+    return lifted;
 }
 
 // The glow around the sun in the unit render-space `direction`, without its disc.
@@ -287,7 +600,8 @@ fn sun_glow(direction: vec3<f32>) -> vec3<f32> {
 
 // The sun disc and its glow in the unit render-space `direction`.
 fn sun_light(direction: vec3<f32>) -> vec3<f32> {
-    return sun_glow(direction) + sun_core(direction);
+    // The glow belongs to the atmosphere and fades above it; the disc and its core stay.
+    return sun_glow(direction) * air() + sun_core(direction);
 }
 
 // The sun disc and the bright core of its glow in the unit render-space `direction`: what a
@@ -362,8 +676,10 @@ fn cloud_density(start: vec2<f32>, footprint: f32, octaves: u32) -> f32 {
     return density / total;
 }
 
-// The clouds in the unit render-space `direction`: colour and opacity.
-fn clouds(direction: vec3<f32>) -> vec4<f32> {
+// The clouds in the unit render-space `direction`: colour and opacity. `gloss` widens the
+// footprint for a mirror image: the tangent of the half angle over which a glossy mirror
+// spreads the direction (0 for the sky itself).
+fn clouds(direction: vec3<f32>, gloss: f32) -> vec4<f32> {
     let up = frame.up.xyz;
     let height = dot(direction, up);
     if height <= 0.002 {
@@ -380,7 +696,8 @@ fn clouds(direction: vec3<f32>) -> vec4<f32> {
         + vec2<f32>(dot(anchor, along), dot(anchor, across))) / CLOUD_PERIOD;
     // Size of a pixel on the layer in noise units: the distance over the focal length,
     // stretched by the grazing angle.
-    let footprint = distance / (frame.raster.z * height * CLOUD_PERIOD);
+    let footprint = distance / (frame.raster.z * height * CLOUD_PERIOD)
+        + 2.0 * gloss * distance / CLOUD_PERIOD;
     let density = cloud_density(p, footprint, 5u);
     let cover = smoothstep(CLOUD_COVER, CLOUD_COVER + 0.16, density);
     if cover <= 0.0 {
@@ -413,18 +730,42 @@ fn clouds(direction: vec3<f32>) -> vec4<f32> {
     var color = mix(lit * rim, shaded, shade);
     color += frame.sun_color.rgb
         * (CLOUD_GLOW * pow(max(mu, 0.0), 6.0) * (1.0 - core));
-    return vec4<f32>(color, cover * exp(-distance / CLOUD_HAZE));
+    // The cloud opacity of VoxelRenderer::set_space fades the layer out with altitude.
+    return vec4<f32>(color, cover * exp(-distance / CLOUD_HAZE) * (frame.sun_color.w * air()));
 }
 
 // The sky in `direction` with its clouds, and the sun behind them when `with_sun` is set,
 // scaled by the sky's gain.
 fn cloudy_sky(direction: vec3<f32>, with_sun: bool) -> vec3<f32> {
-    let cloud = clouds(direction);
+    return glossy_sky(direction, with_sun, 0.0);
+}
+
+// cloudy_sky as a glossy mirror shows it (see clouds).
+fn glossy_sky(direction: vec3<f32>, with_sun: bool, gloss: f32) -> vec3<f32> {
+    let cloud = clouds(direction, gloss);
     var color = mix(sky(direction, false), cloud.rgb, cloud.a);
     if with_sun {
         color += sun_light(direction) * (1.0 - cloud.a);
     }
     return color * sky_gain();
+}
+
+// Whether the pixel `texel` belongs to the other member of a fade than a pixel with the fade
+// code `own` (voxel/common.wgsl): a fading parent's pixel for a fading child's and the
+// reverse. During a ramp the parent and the children of a family share their pixels by the
+// dither thresholds (docs/STREAMING.md §6.3) while their surfaces stand up to half a coarse
+// cell apart, so the screen-space marches of the lower member found the pixels of the higher
+// one as occluders: a level-6 sea splitting into level-5 seas 21 m above it lay in shadow for
+// the length of the ramp, a two-kilometre square that darkened and jumped back at the ramp's
+// end (gate A9, acceptance round 2). Each member is lit as if it stood alone: what the ramp
+// shows is then the dithered mix of the image before and the image after it. Pixels that do
+// not fade see both members, and both see them.
+fn fade_foreign(own: u32, texel: vec2<i32>) -> bool {
+    if !fade_code_fading(own) {
+        return false;
+    }
+    let other = fade_code_of(textureLoad(albedo_texture, texel, 0).a);
+    return fade_code_fading(other) && fade_code_parent(other) != fade_code_parent(own);
 }
 
 // Screen-space ambient obscurance (after McGuire, Mara and Luebke 2012, "Scalable Ambient
@@ -456,7 +797,13 @@ fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
 
 // Share of the ambient light that reaches the point `position` with `normal` at `pixel`, whose
 // reversed-Z depth is `depth`: 1 in the open, less in creases, corners and under overhangs.
-fn ambient_obscurance(pixel: vec2<i32>, depth: f32, position: vec3<f32>, normal: vec3<f32>) -> f32 {
+fn ambient_obscurance(
+    pixel: vec2<i32>,
+    depth: f32,
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    own: u32,
+) -> f32 {
     // Pixels per metre at the point's depth: the focal length over the view depth.
     let view_depth = frame.light.w / depth;
     let radius_px = min(AO_RADIUS * frame.raster.z / view_depth, AO_MAX_PIXELS);
@@ -484,7 +831,7 @@ fn ambient_obscurance(pixel: vec2<i32>, depth: f32, position: vec3<f32>, normal:
             continue;
         }
         let tap_depth = textureLoad(depth_texture, tap, 0);
-        if tap_depth <= 0.0 {
+        if tap_depth <= 0.0 || fade_foreign(own, tap) {
             continue;
         }
         let toward = unproject(pixel_ndc(vec2<f32>(tap) + vec2<f32>(0.5)), tap_depth) - position;
@@ -547,9 +894,22 @@ const FLECK_LIGHT: f32 = 0.85;
 // are only counted once the march has climbed `lift` metres above its start (see STEP_LIFT):
 // a march that started higher instead moved the shadows of crowns towards their trees by the
 // lift over the tangent of the sun's height, 9 metres for a 1.25 m lift under an 8-degree sun.
-fn shadow_march(start: vec3<f32>, jitter: f32, unknown: f32, fleck: f32, lift: f32) -> f32 {
+// Pixels of the other member of the fade of a pixel with the fade code `own` are no occluders
+// ([`fade_foreign`]).
+fn shadow_march(
+    start: vec3<f32>,
+    jitter: f32,
+    unknown: f32,
+    fleck: f32,
+    lift: f32,
+    own: u32,
+) -> f32 {
     let sun = frame.sun_direction.xyz;
-    let rise = dot(sun, frame.up.xyz);
+    // The lift is measured along the up of the place: on a cube body that of its face.
+    var rise = dot(sun, frame.up.xyz);
+    if cube_body() {
+        rise = dot(sun, cube_up(start));
+    }
     let size = frame.viewport.xy;
     // View depths in metres: clip w of the projection.
     var last_depth = (frame.render_to_clip * vec4<f32>(start, 1.0)).w;
@@ -569,7 +929,7 @@ fn shadow_march(start: vec3<f32>, jitter: f32, unknown: f32, fleck: f32, lift: f
         let texel = vec2<i32>(screen);
         let scene = textureLoad(depth_texture, texel, 0);
         // Reversed Z: a larger depth is nearer.
-        if scene > ndc.z && travelled * rise >= lift {
+        if scene > ndc.z && travelled * rise >= lift && !fade_foreign(own, texel) {
             let behind = clip.w - frame.light.w / scene;
             var thickness = max(
                 SHADOW_THICKNESS + SHADOW_THICKNESS_PER_METRE * clip.w,
@@ -592,7 +952,8 @@ fn shadow_march(start: vec3<f32>, jitter: f32, unknown: f32, fleck: f32, lift: f
 // The share of the sun that reaches the point `position` with `normal`: 1 in the sun, 0 in
 // shadow, a half on the soft edge of two marches; `open` where the marches cannot tell
 // ([`sun_openness`]); `fleck` (0..1) of a sun fleck through leaves ([`sun_fleck`]); occluders
-// count only above `lift` metres over the point ([`shadow_march`]).
+// count only above `lift` metres over the point ([`shadow_march`]); `own` is the pixel's fade
+// code.
 fn sun_visibility(
     position: vec3<f32>,
     normal: vec3<f32>,
@@ -600,16 +961,17 @@ fn sun_visibility(
     open: f32,
     fleck: f32,
     lift: f32,
+    own: u32,
 ) -> f32 {
     // Off the surface by a little more than the depth error of a far point.
     let start = position + normal * (0.02 + 0.001 * length(position));
     let unknown = mix(open, 1.0, fleck);
     if !temporal() {
-        return shadow_march(start, 0.0, unknown, fleck, lift);
+        return shadow_march(start, 0.0, unknown, fleck, lift, own);
     }
     let jitter = interleaved_gradient_noise(pixel) - 0.5;
-    return 0.5 * (shadow_march(start, jitter, unknown, fleck, lift)
-        + shadow_march(start, jitter + 0.5, unknown, fleck, lift));
+    return 0.5 * (shadow_march(start, jitter, unknown, fleck, lift, own)
+        + shadow_march(start, jitter + 0.5, unknown, fleck, lift, own));
 }
 
 // The share of the sun that reaches a place whose openness to the sky (G-buffer) is
@@ -696,6 +1058,27 @@ fn behind_leaves(pixel: vec2<i32>, view_depth: f32) -> vec4<f32> {
     return vec4<f32>(albedo / f32(max(leaves, 1u)), select(0.0, 1.0, enclosed));
 }
 
+// The patches of a meadow of a cube body: the factor on the albedo of grass at the body point
+// `q` of the face with the up direction `up`, where a pixel spans `footprint` metres, on land
+// of map weight `weight`. Patches of 6 and 15 m, PATCH_STRENGTH brighter and a little
+// yellower or darker and a little lusher, so that the meadow before the eye has a rhythm of
+// its own between the grain of single cells and the tint of the region (beauty review E3,
+// round 5: the foreground was one even carpet). They fade where a pixel spans a patch.
+const PATCH_STRENGTH: f32 = 0.1;
+const PATCH_FOOTPRINT: vec2<f32> = vec2<f32>(1.5, 4.0);
+
+fn meadow_patches(q: vec3<f32>, up: vec3<f32>, footprint: f32, weight: f32) -> vec3<f32> {
+    let fade = weight * (1.0 - smoothstep(PATCH_FOOTPRINT.x, PATCH_FOOTPRINT.y, footprint));
+    if fade <= 0.0 {
+        return vec3<f32>(1.0);
+    }
+    let plane = select(select(q.yz, q.zx, abs(up.y) > 0.5), q.xy, abs(up.z) > 0.5);
+    let spots = 0.6 * value_noise(plane * (1.0 / 6.0) + vec2<f32>(13.1, 47.7))
+        + 0.4 * value_noise(plane * (1.0 / 15.0) + vec2<f32>(91.4, 5.3));
+    let shift = PATCH_STRENGTH * fade * (2.0 * spots - 1.0);
+    return (1.0 + shift) * vec3<f32>(1.0 + 0.5 * shift, 1.0, 1.0 - 0.6 * shift);
+}
+
 // Grid x and z (m) of the render-space point `position`, for the patterns of the land: the map
 // lies in the x-z plane of the camera's frame, its corner at frame.ground_view.xy in render
 // space and at frame.ground_map.xy in the grid.
@@ -707,8 +1090,8 @@ fn grid_xz(position: vec3<f32>) -> vec2<f32> {
 // the map.
 fn land_under(grid: vec2<f32>) -> Land {
     let uv = (grid - frame.ground_map.xy) * frame.ground_map.z;
-    let land = land_from_texel(textureSampleLevel(ground_map, ground_sampler, uv, 0.0));
-    let inside = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
+    let land = land_from_texel(textureSampleLevel(ground_map, ground_sampler, uv, 0, 0.0));
+    let inside = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0)) && frame.mode.w == 0u;
     return Land(land.dryness, land.wood, land.alpine, select(0.0, land.weight, inside));
 }
 
@@ -727,7 +1110,7 @@ fn relief_at(position: vec3<f32>) -> Relief {
         return Relief(frame.up.xyz, 0.0, 0.0);
     }
     let uv = (position.xz - frame.ground_view.xy) * frame.ground_map.z;
-    let texel = textureSampleLevel(relief_map, ground_sampler, uv, 0.0);
+    let texel = textureSampleLevel(relief_map, ground_sampler, uv, 0, 0.0);
     // The sampler clamps to the edge: outside the map nothing is known.
     let inside = all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
     let x = (texel.r * 255.0 - 128.0) / 127.0;
@@ -735,6 +1118,97 @@ fn relief_at(position: vec3<f32>) -> Relief {
     let normal = normalize(vec3<f32>(x, sqrt(max(1.0 - x * x - z * z, 0.0)), z));
     let cavity = (texel.b * 255.0 - 128.0) / 127.0 * RELIEF_CAVITY_METRES;
     return Relief(normal, cavity, select(0.0, texel.a, inside));
+}
+
+// The relief of natural ground on a cube body, where no ground map carries one (the face
+// ground maps hold tints only): the smoothed normal of the land from the depth buffer.
+// Natural ground `SCREEN_RELIEF_SHARE` of the distance away on screen (at least
+// SCREEN_RELIEF_MIN metres, at most SCREEN_RELIEF_MAX_PX pixels), to the left and right and
+// above and below, at half and at the whole reach, spans the two tangents of the land; a tap
+// that is not natural ground or lies more than SCREEN_RELIEF_DEPTH of the distance nearer or
+// farther (another hill, a silhouette) is left out and its side taken from the place itself.
+// The weight rises with the metres the taps span (SCREEN_RELIEF_RANGE): a span below a cell
+// or two only finds the face of a step. Without a relief the lighting pass tilts every far
+// step towards up and lights a whole hillside like level ground: mountains had no sunlit
+// and no shaded flank (beauty review E3, round 3).
+const SCREEN_RELIEF_SHARE: f32 = 0.02;
+const SCREEN_RELIEF_MIN: f32 = 4.0;
+const SCREEN_RELIEF_MAX_PX: f32 = 40.0;
+const SCREEN_RELIEF_DEPTH: f32 = 0.1;
+const SCREEN_RELIEF_RANGE: vec2<f32> = vec2<f32>(1.5, 4.0);
+// Occluders of the sun count for far natural ground of a cube body only this many pixels'
+// worth of metres above it: the steps of a coarse level are 2 to 128 m high and at least six
+// pixels, and with the fixed STEP_LIFT every one of them drew a dark dash on the tread below
+// it, contour lines of dashes over every far slope and beach (beauty review E3, round 3).
+const COARSE_LIFT_PIXELS: f32 = 8.0;
+
+// The render-space position of natural ground at `pixel` (w = 1), or w = 0 where the pixel
+// shows something else or lies outside the image or too far from `distance` in depth.
+fn ground_tap(pixel: vec2<i32>, distance: f32) -> vec4<f32> {
+    let size = vec2<i32>(frame.viewport.xy);
+    if any(pixel < vec2<i32>(0)) || any(pixel >= size) {
+        return vec4<f32>(0.0);
+    }
+    let depth = textureLoad(depth_texture, pixel, 0);
+    if depth <= 0.0 || textureLoad(normal_texture, pixel, 0).w >= 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let position = unproject(pixel_ndc(vec2<f32>(pixel) + vec2<f32>(0.5)), depth);
+    if abs(length(position) - distance) > SCREEN_RELIEF_DEPTH * distance {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(position, 1.0);
+}
+
+// The tangent of the land at `position` (pixel `pixel`) along the screen direction `reach`
+// (pixels): the sum of the differences of the taps at half and at the whole reach; zero
+// where no tap counts.
+fn relief_tangent(pixel: vec2<i32>, reach: vec2<f32>, position: vec3<f32>, distance: f32) -> vec3<f32> {
+    var tangent = vec3<f32>(0.0);
+    for (var k = 1; k <= 2; k += 1) {
+        let offset = vec2<i32>(round(reach * (0.5 * f32(k))));
+        let a = ground_tap(pixel + offset, distance);
+        let b = ground_tap(pixel - offset, distance);
+        if a.w > 0.5 && b.w > 0.5 {
+            tangent += a.xyz - b.xyz;
+        } else if a.w > 0.5 {
+            tangent += 2.0 * (a.xyz - position);
+        } else if b.w > 0.5 {
+            tangent += 2.0 * (position - b.xyz);
+        }
+    }
+    return tangent;
+}
+
+fn screen_relief(pixel: vec2<i32>, position: vec3<f32>, up: vec3<f32>, across: f32) -> Relief {
+    let distance = length(position);
+    let wanted = max(SCREEN_RELIEF_MIN, SCREEN_RELIEF_SHARE * distance);
+    var radius = clamp(wanted / across, 2.0, SCREEN_RELIEF_MAX_PX);
+    let weight = smoothstep(SCREEN_RELIEF_RANGE.x, SCREEN_RELIEF_RANGE.y, radius * across);
+    if temporal() {
+        // The reach differs from pixel to pixel and frame to frame, so that the rows in which
+        // a tap crosses the edge of a step do not line up into stripes.
+        radius *= mix(0.6, 1.4, interleaved_gradient_noise(vec2<f32>(pixel) + vec2<f32>(3.0, 11.0)));
+    }
+    if weight <= 0.0 {
+        return Relief(up, 0.0, 0.0);
+    }
+    let tx = relief_tangent(pixel, vec2<f32>(radius, 0.0), position, distance);
+    let ty = relief_tangent(pixel, vec2<f32>(0.0, radius), position, distance);
+    let crossed = cross(tx, ty);
+    let size = length(crossed);
+    if size < 1e-6 {
+        return Relief(up, 0.0, 0.0);
+    }
+    var normal = crossed / size;
+    if dot(normal, position) > 0.0 {
+        normal = -normal;
+    }
+    // Land faces up: what does not is an overhang of taps on two sides of a crest.
+    if dot(normal, up) < 0.05 {
+        return Relief(up, 0.0, 0.0);
+    }
+    return Relief(normal, 0.0, weight);
 }
 
 // The share of the light that the fog takes away over `distance` metres to the render-space
@@ -746,7 +1220,9 @@ fn fog_amount(position: vec3<f32>, distance: f32) -> f32 {
     let density = frame.light.z;
     let falloff = frame.atmosphere.x;
     var optical = density * distance;
-    if falloff > 0.0 {
+    if cube_body() && falloff > 0.0 {
+        optical = density * cube_air(position, distance, falloff);
+    } else if falloff > 0.0 {
         let base = exp(-falloff * frame.atmosphere.y);
         let rise = falloff * dot(position, frame.up.xyz);
         // The mean of e^(-falloff * height) along the ray, relative to the camera's height.
@@ -780,15 +1256,25 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let depth = textureLoad(depth_texture, pixel, 0);
     let ndc = pixel_ndc(v.position.xy);
     if depth <= 0.0 {
-        return vec4<f32>(cloudy_sky(normalize(unproject(ndc, 1.0)), true), 1.0);
+        let direction = normalize(unproject(ndc, 1.0));
+        var background = cloudy_sky(direction, true);
+        if cube_body() {
+            background += limb_glow(direction);
+        }
+        return vec4<f32>(background, 1.0);
     }
-    var albedo = textureLoad(albedo_texture, pixel, 0).rgb;
+    let albedo_texel = textureLoad(albedo_texture, pixel, 0);
+    var albedo = albedo_texel.rgb;
+    // The pixel's fade code (voxel/common.wgsl).
+    let fade_code = fade_code_of(albedo_texel.a);
     let packed = textureLoad(normal_texture, pixel, 0);
     let material = textureLoad(material_texture, pixel, 0);
     let normal = octahedral_decode(packed.xy);
     let roughness = packed.z;
     // Natural ground: grass, soil, sand, rock, snow (the G-buffer's terrain bit).
     let terrain = packed.w < 0.5;
+    // A wall quad of a streamed chunk (the middle two of the alpha's four values).
+    let wall = abs(packed.w - 0.5) < 0.25;
     let metallic = material.x;
     let emissive = material.y / max(1.0 - material.y, 1e-3);
     // Leaves (1) and grass (0.6) let light through: their diffuse light wraps around them.
@@ -803,7 +1289,13 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let position = unproject(ndc, depth);
     let distance = length(position);
     let to_eye = -position / max(distance, 1e-6);
-    let up = frame.up.xyz;
+    // On a cube body every face has its own up: with the camera's (which also tilts near an
+    // edge) the tops of every other face counted as far steps, tilted towards the camera's
+    // up, and land and sea of one face disagreed in their light (beauty review E3, round 2).
+    var up = frame.up.xyz;
+    if cube_body() {
+        up = cube_up(position);
+    }
     let sun = frame.sun_direction.xyz;
     // Wood and ground seen through a gap in a crown are inside it as well; their colour turns
     // towards the leaves around them.
@@ -836,6 +1328,9 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
         if land.weight > 0.0 {
             if grass {
                 albedo *= meadow_grain(grid, distance, footprint, land.weight);
+                if cube_body() {
+                    albedo *= meadow_patches(frame.body.xyz + position, up, footprint, land.weight);
+                }
             } else {
                 albedo = weathered_rock(albedo * ground_drift(grid, land.weight), land);
                 snow = smoothstep(SNOW_ALBEDO.x, SNOW_ALBEDO.y, luminance(albedo)) * land.weight;
@@ -852,12 +1347,20 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // The shading normal of natural ground: with the relief of the ground map the land's
     // smoothed normal from RELIEF_NEAR on; without it the far steps tilt towards up.
     var shading = normalize(mix(normal, up, STEP_TILT * far_step));
+    var far_leaf = 0.0;
+    if leaves && cube_body() {
+        far_leaf = smoothstep(FAR_LEAF.x, FAR_LEAF.y, across);
+        shading = normalize(mix(normal, up, STEP_TILT * far_leaf * (1.0 - abs(dot(normal, up)))));
+    }
     var riser_cap = smoothstep(0.0, 0.3, far_step);
     var relief = Relief(up, 0.0, 0.0);
     // How much of STEP_LIFT the sun's march of natural ground starts higher.
     var lift = far_ground;
     if ground {
         relief = relief_at(position);
+        if cube_body() {
+            relief = screen_relief(pixel, position, up, across);
+        }
         if relief.weight > 0.0 {
             let smooth_range = RELIEF_SMOOTH_ALBEDO;
             let bright = smoothstep(smooth_range.x, smooth_range.y, luminance(albedo));
@@ -868,7 +1371,12 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
             let step_px = frame.raster.z / max(distance, 1e-3);
             let small = 1.0 - smoothstep(RELIEF_STEP_PX.x, RELIEF_STEP_PX.y, step_px);
             let bright_most = mix(RELIEF_MAX_BIG_STEP, RELIEF_MAX, small);
-            let most = select(mix(RELIEF_MAX_BARE, bright_most, bright), RELIEF_MAX, grass);
+            var most = select(mix(RELIEF_MAX_BARE, bright_most, bright), RELIEF_MAX, grass);
+            if cube_body() {
+                // The steps of the coarse levels are no detail of the rock: far rock takes
+                // the land's normal as well.
+                most = max(most, RELIEF_MAX * smoothstep(STEP_NEAR_BARE, STEP_FAR, distance));
+            }
             let smoothed = normalize(mix(normal, relief.normal, most * ramp));
             shading = normalize(mix(shading, smoothed, relief.weight));
             riser_cap *= 1.0 - relief.weight;
@@ -910,7 +1418,13 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
             v.position.xy,
             sun_openness(openness),
             sun_fleck(position, openness),
-            STEP_LIFT * lift,
+            // A wall stands below the lip of the level it closes the step of: its march
+            // starts above that lip (a coarse cell is at most some 12 pixels high).
+            max(
+                max(STEP_LIFT * lift, select(0.0, WALL_LIFT_PIXELS * across, wall)),
+                select(0.0, COARSE_LIFT_PIXELS * across * max(far_ground, far_leaf), cube_body()),
+            ),
+            fade_code,
         );
     }
     // Through the rim of a crown the light comes in full, through its body (the march finds
@@ -926,7 +1440,7 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // A crown is lit from above (see CROWN_SKY_MIN): the leaves under the rest of their crown
     // keep less of the sky and of the sun, those that look down less of the sky again.
     if leaves && !foliage_inside {
-        let open = crown_openness(position + normal * 0.05);
+        let open = mix(crown_openness(position + normal * 0.05), FAR_LEAF_OPEN, far_leaf);
         canopy *= mix(CROWN_SKY_MIN, 1.0, open)
             * mix(1.0, CROWN_UNDERSIDE, max(-dot(normal, up), 0.0));
         shadow *= mix(CROWN_SUN_MIN, 1.0, open);
@@ -937,17 +1451,49 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // grazing angle they would otherwise turn into grey-blue panes). Fresnel's rise towards
     // grazing angles is capped by the roughness, and nothing mirrors what lies below the
     // horizon.
-    let n_dot_v = max(dot(normal, to_eye), 1e-4);
     let gloss = select(
         pow(clamp((0.5 - roughness) / 0.5, 0.0, 1.0), 2.0),
         0.0,
         translucency > 0.0,
     );
-    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    // The sea of a cube body: rippled, with water's own reflectance and a darker body, so
+    // that the near sea is deep and only the far, grazing sea mirrors the sky (see
+    // ripple_tilt). The E2 scenes keep their mirror.
+    let sea = cube_body() && gloss > 0.5 && metallic < 0.5 && dot(normal, up) > 0.9;
+    var mirror_normal = normal;
+    // The spread of the mirror image at a grazing angle (see SEA_SMEAR).
+    var smear = 0.0;
+    if sea {
+        let q = frame.body.xyz + position;
+        let plane = select(select(q.yz, q.zx, abs(up.y) > 0.5), q.xy, abs(up.z) > 0.5);
+        let u_dir = select(select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(up.y) > 0.5), vec3<f32>(1.0, 0.0, 0.0), abs(up.z) > 0.5);
+        let v_dir = select(select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(up.y) > 0.5), vec3<f32>(0.0, 1.0, 0.0), abs(up.z) > 0.5);
+        let level_view = vec2<f32>(dot(to_eye, u_dir), dot(to_eye, v_dir));
+        let along = level_view / max(length(level_view), 1e-4);
+        var tilt = ripple_tilt(plane, across, facing, along);
+        // Seen at a grazing angle the ripples no longer show one by one: what is left of
+        // them is the smear of the mirror image along the view. One tilt per pixel instead
+        // chopped the mirrored clouds into blocks (beauty review E3, round 3), so there the
+        // ripples fade and the tilt along the view is drawn anew for every pixel and frame;
+        // the accumulation turns it into the smear.
+        let grazing = 1.0 - smoothstep(SEA_GRAZING.x, SEA_GRAZING.y, abs(dot(normal, to_eye)));
+        tilt *= 1.0 - SEA_GRAZING_CALM * grazing;
+        smear = SEA_SMEAR * grazing;
+        mirror_normal = normalize(normal - u_dir * tilt.x - v_dir * tilt.y);
+        albedo *= SEA_BODY;
+    }
+    let n_dot_v = max(dot(mirror_normal, to_eye), 1e-4);
+    let f0 = mix(vec3<f32>(select(0.04, 0.02, sea)), albedo, metallic);
     let f_max = max(vec3<f32>(1.0 - roughness), f0);
     let fresnel = f0 + (f_max - f0) * pow(1.0 - n_dot_v, 5.0);
-    let reflected = reflect(-to_eye, normal);
+    let reflected = reflect(-to_eye, mirror_normal);
     let upward = clamp(1.0 + 3.0 * dot(reflected, up), 0.0, 1.0);
+    // Each face mirrors its own sky: the sky is drawn around the camera's up, so the mirror
+    // direction of the sky turns from the face's frame into the camera's.
+    var sky_reflected = reflected;
+    if cube_body() {
+        sky_reflected = turned(reflected, up, frame.up.xyz);
+    }
     let mirror = fresnel * gloss;
 
     // Lambert plus normalised Blinn-Phong with Schlick's F0 for rough surfaces; on glossy
@@ -990,8 +1536,15 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // sky light turns towards that colour (desaturated like the day's, SIDE_SKY_SATURATION),
     // and walls in the shade of a dusk scene stay readable instead of sinking into black.
     let facing_up = dot(shading, up);
-    let sky_light = frame.sky_light.rgb;
-    var obscurance = ambient_obscurance(pixel, depth, position, normal);
+    // Above the atmosphere the hemisphere sky light keeps a fifth (docs/STREAMING.md §6.9).
+    let sky_light = frame.sky_light.rgb * (1.0 - 0.8 * frame.sky_sunset.w);
+    var obscurance = ambient_obscurance(pixel, depth, position, normal, fade_code);
+    if wall {
+        // The crease a wall stands in is the border of two LOD levels, not a place.
+        obscurance = 1.0;
+    }
+    // Nor are the creases between the leaf blocks of a far canopy (see FAR_LEAF).
+    obscurance = mix(obscurance, 1.0, far_leaf);
     if terrain {
         // Farther out the floor rises further (the relief's cavity darkens the gullies there).
         let floor = mix(
@@ -1035,11 +1588,33 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let ambient = hemispheres * (frame.light.y * obscurance * canopy);
     // The sky a glossy surface mirrors is not obscured by the screen-space obscurance: water
     // along a shore or the border of the image took on its patches (beauty review E2, round 6).
-    let mirrored = (cloudy_sky(reflected, false) + sun_halo(reflected) * sky_gain()) * mirror
-        * upward;
+    // The sea of a cube body is a glossy mirror: its ripples, seen or too small to see,
+    // spread the mirrored direction, so it shows the clouds filtered over that cone instead
+    // of one point of them per pixel (which the ripples scattered into hard white and blue
+    // cells; beauty review E3, round 4).
+    var mirrored_sky = glossy_sky(sky_reflected, false, select(0.0, RIPPLE_RMS + smear, sea));
+    if cube_body() {
+        // The clouds are a layer over the camera's face. A sea that mirrors them at a grazing
+        // angle of its own face, or the sea of another face, stretched them into white
+        // streaks that ran towards the vanishing point like speed lines (beauty review E3,
+        // round 3): there the mirror shows the sky without them.
+        let risen = smoothstep(MIRROR_CLOUD_RISE.x, MIRROR_CLOUD_RISE.y, dot(reflected, up));
+        let own = smoothstep(MIRROR_CLOUD_FACE.x, MIRROR_CLOUD_FACE.y, dot(up, frame.up.xyz));
+        mirrored_sky = mix(sky(sky_reflected, false) * sky_gain(), mirrored_sky, risen * own);
+    }
+    let mirrored = (mirrored_sky + sun_halo(reflected) * sky_gain()) * mirror * upward;
     var color = direct + transmitted + kept * albedo * (1.0 - 0.5 * metallic) * ambient
         + mirrored + glint + albedo * emissive;
 
-    color = mix(color, fog_color(-to_eye, distance), fog_amount(position, distance));
+    var fog = fog_amount(position, distance) * air();
+    if cube_body() {
+        let same = dot(cube_up_smooth(frame.body.xyz + position), frame.up.xyz);
+        let other = 1.0 - smoothstep(FOG_OTHER_FACE.x, FOG_OTHER_FACE.y, same);
+        fog = min(fog, mix(1.0, FOG_OTHER_FACE_MAX, other));
+    }
+    color = mix(color, fog_color(-to_eye, distance), fog);
+    if cube_body() {
+        color = thin_air(color, position, -to_eye, distance);
+    }
     return vec4<f32>(color, 1.0);
 }

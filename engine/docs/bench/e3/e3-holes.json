@@ -1,0 +1,954 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "probe-holes",
+  "route": "flight",
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "off"
+  },
+  "method": "deterministic replay after a deterministic settle at the route's start; draw path A, Hi-Z off, no temporal anti-aliasing, the Holes view (opaque and fluid items from both sides, a back face that wins the depth test pure magenta); every n-th frame read back: magenta pixels (r > 240, g < 15, b > 240) and background pixels not connected to the image border through background pixels (4-neighbourhood). While a family fades the frame is rendered once per dither threshold, all pixels using that threshold (each family then shows as its parent or as its children, with the frame's wall masks), and a pixel counts once when it is a crack pixel in at least one of the sixteen images. An enclosed background pixel is a hole when its view ray passes below the level-0 ground or sea by more than 1 m + 2 % of the distance (geometry must cover it); enclosed pixels whose ray stays above the ground are sky between features (far tree crowns, landmarks) and are reported as enclosed_sky_pixels",
+  "probe": "holes",
+  "test_no_walls": false,
+  "every": 30,
+  "frames": 14712,
+  "settle": {
+    "deterministic_updates": 3600,
+    "settled": false,
+    "seconds": 17.7171362
+  },
+  "totals": {
+    "frames_checked": 491,
+    "magenta_pixels": 0,
+    "magenta_through_pixels": 0,
+    "frames_with_magenta": 0,
+    "enclosed_background_pixels": 0,
+    "enclosed_sky_pixels": 473,
+    "frames_with_enclosed_background": 0,
+    "worst": null
+  },
+  "checked": [
+    {
+      "frame": 0,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 30,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 60,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 90,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 120,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 150,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 180,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 210,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 240,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 270,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 300,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 330,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 360,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 390,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 420,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 450,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 480,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 510,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 540,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 570,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 600,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 720,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 750,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 780,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 840,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 900,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 930,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 990,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 1110,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 1140,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 1290,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 1380,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 1410,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 1440,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 6
+    },
+    {
+      "frame": 1500,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 1590,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 1830,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 2100,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 2160,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2310,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2370,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2460,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 2490,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2550,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 2580,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2640,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 2700,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 6
+    },
+    {
+      "frame": 2760,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 2820,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 2880,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 2940,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 5
+    },
+    {
+      "frame": 3000,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 3060,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 3090,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 3120,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 3150,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 3180,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 3210,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 3240,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 4440,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 4650,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 6
+    },
+    {
+      "frame": 4680,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 12
+    },
+    {
+      "frame": 4710,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 4740,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 16
+    },
+    {
+      "frame": 4770,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 25
+    },
+    {
+      "frame": 4800,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 20
+    },
+    {
+      "frame": 4830,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 21
+    },
+    {
+      "frame": 4860,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 19
+    },
+    {
+      "frame": 4890,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 27
+    },
+    {
+      "frame": 4920,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 40
+    },
+    {
+      "frame": 4950,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 62
+    },
+    {
+      "frame": 4980,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 12
+    },
+    {
+      "frame": 5010,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 7
+    },
+    {
+      "frame": 5070,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5430,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5460,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5490,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5550,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 5580,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5610,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 5640,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 5700,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 5730,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 5760,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 5850,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5880,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 5940,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 5970,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 6000,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 6060,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 5
+    },
+    {
+      "frame": 6090,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 6
+    },
+    {
+      "frame": 6120,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 6210,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7320,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7350,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 7380,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 7410,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7440,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7470,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 3
+    },
+    {
+      "frame": 7500,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 2
+    },
+    {
+      "frame": 7530,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 4
+    },
+    {
+      "frame": 7560,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7620,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 7650,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 12510,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 13890,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14130,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14160,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14190,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14220,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14250,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14280,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14310,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14340,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14370,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14400,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14430,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14460,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14490,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14520,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14550,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14580,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14610,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14640,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14670,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    },
+    {
+      "frame": 14700,
+      "magenta_pixels": 0,
+      "magenta_through_pixels": 0,
+      "enclosed_background_pixels": 0,
+      "enclosed_sky_pixels": 1
+    }
+  ],
+  "stream": {
+    "invariant_failures": 0,
+    "completed": 183650
+  },
+  "wall_seconds": 58.9582744
+}

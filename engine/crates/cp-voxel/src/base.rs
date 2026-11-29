@@ -29,7 +29,8 @@ pub struct GeneratorIdentity {
     pub version: u32,
     /// World seed.
     pub seed: u64,
-    /// Hash of the baked macro maps the generator reads (0 when it reads none).
+    /// Hash of every input besides key, version and seed that decides the output: parameters,
+    /// palettes, body shape and baked macro maps (contract §5.1).
     pub macro_hash: u64,
 }
 
@@ -64,6 +65,111 @@ pub enum NodeClass {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("base generation was cancelled")]
 pub struct Cancelled;
+
+/// Conservative O(1) shape of a base world, valid at every level (STREAMING.md §3.2): two
+/// boxes in lattice voxels (grid-local level-0 coordinates, half-open like every [`IAabb`]).
+///
+/// The cell `k` of level `L` has its centre at `(k + ½) · 2^L` on every axis. For every level
+/// the boxes promise:
+/// - **core:** every cell whose centre lies strictly inside `core` (`core.min < centre <
+///   core.max` on every axis) is `OPAQUE`;
+/// - **hull:** every cell whose centre lies outside the closed box `[hull.min, hull.max]`
+///   (`centre < hull.min` or `centre > hull.max` on some axis) is air. An empty `hull`
+///   ([`IAabb::is_empty`]) promises air everywhere.
+///
+/// A centre on a face of a box is covered by neither promise, so a box rounded outwards (hull)
+/// or inwards (core) to whole voxels is valid under any reading of its faces. `core` lies
+/// inside `hull` or is empty. A shape never contradicts the source's `fill`, `classify` or
+/// `subtree_empty`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceShape {
+    /// Every cell of every level whose centre lies strictly inside `core` is `OPAQUE`.
+    pub core: IAabb,
+    /// Every cell of every level whose centre lies outside the closed `hull` is air.
+    pub hull: IAabb,
+}
+
+/// The doubled cell centres of a chunk along one axis, in lattice voxels: `first`, `first +
+/// step`, …, `last` (32 values), `2 · centre = (2k + 1) · 2^L` for the cells `k` of the chunk.
+/// Doubled so that they are integers on every level; `i64` because they reach `±2^31`.
+#[derive(Clone, Copy)]
+struct CentreSpan {
+    first: i64,
+    last: i64,
+    step: i64,
+}
+
+impl CentreSpan {
+    /// The span of `key` (a valid key) on `axis`.
+    fn of(key: LodKey, axis: usize) -> Self {
+        let level = u32::from(key.level);
+        let cells = i64::from(key.pos[axis]) * i64::from(CHUNK_SIZE);
+        Self {
+            first: (2 * cells + 1) << level,
+            last: (2 * (cells + i64::from(CHUNK_SIZE) - 1) + 1) << level,
+            step: 2 << level,
+        }
+    }
+
+    /// True when every centre lies strictly between `min` and `max`.
+    fn strictly_inside(self, min: i32, max: i32) -> bool {
+        2 * i64::from(min) < self.first && self.last < 2 * i64::from(max)
+    }
+
+    /// True when some centre lies in the closed interval `[min, max]`.
+    fn meets_closed(self, min: i32, max: i32) -> bool {
+        let (low, high) = (2 * i64::from(min), 2 * i64::from(max));
+        if self.last < low || self.first > high {
+            return false;
+        }
+        // The smallest centre >= low exists (last >= low) and is at most `last`.
+        let smallest = if low <= self.first {
+            self.first
+        } else {
+            let below = low - self.first;
+            self.first + (below + self.step - 1) / self.step * self.step
+        };
+        smallest <= high
+    }
+}
+
+impl SourceShape {
+    /// A world without any solid cell: empty core and hull.
+    pub const ALL_AIR: Self = Self {
+        core: IAabb::EMPTY,
+        hull: IAabb::EMPTY,
+    };
+
+    /// The class of the chunk `key` at its level that the shape alone proves, O(1):
+    /// `Some(Empty)` when no cell centre of the chunk lies in the closed hull, `Some(Opaque)`
+    /// when every one lies strictly inside the core, `None` otherwise (and for invalid keys or
+    /// a shape whose core leaves its hull). Never `Some(Mixed)`.
+    #[must_use]
+    pub fn class_of(&self, key: LodKey) -> Option<NodeClass> {
+        if !key.is_valid() {
+            return None;
+        }
+        let spans = [0, 1, 2].map(|axis| CentreSpan::of(key, axis));
+        let empty = self.hull.is_empty()
+            || (0..3)
+                .any(|axis| !spans[axis].meets_closed(self.hull.min[axis], self.hull.max[axis]));
+        let opaque = (0..3)
+            .all(|axis| spans[axis].strictly_inside(self.core.min[axis], self.core.max[axis]));
+        match (empty, opaque) {
+            (true, false) => Some(NodeClass::Empty),
+            (false, true) => Some(NodeClass::Opaque),
+            _ => None,
+        }
+    }
+
+    /// True when the voxel box of `key` ([`LodKey::aabb_voxels`]) shares no voxel with the
+    /// hull: then every cell of `key` and of every descendant, at every level, is air (their
+    /// centres lie strictly inside the voxel box). O(1); `false` for invalid keys.
+    #[must_use]
+    pub fn subtree_empty(&self, key: LodKey) -> bool {
+        key.is_valid() && (self.hull.is_empty() || !key.aabb_voxels().intersects(&self.hull))
+    }
+}
 
 /// A deterministic base world: the generator interface implemented by `cp-worldgen`
 /// (contract §5.1).
@@ -107,6 +213,15 @@ pub trait BaseSource: Send + Sync {
     fn classify(&self, key: LodKey) -> NodeClass;
     /// Conservative: true only if no cell of any descendant at any level is non-air.
     fn subtree_empty(&self, key: LodKey) -> bool;
+    /// The declared shape of the whole base world ([`SourceShape`]), or `None` (the default)
+    /// when the source declares none.
+    ///
+    /// Must be O(1) and constant for the source's lifetime: streaming plans with it on the
+    /// frame thread, which never evaluates a generator field (STREAMING.md I6). It never
+    /// contradicts `fill`, `classify` or `subtree_empty`.
+    fn shape(&self) -> Option<SourceShape> {
+        None
+    }
 }
 
 /// The level-`key.level` cells of the chunk `key`: `[key.pos * 32, key.pos * 32 + 32)`.
@@ -210,5 +325,141 @@ mod tests {
     fn cancelled_is_an_error() {
         let error: Box<dyn std::error::Error> = Box::new(Cancelled);
         assert_eq!(error.to_string(), "base generation was cancelled");
+    }
+
+    fn cube(min: i32, max: i32) -> IAabb {
+        IAabb::new(IVec3::splat(min), IVec3::splat(max))
+    }
+
+    /// The class of the definition, from every cell centre of the chunk as `f64` (exact here).
+    fn reference_class(shape: &SourceShape, key: LodKey) -> Option<NodeClass> {
+        let size = f64::from(key.cell_size());
+        let inside_core = |c: [f64; 3]| {
+            (0..3)
+                .all(|a| f64::from(shape.core.min[a]) < c[a] && c[a] < f64::from(shape.core.max[a]))
+        };
+        let in_closed_hull = |c: [f64; 3]| {
+            !shape.hull.is_empty()
+                && (0..3).all(|a| {
+                    f64::from(shape.hull.min[a]) <= c[a] && c[a] <= f64::from(shape.hull.max[a])
+                })
+        };
+        let (mut any_in_hull, mut all_in_core) = (false, true);
+        for index in 0..32 * 32 * 32 {
+            let local = IVec3::new(index & 31, (index >> 10) & 31, (index >> 5) & 31);
+            let cell = key.pos * CHUNK_SIZE + local;
+            let centre = [0, 1, 2].map(|axis| (f64::from(cell[axis]) + 0.5) * size);
+            any_in_hull |= in_closed_hull(centre);
+            all_in_core &= inside_core(centre);
+        }
+        match (!any_in_hull, all_in_core) {
+            (true, false) => Some(NodeClass::Empty),
+            (false, true) => Some(NodeClass::Opaque),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn shape_classes_follow_the_cell_centres() {
+        // Faces on cell centres of level 1 (odd coordinates), 2 (2 mod 4), 3 (4 mod 8) and 4
+        // (8 mod 16), a large core and two all-air shapes.
+        let shapes = [
+            SourceShape {
+                core: IAabb::new(IVec3::new(-63, -2, -12), IVec3::new(65, 98, 200)),
+                hull: IAabb::new(IVec3::new(-97, -130, -40), IVec3::new(131, 166, 264)),
+            },
+            SourceShape {
+                core: IAabb::new(IVec3::new(-300, -250, -330), IVec3::new(310, 290, 270)),
+                hull: IAabb::new(IVec3::new(-400, -380, -420), IVec3::new(390, 410, 350)),
+            },
+            SourceShape {
+                core: IAabb::EMPTY,
+                hull: cube(-12, 20),
+            },
+            SourceShape::ALL_AIR,
+        ];
+        let mut seen = [0_usize; 3];
+        for shape in &shapes {
+            for level in 0..=4_u8 {
+                for x in -3..3 {
+                    for y in -3..3 {
+                        for z in -3..3 {
+                            let key = LodKey::new(level, IVec3::new(x, y, z));
+                            let class = shape.class_of(key);
+                            assert_eq!(class, reference_class(shape, key), "{shape:?} {key:?}");
+                            seen[match class {
+                                Some(NodeClass::Empty) => 0,
+                                Some(NodeClass::Opaque) => 1,
+                                _ => 2,
+                            }] += 1;
+                            if shape.subtree_empty(key) {
+                                assert_eq!(class, Some(NodeClass::Empty), "{key:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|&count| count > 20), "{seen:?}");
+    }
+
+    #[test]
+    fn shape_faces_are_covered_by_neither_promise() {
+        // Level-1 centres of chunk 0 lie at 1, 3, ..., 63 m.
+        let key = LodKey::new(1, IVec3::ZERO);
+        let hull = cube(-64, 128);
+        let opaque = |core| SourceShape { core, hull }.class_of(key);
+        assert_eq!(opaque(cube(0, 64)), Some(NodeClass::Opaque));
+        assert_eq!(opaque(cube(1, 64)), None, "a centre on the min face");
+        assert_eq!(opaque(cube(0, 63)), None, "a centre on the max face");
+        // Level-1 centres of chunk 1 lie at 65, ..., 127 m.
+        let key = LodKey::new(1, IVec3::new(1, 0, 0));
+        let empty = |hull| {
+            SourceShape {
+                core: IAabb::EMPTY,
+                hull,
+            }
+            .class_of(key)
+        };
+        assert_eq!(empty(cube(-64, 64)), Some(NodeClass::Empty));
+        assert_eq!(empty(cube(-64, 65)), None, "a centre on the max face");
+        let from_x = |x| IAabb::new(IVec3::new(x, -64, -64), IVec3::new(200, 128, 128));
+        assert_eq!(empty(from_x(127)), None, "a centre on the min face");
+        assert_eq!(empty(from_x(128)), Some(NodeClass::Empty));
+        // An empty hull is all air, whatever its corners.
+        let degenerate = IAabb::new(IVec3::splat(65), IVec3::splat(65));
+        assert_eq!(empty(degenerate), Some(NodeClass::Empty));
+    }
+
+    #[test]
+    fn shape_subtrees_and_invalid_keys() {
+        let shape = SourceShape {
+            core: cube(0, 16),
+            hull: cube(-32, 32),
+        };
+        // Chunks whose voxel boxes touch the hull only at a face lie outside it.
+        assert!(shape.subtree_empty(LodKey::new(0, IVec3::new(1, 0, 0))));
+        assert!(shape.subtree_empty(LodKey::new(0, IVec3::new(0, -2, 0))));
+        assert!(!shape.subtree_empty(LodKey::new(0, IVec3::new(-1, 0, 0))));
+        assert!(!shape.subtree_empty(LodKey::new(5, IVec3::new(-1, -1, -1))));
+        assert!(SourceShape::ALL_AIR.subtree_empty(LodKey::new(20, IVec3::new(-1, 0, 0))));
+        assert_eq!(
+            SourceShape::ALL_AIR.class_of(LodKey::new(20, IVec3::new(-32, 31, 0))),
+            Some(NodeClass::Empty)
+        );
+        // Invalid keys are unknown.
+        for key in [
+            LodKey::new(21, IVec3::ZERO),
+            LodKey::new(0, IVec3::new(1 << 25, 0, 0)),
+        ] {
+            assert_eq!(SourceShape::ALL_AIR.class_of(key), None, "{key:?}");
+            assert!(!SourceShape::ALL_AIR.subtree_empty(key), "{key:?}");
+        }
+        // A core outside its hull contradicts itself: nothing is claimed.
+        let broken = SourceShape {
+            core: cube(100, 300),
+            hull: cube(-10, 10),
+        };
+        assert_eq!(broken.class_of(LodKey::new(1, IVec3::new(2, 2, 2))), None);
     }
 }

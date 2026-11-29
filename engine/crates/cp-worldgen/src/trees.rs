@@ -327,6 +327,10 @@ struct CrownShapes {
     count: usize,
     cone: Option<Cone>,
     grow: i64,
+    /// The closed canopy of [`TreeStyle::closed_canopy`]: the inclusive height range (half
+    /// metres) of the crown as made, outside which no cell centre belongs to it (the shapes
+    /// grow sideways only), and inside which the cells of the trunk's column do.
+    closed: Option<(i64, i64)>,
 }
 
 impl CrownShapes {
@@ -335,6 +339,9 @@ impl CrownShapes {
     }
 
     fn contains(&self, p: [i64; 3]) -> bool {
+        if self.closed.is_some_and(|(lo, hi)| p[1] < lo || p[1] > hi) {
+            return false;
+        }
         self.blobs().iter().any(|blob| blob.contains(p))
             || self.cone.is_some_and(|cone| cone.contains(p, self.grow))
     }
@@ -368,6 +375,15 @@ pub(crate) struct TreeStyle {
     /// at the crown base, compact stand-ins for slender crowns on the canopy levels (see the
     /// module documentation).
     pub(crate) distant_crowns: bool,
+    /// On the canopy levels the crown keeps its own shapes, grown sideways by half a cell,
+    /// instead of the compact stand-in for slender crowns, and the cells of the trunk's column
+    /// up to the crown's own top belong to it: the top of a crown is then the lattice plane
+    /// nearest to the crown's own top on every canopy level, so the tops of two neighbouring
+    /// levels differ by half a coarse cell at most (the compact stand-ins end at 60 percent of
+    /// a spruce's height and at a height that depends on the level's growth; gate A10 of
+    /// docs/STREAMING.md). The caller closes such crowns down to the ground
+    /// ([`close_canopy_columns`]), which also keeps them from reading as posts in the air.
+    pub(crate) closed_canopy: bool,
 }
 
 impl TreeStyle {
@@ -394,13 +410,51 @@ pub(crate) const LANDSCAPE_TREES: TreeStyle = TreeStyle {
     trunk_max_level: TREE_RASTER_MAX_LEVEL,
     crown_max_level: TREE_CANOPY_MAX_LEVEL,
     distant_crowns: true,
+    closed_canopy: false,
 };
+
+/// The landscape features of the cube bodies: as [`LANDSCAPE_TREES`], with crowns that keep
+/// their own shapes on the canopy levels and are closed down to the ground there (see
+/// [`TreeStyle::closed_canopy`]).
+pub(crate) const CUBE_TREES: TreeStyle = TreeStyle {
+    trunk_max_level: TREE_RASTER_MAX_LEVEL,
+    crown_max_level: TREE_CANOPY_MAX_LEVEL,
+    distant_crowns: true,
+    closed_canopy: true,
+};
+
+/// Closes the crowns drawn into `canvas` down to the ground: in every column of the canvas
+/// each open cell below a drawn cell takes the state of the nearest drawn cell above it,
+/// down to the column's first writable row (`open_from(x, z)`: the rows from it upwards are
+/// the ones the terrain left open). The canvas must reach above every crown of its columns.
+///
+/// On the canopy levels a crown has no trunk; left floating, the sky showed below every far
+/// crown on the horizon, enclosed by the crown, the ground and the crowns beside it (the
+/// enclosed background pixels of gate A1, docs/STREAMING.md §9 and §14 K3).
+pub(crate) fn close_canopy_columns(canvas: &mut Canvas<'_>, open_from: impl Fn(i64, i64) -> i64) {
+    let region = canvas.region;
+    for z in region.min[2]..region.max[2] {
+        for x in region.min[0]..region.max[0] {
+            let from = open_from(x, z).max(region.min[1]);
+            let mut above = BlockStateId::AIR;
+            for y in (from..region.max[1]).rev() {
+                let index = region.index(x, y, z);
+                if canvas.out[index].is_air() {
+                    canvas.out[index] = above;
+                } else {
+                    above = canvas.out[index];
+                }
+            }
+        }
+    }
+}
 
 /// The tree of the structure set: a structure, kept (conservatively) on every level.
 pub(crate) const STRUCTURE_TREES: TreeStyle = TreeStyle {
     trunk_max_level: MAX_LOD_LEVEL,
     crown_max_level: MAX_LOD_LEVEL,
     distant_crowns: false,
+    closed_canopy: false,
 };
 
 /// Stand-ins of the canopy levels are at most this many times as tall as wide (in tenths).
@@ -485,12 +539,27 @@ impl Tree {
             count: self.blob_count,
             cone: self.cone,
             grow: 0,
+            closed: None,
         };
         if !style.distant(level) {
             return shapes;
         }
         let grow = 1_i64 << level;
         let canopy = level > style.trunk_max_level;
+        if canopy && style.closed_canopy {
+            // Sideways by half a cell, as on the rasterised levels, but not upwards: a cell
+            // belongs to the crown when its centre lies no higher than the crown's own top,
+            // so the top of the crown's column is the lattice plane nearest to that top on
+            // every canopy level, and two such levels differ by half a coarse cell at most.
+            let (lo, hi) = self.crown_bounds(0, style);
+            for blob in &mut shapes.blobs[..shapes.count] {
+                blob.radii[0] += grow;
+                blob.radii[2] += grow;
+            }
+            shapes.grow = grow;
+            shapes.closed = Some((lo[1], hi[1]));
+            return shapes;
+        }
         let stand_in = match self.kind {
             FeatureKind::Tree(Species::Spruce) if canopy => self.cone.map(|cone| {
                 let height = cone.top - cone.bottom;
@@ -593,7 +662,18 @@ impl Tree {
     fn in_crown(&self, shapes: &CrownShapes, level: u8, cell: [i64; 3]) -> bool {
         let size = 1_i64 << level;
         let centre = cell.map(|c| (2 * c + 1) * size);
-        shapes.contains(centre) || cell == self.anchor_cell(level)
+        let column = shapes.closed.is_some_and(|(lo, hi)| {
+            cell[0] == self.x >> level
+                && cell[2] == self.z >> level
+                && (lo..=hi).contains(&centre[1])
+        });
+        // A closed canopy needs its anchor cell only where the crown is too small to hold a
+        // cell centre of the trunk's column: the anchor cell may lie above the crown's top.
+        let anchored = shapes.closed.is_none_or(|(lo, hi)| {
+            let (first, end) = cells_with_centres_in(level, lo, hi);
+            first >= end
+        });
+        shapes.contains(centre) || column || (anchored && cell == self.anchor_cell(level))
     }
 
     /// True when `cell` of `level` overlaps a trunk voxel at or below `end`.
@@ -637,6 +717,17 @@ impl Tree {
             for axis in 0..3 {
                 lo[axis] = lo[axis].min(a[axis]);
                 hi[axis] = hi[axis].max(b[axis]);
+            }
+        }
+        if let Some((bottom, top)) = shapes.closed {
+            // No cell centre outside the crown's own heights; the trunk's column within them.
+            lo[1] = bottom.min(self.anchor[1]);
+            hi[1] = top.max(self.anchor[1]);
+            let size = 1_i64 << level;
+            for (axis, trunk) in [(0, self.x), (2, self.z)] {
+                let centre = (2 * (trunk >> level) + 1) * size;
+                lo[axis] = lo[axis].min(centre);
+                hi[axis] = hi[axis].max(centre);
             }
         }
         (lo, hi)
@@ -805,7 +896,7 @@ fn lobes(tree: &mut Tree, centre: [i64; 3], radius: i64, flat: i64, count: u32, 
 /// spruce, which already reaches [`TREE_MAX_HEIGHT`]) a taller trunk. Every shape keeps inside
 /// [`TREE_MAX_RADIUS`] and [`TREE_MAX_HEIGHT`], and its bare trunk below the crown short
 /// enough for the distant crowns of the coarse levels (tests check both).
-fn shape(
+pub(crate) fn shape(
     kind: FeatureKind,
     [x, base, z]: [i64; 3],
     size: f64,
@@ -1608,6 +1699,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn closed_canopies_end_at_the_plane_nearest_to_the_crown_top() {
+        // The cube's style on the canopy levels: no trunk, the trunk's column filled up to
+        // the crown's own top, so the top plane is the lattice plane nearest to that top and
+        // two canopy levels differ by half a coarse cell at most (gate A10). The landscape
+        // style of the plane hills keeps its compact stand-ins (tested below).
+        let mut compared = 0;
+        for t in samples(240) {
+            if !matches!(t.kind, FeatureKind::Tree(_)) {
+                continue;
+            }
+            let (lo, hi) = t.crown_bounds(0, CUBE_TREES);
+            let mut planes = Vec::new();
+            for level in 2..=3_u8 {
+                let found = cells(&t, level, CUBE_TREES);
+                assert!(!found.is_empty());
+                assert!(found.iter().all(|c| c.1 == TreePart::Crown), "{t:?}");
+                // Cell size in half metres.
+                let size = 2_i64 << level;
+                let top = found.iter().map(|c| c.0[1]).max().unwrap();
+                let plane = (top + 1) * size;
+                // A crown that holds a cell centre of its trunk's column ends within half a
+                // cell of its own top; a smaller one is its anchor cell.
+                let holds_centre = (lo[1]..=hi[1]).any(|y| (y - size / 2).rem_euclid(size) == 0);
+                if holds_centre {
+                    assert!(
+                        plane - hi[1] <= size / 2 && hi[1] - plane < size / 2,
+                        "level {level}: plane {plane}, top {} of {t:?}",
+                        hi[1]
+                    );
+                    planes.push(plane);
+                }
+                // The trunk's column is part of the crown from its top cell down.
+                let column = [t.x >> level, t.z >> level];
+                assert!(
+                    found
+                        .iter()
+                        .any(|c| c.0[1] == top && [c.0[0], c.0[2]] == column)
+                        || !holds_centre,
+                    "level {level}: {t:?}"
+                );
+            }
+            if let [fine, coarse] = planes[..] {
+                assert!((coarse - fine).abs() <= 8, "{fine} {coarse} {t:?}");
+                compared += 1;
+            }
+        }
+        assert!(compared >= 60, "{compared}");
+    }
+
+    #[test]
+    fn closing_a_canopy_fills_the_open_cells_below_the_crowns() {
+        let palette = numbered_palette();
+        let region = Region::new([0, 0, 0], [3, 6, 2]);
+        let mut out = vec![BlockStateId::AIR; region.volume()];
+        out[region.index(0, 4, 0)] = palette.leaves;
+        out[region.index(1, 5, 1)] = palette.leaves_birch;
+        out[region.index(1, 2, 1)] = palette.leaves_spruce;
+        let mut canvas = Canvas {
+            level: 3,
+            region,
+            out: &mut out,
+        };
+        // Column (0, 0) is open from row 2, (1, 1) from row 0, (2, 0) holds no crown.
+        close_canopy_columns(&mut canvas, |x, z| if (x, z) == (0, 0) { 2 } else { 0 });
+        let at = |x, y, z| out[region.index(x, y, z)];
+        assert_eq!(
+            [at(0, 5, 0), at(0, 4, 0)],
+            [BlockStateId::AIR, palette.leaves]
+        );
+        assert_eq!([at(0, 3, 0), at(0, 2, 0)], [palette.leaves; 2]);
+        assert_eq!([at(0, 1, 0), at(0, 0, 0)], [BlockStateId::AIR; 2]);
+        assert_eq!([at(1, 4, 1), at(1, 3, 1)], [palette.leaves_birch; 2]);
+        assert_eq!([at(1, 1, 1), at(1, 0, 1)], [palette.leaves_spruce; 2]);
+        assert!((0..6).all(|y| at(2, y, 0).is_air()));
     }
 
     #[test]
