@@ -72,6 +72,53 @@ Neue Energiequelle → neue Transportebene → **neue Reichweite** → Außenpos
 | 2–3 h | Wasserrad, Wellen, erstes Förderband |
 | 3–5 h | Eisenlinie läuft automatisch; Dampfkessel als nächstes Tor |
 
+### Die Spielfigur
+
+**Wer du bist.** Eine Siedlerin oder ein Siedler: ein normal großer Mensch mit Arbeitsstiefeln und einer **Kraxe** auf dem Rücken (ein Tragegestell aus Holz). Die Kraxe wächst mit den Zeitaltern: Korb, Lederpack, Werkzeugtornister, später Module für Lebenserhaltung und Schub. Sie bleibt immer am Körper. Das Markenzeichen der Figur sind ihre Hände: Man sieht sie an Kanten, an Leitern und beim Tragen. Sie ist bewusst keine Minecraft-Figur.
+
+**Maße.** 1,70 m groß, einen halben Block breit, Augen auf 1,55 m. Ein Block ist hüfthoch, eine Tür zwei Blöcke, ein bequemer Raum drei. Geduckt 1,25 m (durch 1,5 m hohe Durchgänge), kriechend 0,75 m (durch 1 m hohe Gänge und Fenster).
+
+**Bewegen.**
+- Gehen 4 m/s (ein flottes Spieltempo, gut 14 km/h), in einer Viertelsekunde auf Tempo, Stopp nach 33 cm. Rennen 6,5 m/s mit einer halben Sekunde Anlauf und knapp 1 m Bremsweg; auch beim Rennen lässt sie sich flink lenken. Keine Ausdauerleiste.
+- Der Sprung ist ein kurzer Hüpfer von 0,5 m. Auf Blöcke kommt man **mit den Händen**: Sprungtaste vor einer Kante, und die Figur stemmt sich hoch (1 m in 0,35 s, im Lauf in 0,25 s). Halbstufen und Treppen geht sie ohne Taste.
+- Zäune übersteigt sie. Mauern bis 2 m schafft sie mit Anspringen und Klimmzug; ihre Hände reichen auf der Heimat bis 2,40 m. Höhere Mauern brauchen Leiter, Gerüst oder Seil; auf Kiesel reichen die Hände im Anzug bis gut 3,2 m. Tiere klettern und springen nicht; für eine Weide reicht ein 1 m hoher Zaun.
+- Sie kann an Kanten hängen, sich seitwärts hangeln und sich hinablassen; das verkürzt einen Sturz um 1,9 m. Absätze bis 1,9 m klettert sie kontrolliert hinunter, auch kriechend aus einem Fenster.
+- Beim normalen Gehen bleibt sie stehen, wo du dich beim Hinunterfallen abrollen müsstest (auf der Heimat ab gut 2 m). Rennen oder Springen hebt das auf. Mit gedrückter Ducktaste hält sie an jeder Kante und kann sich 20 cm darüber lehnen, zum Brückenbauen.
+- Schwere Dinge (Stamm, Kiste, Jungtier) trägt sie in beiden Armen mit 2,6 m/s. Ab den Fahrzeugen zieht sie Schlitten und Karren am Seil.
+- Waten bremst, ab 1,36 m Wassertiefe schwimmt sie (1,8 m/s), getaucht wird in Blickrichtung. Aus dem Wasser zieht sie sich auf Kanten bis 1 m über der Oberfläche.
+
+**Hoch hinaus bauen.** Statt sich hochzuhüpfen und Blöcke unter sich zu setzen, baut man von Anfang an **Stangengerüste** (billig aus Stöcken und Fasern; man setzt sie auch dorthin, wo man gerade steht, steigt hinein, klettert darin hinauf und hinunter und steht oben darauf), Leitern und Seile.
+
+**Würfelkante.** Man geht einfach weiter. Auf den letzten 1,5 m neigt sich die Figur über den Grat, die Steilwand wird zum Boden, und nach weiteren 1,5 m steht sie aufrecht auf der neuen Seite. Vorwärts bleibt vorwärts. Wer auf dem Grat stehen bleibt, sieht in beide Welten. Geduckt hält die Kante fest. Ein Sprung über die Kante landet sanft auf der neuen Seite. Sprunghöhe und Tempo bleiben an der Kante gleich; weil die Schwerkraft dort schwächer ist, dauern Sprünge etwas länger und Stürze sind milder. Einen Boden, den man über die Kante hinaus baut, kann man auf der Heimat gut 60 m weit begehen (auf Kiesel 9 m); dann wird er zur Wand, und die Figur bleibt stehen.
+
+**Stürze.** Es zählt die Aufprallgeschwindigkeit. Heimat: bis etwa 2 m nichts, bis 7,5 m abrollen, darüber verletzt, ab etwa 23 m tödlich. Ins tiefe Wasser (ab 1,5 m) darf man doppelt so schnell fallen. Nach dem Tod wacht man an der Basis auf; das Inventar wartet in einer Kiste am Unfallort, die Kraxe und die getragene Ausrüstung bleiben am Körper.
+
+**Jede Welt im Körper** (auf einer Welt überall gleich, auch an Kanten und Ecken).
+
+| Körper | Sprung | Gefühl |
+|---|---|---|
+| Heimat | 0,50 m | der Maßstab |
+| Kiesel | 1,33 m im Anzug | 2,5 s in der Luft, Rennen wird zum Hüpfgang, 3-m-Mauern erreichbar, Stürze bis 13 m harmlos |
+| Cinder | 0,81 m im Anzug | leicht und federnd, Sprints zum Bunker |
+| Ignis | 0,48 m | fast wie auf der Heimat; gefährlich ist die Luft (Filter) |
+| Thalassa | 0,53 m | Waten, Schwimmen, Tauchen |
+| Glacia | 0,60 m im Anzug | Eis rutscht, bis man Steigeisen hat |
+| Zephyr | 0,86 m | weite Sprünge, Sturm schiebt, geduckt weniger |
+| Relikt | 0,60 m im Anzug | Ruinenklettern |
+| Station | – | schweben, abstoßen (2,5 m/s), an Griffen entlanghangeln |
+
+**Ausrüstung je Zeitalter** (verändert den Körper spürbar; schwere Ausrüstung senkt Sprung und Hochstemmen, der Inhalt der Kraxe wiegt nichts):
+- Steinzeit: Kraxe, Stangengerüst, Strickleiter, Faserseil, Schlitten.
+- Bronzezeit: Kletterhaken, Karren, Lasttiere. Reiten kommt später mit einem eigenen Vertragszusatz.
+- Mechanik: Steigeisen, Wurfhaken, Taucherhelm.
+- Dampf & Stahl: Gleiter, Fallschirm.
+- Elektrizität: Seilwinde, Stirnlampe.
+- Raumfahrt: Raumanzug (20 kg), Lebenserhaltung für die Kraxe, Magnetstiefel, Steuerdüsen.
+- Interplanetar: Schutzanzug je Planet, Schubmodul für die Kraxe, Sicherungsleine.
+- Interstellar: Exo-Rahmen, der das Gewicht der Ausrüstung trägt.
+
+Alle Maße und Werte stehen in `player.toml` und lassen sich ohne Programmieren ändern. Der Vertrag dazu steht in `engine/docs/PHYSIK.md`, Abschnitt „Characters and items“.
+
 ### Zeitalter
 
 | # | Zeitalter | Energie | Neue Transportebene | Schlüsselmaterial | Tor zum nächsten |
@@ -179,7 +226,7 @@ Neuer Ordner `engine/` als eigener Cargo-Workspace. Der Altcode bleibt unangetas
 | `cp-app` | Programm: Fenster, Eingabe, Debug-Anzeigen, Betrieb ohne Fenster |
 | `cp-tools` | Fähigkeiten-Abfrage der Grafikkarte, Benchmark, Bildvergleich, Karten-Backen |
 
-**Wird portiert** (reine, gut geprüfte Mathematik): Schwerkraft-Potential (`src/physics/mod.rs`), Spielerbewegung (`src/physics/player.rs`), Bahn-Integration, Baum- und Höhlenformen (`src/world/generation/trees.rs`, `caves.rs`), Ideen aus `render/lod.rs`. **Wird nicht portiert:** `Game`, Maschinen, Speicherformat, Renderer.
+**Wird portiert** (reine, gut geprüfte Mathematik): Schwerkraft-Potential (`src/physics/mod.rs`), Bahn-Integration, Baum- und Höhlenformen (`src/world/generation/trees.rs`, `caves.rs`), Ideen aus `render/lod.rs`. **Wird nicht portiert:** `Game`, Maschinen, Speicherformat, Renderer.
 
 ## B3. Voxel-Techniken – Urteil
 
@@ -244,6 +291,27 @@ Zielbudget auf der GTX 1080 bei 1080p: **13,4 ms** (74 Bilder/s); dynamische Auf
 
 Dazu in späteren Grundsteinen: Nässe und Schneedecke je nach Himmelssicht, GPU-Partikel (Regen, Schnee), Gras und Blätter als Detail-Instanzen mit Wind. **Texturen:** eigener prozeduraler 16-Pixel-Satz als Standard (frei von fremden Rechten); die vorhandenen Platzhalter-Texturen sind zuschaltbar und als solche markiert.
 
+### Effekte (VFX), ergänzt am 28.11.
+
+Ein eigenes Effekt-System kommt mit E9. Effekte sind Daten im Inhaltspaket, genau wie Blöcke, und alle Bilder dafür stammen aus dem eigenen prozeduralen Texturgenerator.
+
+- **GPU-Partikel**, berechnet auf der Grafikkarte: Funken, Glut, Asche, Staub beim Graben, Spritzer beim Eintauchen, Regen und Schnee. Sie stoßen grob am Gelände an, werden von Sonne, Nebel und Blocklicht beleuchtet und können selbst leuchten (Lagerfeuer, Lava).
+- **Rauch, Dampf und Feuer** als weiche, beleuchtete Partikel mit kleinen Bildfolgen: Lagerfeuer, Fackeln, Brennofen, Schornsteine, Dampfkessel und Dampfmaschinen.
+- **Spuren und Bänder:** Raketenstrahl und Abgasfahne, Meteoritenschweif, verästelte Blitze mit Lichtblitz.
+- **Lichtstrahlen** aus „Optik statt Redstone“: sichtbar in Nebel und Staub über das Volumetrik-Volumen, Farbfilter und Prismen färben sie.
+- **Hitzeflimmern** über Feuer, Öfen, Lava und Triebwerken; eine Druckwelle beim Raketenstart.
+- **Eintrittsplasma** (Owner-Idee vom 28.11.): Tritt ein Fahrzeug in eine Atmosphäre ein, glüht vor ihm eine Plasmahülle auf, mit leuchtendem Schweif, Funken und Hitzeflimmern. Ihr Licht färbt Fahrzeug, Wolken und Landschaft orange bis violett.
+  - Wie stark es glüht, richtet sich nach Luftdichte und Tempo an den Flächen, die gegen den Fahrtwind stehen. Die Physik kennt diese Flächen schon (ihre Strömungsflächen), das Glühen sitzt also genau dort, wo das Fahrzeug die Luft trifft.
+  - Weil das Sonnensystem kompakt ist, fliegt man langsamer als echte Raumkapseln. Deshalb ist die Optik auf unsere Geschwindigkeiten abgestimmt, und das Plasma ist beim Abstieg aus dem Orbit zu sehen.
+  - Bauten nehmen dabei keinen Schaden.
+  - Zum ersten Mal zu sehen ist es in E9 als Pflichtbild mit einer Testkapsel im Abstieg; im Spiel kommt es mit der Raumfahrt.
+- **Schilde und Tore:** Schildkuppeln (Cinder), später der Sternentor-Effekt.
+- **Bildschirm-Effekte:** unter Wasser, vereistes oder beschlagenes Visier, Schwefelnebel, Blendung bei Sonnenstürmen, Verletzung.
+- **Wetter-Gefahren** nutzen dieselben Bausteine: Schneesturm und Schwefelnebel im Volumetrik-Volumen plus Partikel, Tornados als Wirbel aus Staub und herumfliegenden Teilchen (nur optisch, Bauten nehmen nie Schaden), Meteoritenschauer und Sonneneruptionen.
+- Effekte sind rein optisch und laufen nur beim Spieler. Ausgelöst werden sie durch Ereignisse der Simulation (Landung, Maschine läuft, Rakete zündet). So sehen im Koop alle dasselbe, und die Simulation wird nicht belastet.
+- **Budget:** Die Effekte teilen sich die 2,0 ms Reserve im Bildbudget mit der Benutzeroberfläche; wie viele Partikel es gibt, richtet sich nach der Grafikstufe.
+- Jeder Spielschritt in Phase II bringt seine Effekte als Daten mit, zum Beispiel die Raketen in der Raumfahrt und die Schilde im Interplanetaren.
+
 ## B6. Geschwindigkeitsziele (werden gemessen, nicht versprochen)
 
 - Abstiegsflug Orbit → Boden: P99 unter 16,6 ms, kein Einzelbild über 20 ms beim Nachladen.
@@ -278,7 +346,7 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 | **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
 | **E7** | Wolken, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit) |
 | **E8** | Simulationskern: Befehle, Takt, Spielerkörper, Kollision, Bauen/Abbauen, Speichern | laufen, graben, bauen auf allen sechs Seiten; Spielstand übersteht Neustart |
-| **E9** | Wetter und Detail: Partikel, Nässe, Schnee, Gras mit Wind | Schneesturm- und Regenszene als Vergleichsbild im Budget |
+| **E9** | Wetter, Effekte und Detail: Effekt-System (Partikel, Rauch, Feuer, Lichtstrahlen, Hitzeflimmern, Bildschirm-Effekte), Nässe, Schnee, Gras mit Wind | Vergleichsbilder im Budget: Schneesturm, Regen, Lagerfeuer bei Nacht mit Rauch und Funken, Dampfmaschine, Lichtstrahl im Nebel, Wasserspritzer, Eintrittsplasma einer Testkapsel |
 
 ## Phase II – Das Spiel auf der neuen Engine
 
