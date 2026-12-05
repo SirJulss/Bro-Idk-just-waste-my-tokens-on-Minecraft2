@@ -419,6 +419,29 @@ Zielbudget auf der GTX 1080 bei 1080p: **13,4 ms** (74 Bilder/s); dynamische Auf
 
 Dazu in späteren Grundsteinen: Nässe und Schneedecke je nach Himmelssicht, GPU-Partikel (Regen, Schnee), Gras und Blätter als Detail-Instanzen mit Wind. **Texturen:** eigener prozeduraler 16-Pixel-Satz als Standard (frei von fremden Rechten); die vorhandenen Platzhalter-Texturen sind zuschaltbar und als solche markiert.
 
+### Qualitätsstufen bis zur Spitzenklasse (Owner, 5.12.)
+
+Owner: „bei E5 ist es mir besonders wichtig, dass wenn Leute ne RTX 500000 haben, dass die eben dann auch eine unglaubliche Grafik bekommen können.“
+
+- Die GTX 1080 bleibt die verbindliche Untergrenze: das Budget oben gilt für die Stufe **Hoch** auf ihr.
+- Nach oben gibt es **keine eingebaute Decke.** Jeder Bildschritt hat Qualitätsregler, und die Stufen **Ultra** und **Maximum** nutzen aus, was eine Karte kann. Die Engine schlägt die Stufe aus dem Fähigkeiten-Bericht vor (E0), der Spieler kann sie ändern.
+- Auf Spitzenkarten:
+  - **Raytracing**, sobald die Karte es kann: weiche Schatten von flächigen Lichtquellen, mehrfach gestreutes indirektes Licht, echte Spiegelungen.
+  - Ein **Pfadverfolgungs-Modus** für Standbilder und Vergleichsbilder.
+  - Volle Auflösung für Wolken, Nebel und Volumetrik, mehr Schattenkaskaden, größere Sichtweite und feinere Detailstufen, mehr Partikel und dichteres Gras.
+- Die Stufen bleiben gleichwertig im Spiel: Wer weniger Grafik hat, sieht dieselbe Welt und hat keinen Nachteil.
+- **E5-Abnahme:** Vergleichsbilder je Stufe (Hoch, Ultra, Maximum) an denselben Kameras. Die oberste Stufe muss sichtbar deutlich besser aussehen. Ein Test zeigt, dass Raytracing nur gewählt wird, wenn die Karte es meldet.
+
+### Wolken und Nebel (Owner, 5.12.)
+
+Owner: „wichtig wäre halt, dass die Wolken irgendwann die aktuellen ersetzen, weil die Wolken gerade mitwandern nach oben. Morgens Nebel z. B. an Sümpfen.“
+
+- **Wolken sind Teil der Welt:** Sie hängen fest in der Atmosphäre und ziehen mit dem Wind. Sie haben eine Unter- und Obergrenze, man kann in sie hinein-, durch sie hindurch- und über sie hinwegfliegen, und aus dem Orbit sieht man die Wolkendecke. Sie werfen Schatten auf das Gelände.
+- **Nebel:** Bodennebel und Morgennebel in Senken und Tälern, über Sümpfen, Flüssen und Seen. Er entsteht nach Tageszeit, Feuchte, Temperatur und Wind und löst sich auf, wenn die Sonne den Boden wärmt. Er nutzt das Volumetrik-Volumen (Froxel-Nebel).
+- **Jeder Planet hat seinen eigenen Himmel.** E5 berechnet die Himmelsfarbe aus den Luftdaten des Körpers (Streuung und Absorption). Statt überall Heimats Blau sieht man dann zum Beispiel einen gelblich-schwefligen Himmel auf Ignis und einen blassen, kalten auf Glacia. In E7 bekommt jeder Planet eigene Wolken oder keine: Schneewolken auf Glacia, Schwefeldunst auf Ignis, Sturmwolken auf Zephyr, keine auf Kiesel und Cinder.
+- **Übergang in E5:** Die bisherige Wolkenschicht wandert mit der Kamera nach oben. E5 bindet sie an eine feste Höhe in der Welt (eine flache, durchfliegbare Schicht), bis E7 sie durch die volumetrischen Wolken ersetzt.
+- **E7-Abnahme** zusätzlich: Morgennebel über einem Sumpf, Flug durch eine Wolkendecke, Wolkendecke aus dem Orbit.
+
 ### Effekte (VFX), ergänzt am 28.11.
 
 Ein eigenes Effekt-System kommt mit E9. Effekte sind Daten im Inhaltspaket, genau wie Blöcke, und alle Bilder dafür stammen aus dem eigenen prozeduralen Texturgenerator.
@@ -470,9 +493,9 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 | **E2** | Renderer-Kern: Bildschritt-Graph, GPU-getriebene Voxel-Pipeline, G-Buffer, Debug-Ansichten, Zeitmessung | Testwelt mit mehreren tausend Chunks; Bild ohne Fenster als PNG |
 | **E3** | Nachladen und Detailstufen: Octree, Aufgaben, Cache, Überblendung | nahtloser Flug vom Block in den Orbit eines 41-km-Würfels; Benchmark-Strecke |
 | **E4** | Universum: mehrere Körper, Bahnen, Rotation, Sternkatalog, Karten-Kamera | auf der Heimat stehen, Mond und Planeten sehen; ohne Ladebild hinfliegen; Zoom bis zur Galaxie |
-| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit); Budget gemessen |
+| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping; Qualitätsstufen bis zur Spitzenklasse (Raytracing, wenn vorhanden); Wolkenschicht in fester Höhe | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit), dazu je Qualitätsstufe; Budget gemessen |
 | **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
-| **E7** | Wolken, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit) |
+| **E7** | Wolken (in der Welt verankert, ersetzen die alte Schicht), Bodennebel und Morgennebel, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit, Morgennebel über einem Sumpf, Flug durch eine Wolkendecke) |
 | **E8** | Simulationskern: Befehle, Takt, Spielerkörper, Kollision, Bauen/Abbauen, Speichern | laufen, graben, bauen auf allen sechs Seiten; Spielstand übersteht Neustart |
 | **E9** | Wetter, Effekte und Detail: Effekt-System (Partikel, Rauch, Feuer, Lichtstrahlen, Hitzeflimmern, Bildschirm-Effekte), Nässe, Schnee, Gras mit Wind | Vergleichsbilder im Budget: Schneesturm, Regen, Lagerfeuer bei Nacht mit Rauch und Funken, Dampfmaschine, Lichtstrahl im Nebel, Wasserspritzer, Eintrittsplasma einer Testkapsel |
 | **E10** | Ton und Musik: Raumklang, Musik mit Übergängen und Leitmotiven, Stimmen mit Untertiteln, Zwischensequenzen mit Kamerafahrten | Prolog-Szene 3 (Erwachen auf Heimat) mit Ton als Vorführung; Tonbudget gemessen |
