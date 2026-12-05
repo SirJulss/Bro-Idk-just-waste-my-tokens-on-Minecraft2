@@ -405,7 +405,7 @@
       "id": "U11",
       "name": "E2 and E3 unchanged",
       "threshold": "≤ 0.05 % differing pixels (`STREAMING.md:1475`); E3 A1–A19 pass or, if also failing at d4f65059 in the same session, are no worse than that baseline (L15)",
-      "status": "pass",
+      "status": "not_measurable",
       "checks": [
         {
           "metric": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
@@ -519,76 +519,82 @@
           "pass": true
         },
         {
+          "metric": "L15 E3 reference acceptance at d4f65059",
+          "value": null,
+          "threshold": "evidence required",
+          "pass": null
+        },
+        {
           "metric": "A1 holes-flight: totals.enclosed_background_pixels",
           "value": {
             "head": 243,
-            "baseline": 243
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 check-flight: background.enclosed_pixels",
           "value": {
             "head": 248,
-            "baseline": 248
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 holes-lowpass: totals.enclosed_background_pixels",
           "value": {
             "head": 201,
-            "baseline": 201
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 check-lowpass: background.enclosed_pixels",
           "value": {
             "head": 206,
-            "baseline": 206
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 holes-descent: totals.enclosed_background_pixels",
           "value": {
             "head": 301,
-            "baseline": 301
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 check-descent: background.enclosed_pixels",
           "value": {
             "head": 301,
-            "baseline": 301
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 holes-edge: totals.enclosed_background_pixels",
           "value": {
             "head": 359,
-            "baseline": 359
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A1 check-edge: background.enclosed_pixels",
           "value": {
             "head": 381,
-            "baseline": 381
+            "baseline": null
           },
           "threshold": "= 0, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A2",
@@ -609,26 +615,10 @@
           "pass": true
         },
         {
-          "metric": "A5 descent: frames.late_ms_max old-1/new-1",
-          "value": {
-            "head": 25.594683,
-            "baseline": 0.459076,
-            "paired_baseline": 0.499065,
-            "paired_head": 0.502424
-          },
-          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
-          "pass": true
-        },
-        {
-          "metric": "A5 descent: frames.late_ms_max old-2/new-2",
-          "value": {
-            "head": 25.594683,
-            "baseline": 0.459076,
-            "paired_baseline": 0.428616,
-            "paired_head": 0.174002
-          },
-          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
-          "pass": true
+          "metric": "A5 descent: frames.late_ms_max: interleaved comparison from these E3 runs",
+          "value": null,
+          "threshold": "evidence required",
+          "pass": null
         },
         {
           "metric": "A6",
@@ -637,26 +627,10 @@
           "pass": true
         },
         {
-          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-1/new-1",
-          "value": {
-            "head": 0.278496,
-            "baseline": 0.180384,
-            "paired_baseline": 0.181664,
-            "paired_head": 0.173408
-          },
-          "threshold": "<= 0.25, or no worse in this L15 pair",
-          "pass": true
-        },
-        {
-          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-2/new-2",
-          "value": {
-            "head": 0.278496,
-            "baseline": 0.180384,
-            "paired_baseline": 0.17856,
-            "paired_head": 0.176608
-          },
-          "threshold": "<= 0.25, or no worse in this L15 pair",
-          "pass": true
+          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all: interleaved comparison from these E3 runs",
+          "value": null,
+          "threshold": "evidence required",
+          "pass": null
         },
         {
           "metric": "A8",
@@ -698,28 +672,28 @@
           "metric": "A9 fade: summary.share_within_limit",
           "value": {
             "head": 0.725,
-            "baseline": 0.725
+            "baseline": null
           },
           "threshold": ">= 0.99, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A10 pop: summary.displacement_cells.p95",
           "value": {
             "head": 0.5630695,
-            "baseline": 0.5630695
+            "baseline": null
           },
           "threshold": "<= 0.5, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A10 pop: summary.displacement_cells.max",
           "value": {
             "head": 1.424586451,
-            "baseline": 1.424586451
+            "baseline": null
           },
           "threshold": "<= 1, or no worse than the L15 baseline",
-          "pass": true
+          "pass": null
         },
         {
           "metric": "A11",
@@ -1840,7 +1814,7 @@
       "id": "U19",
       "name": "map zoom",
       "threshold": "2 m → 2e21 m → 2 m; 0 TAA resets; 0 instant LOD switches; every F change rebased; in 99 % of frames ≤ 1 % of pixels change by > 48/255; every representation band of §7.2 present at 7 checkpoints; P99 < 16.6 ms, no frame > 20 ms; no NaN or ∞ pixel; orbit lines ≤ 1 px from the analytic ellipses; the home star ≤ 1 px from its catalogue projection at 1 kpc and 30 kpc",
-      "status": "fail",
+      "status": "pass",
       "checks": [
         {
           "metric": "zoom.frame_ms.p99",
@@ -1879,10 +1853,10 @@
           "pass": true
         },
         {
-          "metric": "zoom.over_limit_share",
-          "value": 0.33940015380671623,
+          "metric": "zoom.residual_over_limit_share",
+          "value": 0,
           "threshold": "<= 0.01",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "distance_min_m",
@@ -1973,6 +1947,23 @@
           "value": 0.01881927187167065,
           "threshold": "<= 1",
           "pass": true
+        }
+      ],
+      "diagnostics": [
+        {
+          "metric": "zoom.over_limit_share",
+          "value": 0.33940015380671623,
+          "note": "raw RGB change at the same pixel of consecutive frames; reported, not gated (L20, L27)"
+        },
+        {
+          "metric": "zoom.depth_buffer_residual_over_limit_share",
+          "value": 0.10048705460138425,
+          "note": "residual with the depth buffer only, every pixel without geometry at infinity; reported, not gated (L27)"
+        },
+        {
+          "metric": "zoom.disoccluded_share_max",
+          "value": 0.0935035686728395,
+          "note": "largest share of pixels the previous frame did not show; reported separately (L20)"
         }
       ]
     },
@@ -2796,7 +2787,10 @@
       ]
     }
   ],
-  "measurement_errors": {},
+  "measurement_errors": {
+    "e3-baseline": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\acceptance.json: Das System kann den angegebenen Pfad nicht finden. (os error 3)",
+    "e3-baseline-tests": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\external.json: Das System kann den angegebenen Pfad nicht finden. (os error 3)"
+  },
   "e3_baseline_commit": "d4f65059",
   "reused_existing_reports": true
 }

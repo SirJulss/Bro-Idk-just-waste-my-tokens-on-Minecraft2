@@ -36,6 +36,88 @@ Der Reparaturstand vom 1./2.12. war ein ungeprüfter Zwischenstand. Dieser Absch
 6. HDR-Klemmung im Universumspfad prüfen (Hinweis aus dem Review, nicht nachgemessen).
 7. Die übrigen veralteten Berichte (siehe oben) in einem vollständigen Lauf neu messen, dann `acceptance.json` neu schreiben.
 
+## Paket Karte, 5.12.: U19, Showcase 18, L23-Nacharbeiten
+
+Arbeitskopie des Karten-Pakets auf `6eaa4dc8`, Release, Vulkan bzw. DX12, GTX 1080, Treiber 582.53. Parallel liefen Builds und GPU-Arbeit anderer Pakete; alle Zeitwerte sind vorläufig. Bildmessungen sind deterministisch und davon unberührt. Arbeitsdateien liegen unter `engine/target/karte/`, `engine/target/u11-baseline-dx12/` und `engine/target/u11-head-dx12/`.
+
+### U19 · Bildänderung nach Reprojektion (L20, L27)
+
+**Verfahren.** Die Bildprüfung der Zoomroute steht jetzt in `measure/map_checks.rs` (`zoom`, aufgerufen über `instruments::zoom`). Jeder der 3.901 Frames liest zusätzlich seinen Tiefenpuffer zurück und wird mit dem vorherigen verglichen. Nach L27 stehen drei Werte im Bericht, bewertet wird nur der letzte:
+- **Roh, berichtet:** wie bisher ein Kanal um mehr als 48 Codes geändert, am selben Pixel, über alle Pixel. Schlüssel `over_limit_share`, in `acceptance.json` als Diagnose.
+- **Nur Tiefenpuffer, berichtet:** dieselbe Reprojektion wie beim Residuum, aber jedes Pixel ohne Geometrie bleibt im Unendlichen in Systemachsen; die Entfernungen von Inhalt ohne Tiefe und der Körperrand (unten) entfallen. Schlüssel `depth_buffer_residual_over_limit_share`, in `acceptance.json` als Diagnose. Gezählt wird im selben Durchgang wie das Residuum, und zwar vor dem Versuch mit diesen Entfernungen.
+- **Residuum mit Szenentiefe, bewertet:** Jedes Pixel wird mit den tatsächlich dargestellten Kameras beider Frames und seiner Szenentiefe (L27) in den vorherigen Frame reprojiziert. Geometrie ruht dabei im Renderframe, Pixel ohne Tiefe liegen zunächst im Unendlichen in Systemachsen. Gezählt wird ein Pixel, wenn ein Kanal mehr als 48 Codes außerhalb des Wertebereichs der vorherigen Pixel um die reprojizierte Stelle liegt (bilineare Umgebung, Pixel mit weniger als 1/64 Gewicht zählen nicht). Grundmenge sind die in beiden Frames sichtbaren Pixel. Ein Frame ist über der Grenze, wenn mehr als 1 % davon zählen; das Gate verlangt das in höchstens 1 % der Frames (`residual_over_limit_share` ≤ 0,01). Die Zahlen des §9 bleiben unverändert.
+- **Disokklusion, getrennt berichtet:** außerhalb des vorherigen Bildes, oder im vorherigen Frame hinter näherer Geometrie, die sich seither wegbewegt hat und dort, wo sie hingehört, noch gezeichnet ist. Verschwindet die verdeckende Geometrie stattdessen, wird das Pixel verglichen.
+- **Inhalt ohne Tiefe:** Kartenlinien, Marken, Beschriftungen, Sonne und Katalogsterne schreiben keine Tiefe. Erklärt das Unendliche ein solches Pixel nicht, prüft die Messung zusätzlich die Entfernung, in der der Frame dort solchen Inhalt zeichnet (aus `MapView::overlays`, den Beschriftungsfeldern von `placed_labels`, der Sonnenposition und dem Katalog wie in `sky_data.rs`), und die nächste Geometrie im Umkreis von 24 px (Luftleuchten am Rand eines Körpers). Hintergrund, auf dem der vorherige Frame solchen Inhalt zeichnete, der inzwischen weitergezogen und dort wieder gezeichnet ist, zählt als Disokklusion (`vacated`). Verschwundener Inhalt bleibt Residuum.
+
+Sechs Einheitstests ohne GPU sichern das Verfahren: Die L20-Rückfahrt um 10^(21/1800) über eine feste Schachbretttextur ändert 24,8 % der Pixel roh und 0 im Residuum; der Vergleich gegen den bilinearen Wert allein meldet dort 27,8 % der verglichenen Pixel. Ein Farbsprung an Ort und Stelle zählt vollständig. Freigelegter Hintergrund hinter einem seitlich ziehenden Körper ist Disokklusion, ein verschwindender Körper bleibt Residuum, auch während die Kamera fährt. Für Inhalt ohne Tiefe gilt dasselbe; der dabei mitgezählte Wert nur mit Tiefenpuffer gleicht dem Vergleich ganz ohne diese Entfernungen. Der sechste prüft, dass der Bericht die drei Werte getrennt zählt (Frames über der Grenze, größter Anteil und schlechtester Frame je Wert, `worst_frames`). Ein Test der Auswertung belegt, dass nur das Residuum mit Szenentiefe bewertet wird und Rohwert und Tiefenpuffer-Residuum als Diagnose erscheinen.
+
+**Ergebnis.** Der Rohwert bleibt bei 1.324 von 3.901 Frames (33,940 %), Spitze 25,044 % der Pixel. Byte-gleich mit dem eingecheckten Bericht sind die Bilder damit nicht belegt: Dieser stammt aus der Reparaturrunde vor den Korrekturen der Lead-Review (oben als veraltet geführt); sein größter Frame hat 519.323 statt jetzt 519.321 geänderte Pixel, die Spitzen ab 2 km, 20 km und 200 km weichen um 15, 18 und 1 Pixel ab. Die Läufe dieses Pakets (`target/karte/inspection-zoom-{a,b,c}.json`) haben untereinander gleiche Rohwerte; ein Kontrolllauf der Verifikation mit dem Endstand ergab einen byte-gleichen `inspection-zoom.json`. Nur mit dem Tiefenpuffer liegen 392 Frames über der Grenze (10,049 %): 33 bei 2×10⁴–2×10⁵ m (Luftleuchten am Rand Heimats, Beschriftung und Linien), 160 bei 2×10⁶–2×10⁸ m (Bahnlinien, SOI-Ringe, Marken und Beschriftungen beim Fokuswechsel zum System) und 199 bei 2×10¹⁷–2×10¹⁹ m (Katalogsterne mit Parallaxe). Alles davon ist bewegter Inhalt ohne Tiefe, keine Unstetigkeit.
+
+**Nachmessung nach L27** (5.12., 13:19–13:23 Uhr, Release-Binary dieses Stands, Vulkan, `CP_E4_REUSE_REPORTS=1` mit `CP_E4_REFRESH_REPORTS=inspection-zoom`, Protokoll `target/karte-l27/run.log`): Alle bisherigen Werte von `inspection-zoom.json` sind bitgleich geblieben. Neu sind das Residuum nur mit Tiefenpuffer, gesamt und je Dekade, und der schlechteste Frame je Wert (`worst_frames`). Der Tiefenpuffer-Wert gleicht dem Zwischenstand `target/karte/inspection-zoom-a.json` in der Zahl der Frames über der Grenze, gesamt und je Dekade, und im größten Anteil eines Frames. Nur die Spitzen der beiden ersten Dekaden weichen um weniger als 0,0001 Prozentpunkte ab, weil der Zwischenstand die in beiden Frames sichtbaren Pixel noch etwas anders abgrenzte (außerhalb des vorherigen Bildes höchstens 8,876 % statt 8,755 %).
+
+| Kennzahl, 3.901 Frames | roh (berichtet) | nur Tiefenpuffer (berichtet) | Residuum mit Szenentiefe (bewertet) |
+|---|---:|---:|---:|
+| Frames über 1 % | 1.324 (33,940 %) | 392 (10,049 %) | 0 (0 %) |
+| größter Anteil eines Frames | 25,044 % | 2,427 % | 0,298 % |
+| schlechtester Frame, D | 3.884, 3,07 m | 3.307, 1,66×10⁷ m | 346, 21,8 km |
+| Frames über 1 % beim Vergleich gegen den bilinearen Wert | – | – | 0 |
+
+| Entfernung D | Frames | roh über 1 % | Spitze roh | nur Tiefenpuffer über 1 % | Spitze nur Tiefenpuffer | Residuum Spitze | Disokklusion Spitze |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2–20 m | 172 | 170 | 25,044 % | 0 | 0,557 % | 0,259 % | 9,350 % |
+| 20–200 m | 172 | 172 | 6,720 % | 0 | 0,168 % | 0,168 % | 5,499 % |
+| 200 m–2 km | 172 | 172 | 5,176 % | 0 | 0,097 % | 0,097 % | 5,251 % |
+| 2–20 km | 170 | 170 | 13,557 % | 0 | 0,756 % | 0,096 % | 5,329 % |
+| 20–200 km | 172 | 166 | 13,174 % | 33 | 1,970 % | 0,298 % | 4,045 % |
+| 200 km–2.000 km | 172 | 22 | 1,236 % | 0 | 0,709 % | 0,093 % | 1,522 % |
+| 2×10⁶–2×10⁷ m | 172 | 172 | 2,427 % | 79 | 2,427 % | 0,063 % | 6,570 % |
+| 2×10⁷–2×10⁸ m | 170 | 81 | 2,411 % | 81 | 2,411 % | 0,045 % | 1,179 % |
+| 2×10¹⁷–2×10¹⁸ m | 170 | 110 | 1,919 % | 110 | 1,919 % | 0,093 % | 0,697 % |
+| 2×10¹⁸–2×10¹⁹ m | 172 | 89 | 2,241 % | 89 | 2,241 % | 0,118 % | 0,879 % |
+| übrige Dekaden | 2.187 | 0 | ≤ 0,621 % | 0 | ≤ 0,621 % | ≤ 0,02 % | ≤ 0,05 % |
+
+Disokklusionen: höchstens 9,350 % eines Frames (außerhalb des vorherigen Bildes 8,755 %, beim Drehen der Kamera auf den ersten Metern; hinter Geometrie 1,593 %; geräumter Hintergrund 1,196 %), im Mittel 0,726 %. Mindestens 90,65 % jedes Frames sind in beiden Frames sichtbar. Über die ganze Fahrt erklärt die Entfernung gezeichneten Inhalts ohne Tiefe 13.487.029 Pixel (Ø 3.457 je Frame), der Körperrand 1.639.590 (Ø 420). 1.165.856 Pixel lagen im vorherigen Frame hinter näherer Geometrie, die sie weiter bedecken müsste, und wurden verglichen. Die sieben Kontrollpunkte, die Bahnlinien (0,012 und 0,092 px) und der Heimatmarker (0,014 px bei 1 kpc, 0,019 px bei 30 kpc) sind unverändert; 0 nichtendliche Pixel. Der Lead hat mit L27 entschieden: Die beobachtete Tiefe von L20 ist die Szenentiefe, also der Tiefenpuffer, wo Geometrie ihn schrieb, sonst die bekannte Entfernung des gezeichneten Elements und für Luftleuchten die Tiefe der nächsten Körpergeometrie im Umkreis von 24 px; Inhalt unbekannter Tiefe zählt im Unendlichen. Damit ist der Teil „Bildänderung" von U19 grün; das Gate als Ganzes bewertet zusätzlich den Zeitbericht `e4-zoom.json`. Der Methodentext von U19 in §9 ist an L27 angeglichen. `inspection-zoom.json` und `acceptance.json` führen das Residuum nur mit Tiefenpuffer (392 Frames, 10,049 %) als nicht bewertete Diagnose neben dem Rohwert.
+
+**Abnahmebericht.** Danach hat `CP_E4_EVALUATE_REPORTS=1` den `acceptance.json` ohne GPU aus den Einzelberichten neu geschrieben: Exitcode 1, 18 von 26 Gates bestanden, byte-gleich mit der Auswertung am Ende der Nachmessung. Gegenüber dem bisher eingecheckten Bericht (Auswertung der Lead-Review vom 2.12.) ändern sich nur zwei Gates. U19 wird grün: bewertet ist `residual_over_limit_share` = 0 (Grenze 0,01), als Diagnosen stehen daneben der Rohwert 0,3394, das Residuum nur mit Tiefenpuffer 0,1005 und die größte Disokklusion 0,0935. U11 fällt auf „not_measurable“, weil die L15-Referenz `target/u11-baseline/a-gates/` (`acceptance.json`, `external.json` und die verschachtelten Paare unter `paired/`) in keinem Checkout dieses Rechners mehr vorliegt; `measurement_errors` nennt die fehlenden Dateien. An den U11-Messungen selbst ändert sich nichts. Bis die Referenz nach der Anleitung im Abschnitt zur Erstmessung auf `539a7985` neu erzeugt ist, lässt sich U11 nicht auswerten. Schon der Auswertungslauf vom Vormittag (`target/karte/acceptance-run-c.json`) meldete U11 aus demselben Grund als nicht messbar; eingecheckt blieb damals der ältere Bericht.
+
+Die auf der Fahrt verbleibenden Darstellungswechsel der Karte (Bahnlinien und SOI-Ringe erscheinen und verschwinden an ihren Pixelgrenzen ohne Überblendung, Einzelmarken weichen bei 10¹² m der Systemmarke) bleiben jeweils weit unter 1 % der Pixel. §7.2 verlangt Überblendung; das ist ein Punkt für die Beauty-Runde, kein Gate-Befund. Bericht: [inspection-zoom.json](inspection-zoom.json); die Klassenbilder schreibt `CP_E4_ZOOM_DUMP=<Verzeichnis>` für jeden Frame über der Grenze.
+
+### U19 · Langsamster Frame der Zoomroute
+
+| Lauf | Frame P50/P99/Max, ms | Frames > 20 ms | Ursache der Spitze |
+|---|---:|---:|---|
+| eingecheckt (`e4-zoom.json`) | 1,39 / 10,70 / 10,99 | 0 | GPU, Lichtpass 9,29 ms bei D ≈ 0,5–2 km |
+| heute 1, unter Last | 2,22 / 22,87 / 39,11 | 77 | GPU-Konkurrenz: Lichtpass bis 24,20 ms, G-Buffer bis 14,31 ms, Framebeginn bis 747,7 ms verspätet |
+| heute 2, unter Last | 2,44 / 11,51 / 35,30 | 10 | CPU-Verdrängung: Selektion 33,5 ms und Himmels-/Kartenabschnitt 25,2 ms im selben Frame bei D ≈ 10¹⁰ m |
+
+Ohne CPU-Verdrängung liegen die langsamsten Fenster nahe am Boden (D ≈ 50 m–15 km, Hin- und Rückweg), wo Gelände das Bild füllt und der Lichtpass die Framezeit bestimmt. Die Spitze von Lauf 2 bei D ≈ 10¹⁰ m fällt mit 33,5 ms Selektion zusammen, also mit Verdrängung des Frame-Threads. Der CPU-Abschnitt mit Himmelsdaten, Kartenbeschriftung und Kartenlinien (`universe.cpu_us.sky_data`) liegt im P99 bei 0,209 / 0,213 / 0,262 ms. Die 23-ms-Spitze früherer Läufe ließ sich nicht als feste Stelle reproduzieren; die Spitzen von heute wandern mit der Last. Keine Ursache liegt im Kartencode, deshalb gibt es dort keine Änderung. Bindend misst erst die ruhende Maschine.
+
+### U11 auf DX12 (L23)
+
+Referenz: `git archive d4f65059 engine` nach `target/u11-baseline-dx12/` (eigenes `CARGO_TARGET_DIR` und eigener Cache), Release-Build in 2 min 44 s, dann die 31 E2/E3-Showcases mit `CP_BACKEND=dx12` und den Größen des Vulkan-Laufs (E2 1920 × 1080, E3 1280 × 720). HEAD: dieselben 31 Aufnahmen mit dem unveränderten Release-Binary von `6eaa4dc8` (`target/u11-head-dx12/cpe.exe`, Legacy-Renderer). Beide Seiten: Draw-Pfad B, FXC, 16 Pipelines.
+
+- **E2:** 11 von 11 PNG byte-identisch.
+- **E3:** 10 von 20 byte-identisch (03, 05, 07–12, 16, 17). Die übrigen zehn weichen nur auf Wasserflächen in einzelnen Pixeln um 1–2 Codes ab: 00 52 px, 01 34 px, 04 112 px, 06 11 px, 13 6 px, 15 375 px, 18 16 px, 19 25 px (alle ≤ 0,05 %, max. 1 Code), **02 9.645 px (1,0465 %, max. 2 Codes) und 14 2.540 px (0,2756 %, max. 2 Codes)**.
+- Wiederholung von 00, 02 und 14 je zweimal auf beiden Seiten: jeweils byte-identisch. Die Abweichung ist deterministisch, keine Laufstreuung.
+- Der Gate-Test `universe_legacy_images::u11_inactive_showcases` (Release, `CP_BACKEND=dx12`, `E2_REFERENCE`/`E3_REFERENCE` auf die DX12-Referenzen) mit dem Arbeitsstand dieses Pakets meldet dieselben Zahlen je Bild und scheitert an `cube-2` und `cube-14` (Exitcode 101, 370 s). Seine 31 Bilder sind byte-identisch mit denen des unveränderten HEAD-Binarys.
+
+**U11 auf DX12 ist damit rot:** 29 von 31 Bildern innerhalb der U11-Grenzen, 02 und 14 überschreiten 0,05 % abweichender Pixel. Auf Vulkan bleiben alle 31 byte-identisch. Die Abweichung liegt ausschließlich auf der Wasseroberfläche; vermutlich übersetzt FXC den seit `d4f65059` geänderten Lichtpfad (`lighting.wgsl`) der Legacy-Bibliothek anders. Das ist nicht weiter eingegrenzt. Ein Eingriff gehört in `cp-render` (Shader), nicht in dieses Paket. Differenzbilder: `target/u11-head-dx12/diff-02-cube.png`, `diff-14-cube.png`.
+
+### L23 · A9 und A18 auf `new_legacy`
+
+`cp-render/tests/voxel_streaming.rs`: Die E2-Look-Prüfung (A18) baut `look_renderer` mit `VoxelRenderer::new_legacy`, die drei Fade-Tests von A9 über `legacy_grey`. Die übrigen Tests der Datei behalten `new`; die Pipeline- und Speicherprüfungen gelten dem Renderer mit Hooks. `cp-render/tests/voxel_bench.rs`: `calibration_bench` (A18) baut `new_legacy`.
+
+- `voxel_streaming`: 13 von 13 bestanden auf Vulkan und auf DX12. Die vier E2-Look-Bilder stimmen auf dem festgelegten Adapter weiter mit den E2-Hashes überein.
+- Kalibrierung (Vulkan, 16 Pipelines): 1,0 M Dreiecke mit 5.000 Draws 0,779 ms G-Buffer und 0,0367 ms Culling, mit 20.000 Draws 0,894 und 0,0517 ms (Grenzen 2,0 und 0,1 ms). Zum Vergleich aus der Reparaturrunde, nicht verschachtelt: mit `new` 0,927/0,0364 und 1,062/0,0518 ms, `d4f65059` 0,767/0,0362 und 0,886/0,0520 ms.
+
+### Showcase 18 (L21)
+
+Kamera 18 steht weiter am physischen Mittelpunkt der Thalassa-Route (12,20 s) und blickt jetzt ausdrücklich quer zur Flugachse: Heimat liegt links außerhalb, Thalassa rechts außerhalb des Bildes. Die Richtung ist die zum galaktischen Zentrum nächstgelegene Querrichtung, bei der Sonne und alle Körper mehr als 60° von der Bildachse entfernt bleiben. So fällt kein Körper ins Bild oder in den Belichtungsmesser. Das Bild zeigt ein dichtes Sternfeld, rechts das Band und den Rand des Zentrums. Abflug und Ziel zeigt die Systemkarte (21). Die Zeile 18 in §8.5 beschreibt jetzt diese Ansicht (L21) statt „sun, Heimat–Kiesel pair, target".
+
+**Prüfungen.** `check.ps1` endet mit Exitcode 0: 62 Testbinaries, 1.619 bestanden, 0 fehlgeschlagen, 23 ignoriert (`target/check-final.log`). cp-render mit `CP_BACKEND=dx12`: Bibliothekstests seriell 253 bestanden (2 ignoriert), Integrationstests 76 bestanden (4 ignoriert), Doku-Tests 11 bestanden.
+
+**Prüfungen nach L27.** `cargo fmt -p cp-app`, `cargo clippy --offline -p cp-app --all-targets -- -D warnings` und `cargo test --offline -p cp-app` enden mit 0 (Bibliothek 182 bestanden, 1 ignoriert). Der erste `check.ps1`-Lauf endete mit 101 an `cp-stream` `edits::edit_groups_keep_the_resident_cap`, einem Test ohne Bezug zu diesem Paket. Dort fügte die Höhlengruppe neben 121 residenten Chunks nur 18 ein und musste deshalb nicht auf die Grenze von 150 warten, also traf die Voraussetzung des Tests nicht zu. Einzeln bestand der Test danach dreimal (118 resident, 36 eingefügt); der Ablauf im Echtzeitmodus hängt offenbar von der Last durch die parallel laufenden Tests ab. Der zweite vollständige Lauf endet mit Exitcode 0: 62 Testbinaries, 1.622 bestanden, 0 fehlgeschlagen, 23 ignoriert (`target/karte-l27/check-2.log`).
+
 ## Paket Gelände · U17, U18, L19 und L22 (5.12.)
 
 Stand `6eaa4dc8` plus Arbeitskopie des Gelände-Pakets, Release, Vulkan, GTX 1080, Cache `target/cache`. Auf der Maschine liefen gleichzeitig drei weitere Builds; Zeiten sind deshalb vorläufig. Die Einzelberichte liegen unter `target/terrain/` und sind nicht eingecheckt. Die Berichte unter `docs/bench/e4/` sind unverändert und für U17/U18 damit veraltet. **U17 (Kiesel) und U18 bleiben rot.**
