@@ -1117,8 +1117,9 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
 - **Fog:** E2's density and 300 m scale height (`sky.rs:61-66`) along the camera's up; not E3's
   uniform interim fog above 2 km.
 - **Exposure and pre-exposure (H-F7).** `P = daylight.exposure · A(E_eff)` (§2.3). On ground with
-  air, E_eff is the horizontal illuminance at the camera from sun, moon, Heimat and sky plus the
-  floor (moonlit: A ≈ 460; moonless: ≈ 5e5, D). With altitude it blends towards a field meter:
+  air, E_eff is the horizontal illuminance at the camera from sun, moon, Heimat, the other
+  reflecting bodies above the horizon (L30) and sky plus the floor (moonlit: A ≈ 460; moonless and
+  planet-free: ≈ 5e5, D). With altitude it blends towards a field meter:
   the light of the resolved bodies in the view frustum, over the full screen width and height
   (L16, L26). On airless ground the field meter includes the observed body and the larger of
   the two values counts. The telescope meters its round eyepiece cone instead of the frustum,
@@ -1399,6 +1400,8 @@ object poses; WP-F or E5.
 - `cpe universe bench --route r [--check] [--frames n] --out f.json`; `cpe universe bench
   --acceptance`.
 - `cpe universe probe <positions|phases|eclipse|handover|shimmer|switch|holes>`.
+- `cpe universe tour [--bodies key,…] [--out DIR]` (L31): orbit, approach and ground views of every
+  body and a contact sheet; a viewing tool, not acceptance evidence. `DIR` defaults to `tour/`.
 - H-H1 extends `cp-app/src/cli.rs::{Command, Subcommand, parse}` and `lib.rs::run`.
   `Command::Universe(UniverseArgs)` forwards the parsed subcommand and the caller's output
   writer to `universe::run_command` (D23).
@@ -2093,3 +2096,12 @@ back to back.
 **L27 – U19's depth (the lead, 2026-12-05).** L20's "observed depth" is each pixel's scene depth: the depth buffer where geometry wrote it; otherwise the known distance of the drawn element (map lines, markers and labels, the sun, catalogue stars). An atmosphere's limb glow takes the depth of the nearest body geometry within 24 px. Content of unknown depth counts at infinity. `acceptance.json` reports three U19 values: the raw RGB change, the residual with the depth buffer only, and the gated residual with scene depth. Only the last is gated, with L20's unchanged numbers. At the earlier instant (2,975 s) Kiesel's centre still received 0.973 % of the direct sunlight, so that sample measured the entry, not the umbra.
 
 **L28 – the system file's tint once the roots exist (the lead, 2026-12-05).** D19 makes the measured per-face albedo (`BodyAlbedo`: the root meshes' material colour times their ground-map tint) the colour and flux of points and of the hand-over; the system file's `albedo` and `tint` serve only until the roots exist. §6.4's point flux is therefore `lambert_cube_flux(BodyAlbedo)` without a second `tint` factor, and before the roots exist `BodyAlbedo` is `albedo · tint` on every face. U15's reference flux and the far-body representation of L17 use the same `BodyAlbedo`, so resolved terrain, the prefiltered far body and the point share one flux (§6.6, I10). Reason: the bodies package measured Thalassa 1.53 to 1.65 times brighter than its reference flux between 32 and 10 px, because the point and the reference carried the system tint (luminance 0.47) a second time while the terrain light did not. Thresholds unchanged.
+
+**L30 – U16 on planet-lit nights (the lead, 2026-12-05).** On §8.3's night, Glacia (29.7° from the zenith) and Zephyr light the ground, and the exposure meters their light: E_eff ≈ 2.89 × 10⁻⁵, P = 14,607. Without reflecting bodies above the horizon P is about 3.7 × 10⁶, 256 times higher (6 magnitudes). The 245 confirmed stars against 300, and the pan signal near the 8-code detection floor, therefore measure a bright planet-lit night, not the star rendering. Decisions:
+- (1) E_eff counts every reflecting body above the horizon, planets included (§6.5 amended). An eye adapts to all the light it sees; metering only the moon would blow out ground lit by Glacia. L26 (1) keeps the sky colour to Kiesel; that is unchanged.
+- (2) U16's star count and pan are measured at the darkest instant of the same §8.3 night: the tick between the −20° crossing and the next sunrise where E_eff from reflecting bodies is smallest, with Kiesel down. The probe searches it deterministically and reports it. It also reports the star count and pan at the night start next to the gated values. The zenith stays at the −20° crossing (L25, L26). The route, camera and pan rate stay.
+- (3) The planetary point's pan gates the raw 5 × 5 shot sum, or a background taken outside its 16 px glare (for example from the point-off replay). The 9 × 9 ring value stays a diagnostic.
+
+Thresholds unchanged.
+
+**L31 – `cpe universe tour` (the lead, 2026-12-05).** The planet tour extends §8.1's frozen command set with `cpe universe tour [--bodies key,…] [--out DIR]` (`UniverseArgs::Tour`). It changes no gate, measurement, route or showcase camera, and its images are not acceptance evidence. Its default folder `tour/` is ignored by git.
