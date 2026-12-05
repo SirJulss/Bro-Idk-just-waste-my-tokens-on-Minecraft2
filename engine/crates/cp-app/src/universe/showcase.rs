@@ -312,6 +312,43 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
             let p = DVec3::new(0.7, 0.55, 0.8).normalize() * 320480.0;
             s.camera = camera(local, p, moon_local * 0.14 - p, DVec3::Y)
         }
+        18 => {
+            // L21: from the physical midpoint no rectilinear view holds both ends (Heimat and
+            // Thalassa stand 179° apart, the sun 2.7° beside Thalassa); the system map shows
+            // where they are. Look across the flight line, departure off the left edge and
+            // destination off the right, towards the galactic centre as far as no sun or
+            // planet enters the view or its exposure meter (60° from the axis).
+            let c = s.camera.in_frame(RefFrame::System, sys, &f);
+            let line = (f[r.planet.index()].position - f[r.home.index()].position).normalize();
+            let core = sys
+                .placement()
+                .map_or(DVec3::NEG_Z, |p| {
+                    p.from_galaxy(&cp_core::frames::GalaxyPos::default()) - c.position
+                })
+                .normalize();
+            let u = (core - line * line.dot(core))
+                .try_normalize()
+                .unwrap_or_else(|| line.any_orthonormal_vector());
+            let v = line.cross(u);
+            let bodies: Vec<_> = sys
+                .ids()
+                .map(|id| (f[id.index()].position - c.position).normalize())
+                .collect();
+            let clearance = |d: DVec3| bodies.iter().map(|b| b.dot(d)).fold(-1.0_f64, f64::max);
+            // One-degree steps around the flight line, starting at the galactic centre.
+            let across = (0..360)
+                .map(|k| {
+                    let (sin, cos) = cp_core::det::sin_cos(f64::from(k).to_radians());
+                    u * cos + v * sin
+                })
+                .filter(|d| clearance(*d) < 0.5)
+                .max_by(|a, b| a.dot(core).total_cmp(&b.dot(core)))
+                .unwrap_or(u);
+            s.camera = UniverseCamera {
+                orientation: look(across, line.cross(across)),
+                ..c
+            };
+        }
         19 => {
             // From the night side the sun is behind the planet. Stay at the
             // authored approach height and include the limb in the star field.

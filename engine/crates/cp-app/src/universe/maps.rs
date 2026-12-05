@@ -100,53 +100,14 @@ impl MapView<'_> {
         out
     }
     pub fn labels(&self, state: &MapState, overlay: &mut Overlay) {
-        let mut occupied = Vec::new();
-        let mut label = |pos: DVec3, text: &str| {
-            let Some(p) = self.project(pos) else { return };
-            let x = p.x as i32 + 6;
-            let y = p.y as i32 - 4;
-            let end = x + Overlay::measure(text, 1).width as i32;
-            if end >= self.size.0 as i32
-                || occupied.iter().any(|&(a, b, line): &(i32, i32, i32)| {
-                    (y - line).abs() < 12 && x < b + 4 && end + 4 > a
-                })
-            {
-                return;
-            }
-            overlay.text_panel(x, y, 1, &[text], OverlayColor::WHITE, OverlayColor::PANEL);
-            occupied.push((x, end, y));
-        };
-        if state.distance_m <= 1e12 {
-            let mut bodies = self.sys.ids().collect::<Vec<_>>();
-            let focus = match state.focus {
-                MapFocus::Body(b) | MapFocus::BodySurface(b, _) => Some(b),
-                _ => None,
-            };
-            bodies.sort_by_key(|b| {
-                (
-                    Some(*b) != focus,
-                    self.sys.body(*b).parent != Some(self.sys.root()),
-                    *b,
-                )
-            });
-            for b in bodies {
-                if Some(b) == focus
-                    || state.distance_m >= 20.0 * self.sys.body(b).reference_radius()
-                {
-                    label(
-                        self.frames[b.index()].position,
-                        &self.sys.body(b).display_name,
-                    );
-                }
-            }
-        } else {
-            label(
-                DVec3::ZERO,
-                if state.distance_m >= 1000.0 * PARSEC {
-                    "Du bist hier"
-                } else {
-                    self.sys.display_name()
-                },
+        for l in self.placed_labels(state) {
+            overlay.text_panel(
+                l.x,
+                l.y,
+                1,
+                &[l.text],
+                OverlayColor::WHITE,
+                OverlayColor::PANEL,
             );
         }
         let per_px = state.distance_m / self.focal();
@@ -199,5 +160,67 @@ impl MapView<'_> {
             .filter(|(d, _, _)| *d <= 64.0)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, s, d)| (s, d))
+    }
+}
+
+/// A map label as [`MapView::labels`] draws it: the system-frame point it names and the top left
+/// corner of its one-line panel.
+pub(super) struct PlacedLabel<'a> {
+    pub anchor: DVec3,
+    pub x: i32,
+    pub y: i32,
+    pub text: &'a str,
+}
+impl<'a> MapView<'a> {
+    /// The labels [`Self::labels`] draws, decluttered in priority order: focus, planets, moons.
+    pub fn placed_labels(&self, state: &MapState) -> Vec<PlacedLabel<'a>> {
+        let mut placed: Vec<PlacedLabel<'a>> = Vec::new();
+        let mut label = |anchor: DVec3, text: &'a str| {
+            let Some(p) = self.project(anchor) else {
+                return;
+            };
+            let x = p.x as i32 + 6;
+            let y = p.y as i32 - 4;
+            let end = x + Overlay::measure(text, 1).width as i32;
+            if end >= self.size.0 as i32
+                || placed.iter().any(|l| {
+                    let b = l.x + Overlay::measure(l.text, 1).width as i32;
+                    (y - l.y).abs() < 12 && x < b + 4 && end + 4 > l.x
+                })
+            {
+                return;
+            }
+            placed.push(PlacedLabel { anchor, x, y, text });
+        };
+        let sys: &'a SystemDef = self.sys;
+        if state.distance_m <= 1e12 {
+            let mut bodies = sys.ids().collect::<Vec<_>>();
+            let focus = match state.focus {
+                MapFocus::Body(b) | MapFocus::BodySurface(b, _) => Some(b),
+                _ => None,
+            };
+            bodies.sort_by_key(|b| {
+                (
+                    Some(*b) != focus,
+                    sys.body(*b).parent != Some(sys.root()),
+                    *b,
+                )
+            });
+            for b in bodies {
+                if Some(b) == focus || state.distance_m >= 20.0 * sys.body(b).reference_radius() {
+                    label(self.frames[b.index()].position, &sys.body(b).display_name);
+                }
+            }
+        } else {
+            label(
+                DVec3::ZERO,
+                if state.distance_m >= 1000.0 * PARSEC {
+                    "Du bist hier"
+                } else {
+                    sys.display_name()
+                },
+            );
+        }
+        placed
     }
 }

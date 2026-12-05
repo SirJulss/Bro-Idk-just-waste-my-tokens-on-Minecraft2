@@ -378,7 +378,31 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                     .map(|(a, b)| a == b),
             );
             let j = get(r, "inspection-zoom");
-            g.upper("zoom", j, "over_limit_share", 0.01);
+            // L20, L27: the gate counts the residual after reprojection with the observed
+            // camera motion and each pixel's scene depth, on the pixels visible in both frames.
+            // The raw RGB change, the residual with the depth buffer only and the disocclusions
+            // are reported next to it.
+            g.upper("zoom", j, "residual_over_limit_share", 0.01);
+            g.diagnostic(
+                "zoom",
+                j,
+                "over_limit_share",
+                "raw RGB change at the same pixel of consecutive frames; reported, not gated \
+                 (L20, L27)",
+            );
+            g.diagnostic(
+                "zoom",
+                j,
+                "depth_buffer_residual_over_limit_share",
+                "residual with the depth buffer only, every pixel without geometry at \
+                 infinity; reported, not gated (L27)",
+            );
+            g.diagnostic(
+                "zoom",
+                j,
+                "disoccluded_share_max",
+                "largest share of pixels the previous frame did not show; reported separately (L20)",
+            );
             between(&mut g, j, "distance_min_m", 2., 2.);
             between(&mut g, j, "distance_end_m", 2., 2.);
             between(
@@ -652,4 +676,36 @@ pub fn evaluate(r: &BTreeMap<String, Json>) -> Json {
         .with("gates", rows)
         .with("measurement_errors", errors)
         .with("e3_baseline_commit", super::E3_BASELINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn u19_gates_the_scene_depth_residual_and_reports_the_other_two() {
+        // L27: a red depth-buffer-only residual and raw change do not fail the gate.
+        let zoom = Json::object()
+            .with("over_limit_share", 0.34)
+            .with("depth_buffer_residual_over_limit_share", 0.1)
+            .with("residual_over_limit_share", 0.0);
+        let g = gate(19, &Records::from([("inspection-zoom".into(), zoom)]), &[]);
+        let row = |rows: &[Json], metric: &str| {
+            rows.iter()
+                .find(|j| j.get("metric").and_then(Json::as_str) == Some(metric))
+                .cloned()
+        };
+        let gated = row(&g.checks, "zoom.residual_over_limit_share").expect("gated residual");
+        assert_eq!(gated.get("pass").and_then(Json::as_bool), Some(true));
+        for (metric, value) in [
+            ("zoom.over_limit_share", 0.34),
+            ("zoom.depth_buffer_residual_over_limit_share", 0.1),
+        ] {
+            assert!(row(&g.checks, metric).is_none(), "{metric} is gated");
+            let reported = row(&g.diagnostics, metric).expect("diagnostic");
+            assert_eq!(reported.get("value").and_then(Json::as_f64), Some(value));
+        }
+        // The rest of U19's evidence is absent here: unmeasured, not failed.
+        assert!(!g.failed && g.missing);
+    }
 }

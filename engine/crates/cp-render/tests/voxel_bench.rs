@@ -192,7 +192,8 @@ fn calibration_bench() {
         })
         .collect();
     let materials = MaterialTable::new(&gpu, &materials).unwrap();
-    let mut renderer = VoxelRenderer::new(&gpu, &config, materials, albedo).unwrap();
+    // Gate A18 times the renderer the E2/E3 commands build (UNIVERSUM §14 L23).
+    let mut renderer = VoxelRenderer::new_legacy(&gpu, &config, materials, albedo).unwrap();
     let target = HeadlessTarget::new(&gpu, 1920, 1080, format).unwrap();
     let modes = renderer.available_draw_modes().to_vec();
     log::info!(
