@@ -79,8 +79,8 @@ fn clear_group_counts(local: u32) {
 }
 
 // Writes the item state and adds its draws to the workgroup's counts.
-fn record_item(index: u32, item: DrawItem, visible: u32, draws: u32) {
-    let segment = item_segment(item);
+fn record_item(index: u32, item: DrawItem, flags: u32, visible: u32, draws: u32) {
+    let segment = item_segment(item, flags);
     scratch[index] = select(0u, visible, draws > 0u) | (draws << 12u) | (segment << 16u);
     if draws > 0u {
         atomicAdd(&group_draws[segment], draws);
@@ -119,8 +119,9 @@ fn cull_count(
     if index < frame.cull.x {
         let item = items[index];
         var masks = vec3<u32>(0u);
-        if item_keeps_any(item, frame.scratch.w) {
-            masks = slot_masks(item, objects[item.object], holes_view());
+        let object = objects[item.object];
+        if item_keeps_any(item, object.flags, frame.scratch.w) {
+            masks = slot_masks(item, object, holes_view());
         }
         var draws = count_runs(masks.x, masks.y);
         if masks.z == 1u {
@@ -130,7 +131,7 @@ fn cull_count(
                 draws = 0u;
             }
         }
-        record_item(index, item, masks.x, draws);
+        record_item(index, item, object.flags, masks.x, draws);
     }
     workgroupBarrier();
     publish_group_counts(local, group.x, true);
@@ -229,7 +230,7 @@ fn cull_count_late(
         let item = items[index];
         let object = objects[item.object];
         var masks = vec3<u32>(0u);
-        if item_keeps_any(item, frame.scratch.w) {
+        if item_keeps_any(item, object.flags, frame.scratch.w) {
             masks = slot_masks(item, object, holes_view());
         }
         var draws = 0u;
@@ -244,7 +245,7 @@ fn cull_count_late(
                 atomicAdd(&group_culled, 1u);
             }
         }
-        record_item(index, item, masks.x, draws);
+        record_item(index, item, object.flags, masks.x, draws);
     }
     workgroupBarrier();
     publish_group_counts(local, group.x, false);

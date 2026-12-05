@@ -302,6 +302,19 @@ impl SinkState {
         self.centres.push((grid, centre));
     }
 
+    /// Registers the bodies of a scene before their first build. Workers put the mapped
+    /// object into each prepared mesh; inserts, replacements and groups retain it in the sink.
+    pub fn register_objects(
+        &mut self,
+        backend: &PreparedBackend,
+        grids: impl IntoIterator<Item = (GridId, ObjectId, i32)>,
+    ) {
+        for (grid, object, centre) in grids {
+            self.register_grid(grid, centre);
+            backend.register(grid, object);
+        }
+    }
+
     /// Chunks the streamer holds in the scene now.
     #[must_use]
     pub fn held(&self) -> u32 {
@@ -845,6 +858,121 @@ mod tests {
             .prepare(key, &mesh)
             .expect_err("no object is registered for the grid");
         assert!(error.contains("no render object"), "{error}");
+    }
+
+    #[test]
+    fn prepared_ranges_match_on_two_hundred_keys_across_grids() {
+        use crate::{
+            scene::generators::cube_source_with,
+            shot::SHOT_FORMAT,
+            stage::{Engine, make_renderer, renderer_config},
+        };
+        use cp_render::{
+            gpu::{GpuContext, GpuError, GpuOptions},
+            voxel::{GridPose, ObjectDesc},
+        };
+        use cp_voxel::{VoxelWorld, WorldConfig};
+
+        let gpu = match GpuContext::new_blocking(&GpuOptions::default(), None) {
+            Ok(gpu) => gpu,
+            Err(error @ (GpuError::NoAdapter { .. } | GpuError::BackendNotCompiled { .. })) => {
+                log::warn!("multi-grid test skipped: {error}");
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        let engine = Engine::new().unwrap();
+        let mut renderer =
+            make_renderer(&gpu, &engine.assets, &renderer_config(&gpu, SHOT_FORMAT)).unwrap();
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let system = cp_universe::load_systems(&path).unwrap().remove(0);
+        let heimat = system.body(system.find("cubeplanet:heimat").unwrap());
+        let cube = heimat.cube().unwrap();
+        let source = cube_source_with(
+            heimat,
+            engine.assets.registry(),
+            &engine.assets.tables().flags,
+            None,
+            true,
+        )
+        .unwrap();
+        let world = VoxelWorld::new(
+            source.base(),
+            engine.assets.voxel_tables(),
+            WorldConfig::for_root_level(cube.root_level()),
+        );
+        let snapshot = world.snapshot();
+        let desc = ObjectDesc {
+            bounds: cp_stream::RootSet::body(cube.root_level()).aabb_voxels(),
+            pose: GridPose::IDENTITY,
+        };
+        let objects = [0, 1].map(|_| renderer.scene_mut().add_object(desc).unwrap());
+        let grids = [GridId::Body(BodyId(1)), GridId::Body(BodyId(2))];
+        let backend = PreparedBackend::new();
+        let mut sink = SinkState::new();
+        sink.register_objects(
+            &backend,
+            (0..2).map(|i| (grids[i], objects[i], cube.grid_offset)),
+        );
+        let mut keys = std::collections::HashSet::new();
+        let mut nonempty = 0;
+        let mut mesher = Mesher::new();
+        for i in 0..200 {
+            let a = (i / 2 % 10 - 5) * 512;
+            let b = (i / 20 - 5) * 512;
+            let z =
+                cube.half_edge() + source.surface_height(Face::PosZ, f64::from(a), f64::from(b));
+            let cell = IVec3::new(a, b, z.floor() as i32) + IVec3::splat(cube.grid_offset);
+            let lod = LodKey::containing((i / 2 % 4) as u8, cell);
+            let body = (i % 2) as usize;
+            let key = ChunkKey::new(grids[body], lod);
+            assert!(keys.insert(key));
+            let padded = snapshot.sample_padded(lod);
+            let mesh = mesher
+                .mesh(&MeshInput {
+                    cells: padded.cells(),
+                    authored: padded.authored(),
+                    level: lod.level,
+                    tables: engine.assets.mesh_tables(),
+                })
+                .unwrap();
+            let mut quads = Vec::new();
+            let mut layers = [LayerCounts::EMPTY; 3];
+            for layer in Layer::ALL {
+                let mut slots = [0; RANGES_PER_LAYER];
+                for (slot, count) in slots.iter_mut().enumerate() {
+                    if layer != Layer::Cutout || slot < WALL_RANGE_OFFSET {
+                        let range = mesh.layer(layer).slot(slot);
+                        *count = range.len() as u32;
+                        quads.extend_from_slice(&mesh.quads[range]);
+                    }
+                }
+                layers[layer.index()] = LayerCounts::from_slots(slots);
+            }
+            nonempty += usize::from(!quads.is_empty());
+            let reference = PreparedChunk::from_vec(
+                quads,
+                layers,
+                lod.origin_voxel(),
+                lod.level,
+                objects[body],
+            )
+            .unwrap();
+            let prepared = backend.prepare(key, &mesh).unwrap();
+            assert_eq!(prepared, reference, "{key:?}");
+            assert_eq!(sink.up(key), up_mode(lod, cube.grid_offset));
+            let display = Display {
+                walls: WallBits::NONE,
+                fade: FadeCmd::Full,
+                debug: 0,
+            };
+            let mut scene = SceneSink::new(renderer.scene_mut(), &mut sink);
+            let id = scene.insert(key, prepared, display).unwrap();
+            scene.remove(id);
+        }
+        assert!(nonempty > 100, "{nonempty} nonempty surface samples");
+        assert_eq!((sink.held(), sink.refusals()), (0, 0));
     }
 
     /// Needs a GPU adapter: a chunk whose mesh is replaced counts as resident again only once

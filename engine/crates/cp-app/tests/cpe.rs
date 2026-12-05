@@ -64,6 +64,7 @@ fn without_arguments_and_with_help_the_usage_is_printed() {
         "cpe shot --scene <name> --out <file.png>",
         "cpe bench --scene <name> --out <file.json>",
         "cpe probe holes|pop|silhouette",
+        "cpe record --scene cube --route <name> --fps <n> --from <s> --to <s>",
     ] {
         assert!(text.contains(synopsis), "{synopsis}\n{text}");
     }
@@ -107,6 +108,14 @@ fn bad_command_lines_fail_with_exit_code_2_and_a_message() {
         &["probe"],
         &["probe", "cracks"],
         &["probe", "silhouette", "--route", "flight"],
+        &[
+            "record", "--scene", "cube", "--route", "edge", "--fps", "24", "--from", "0", "--to",
+            "1", "--out", "x",
+        ],
+        &[
+            "record", "--scene", "hills", "--route", "edge", "--fps", "30", "--from", "0", "--to",
+            "1", "--out", "x",
+        ],
     ] {
         let output = cpe(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
@@ -565,6 +574,114 @@ fn two_route_shots_at_42_s_are_identical() {
         let diff = cp_app::metrics::image_difference(&pixels, &second, width, height);
         panic!("the two shots differ: {diff:?}");
     }
+    fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
+}
+
+/// Width and height in the baseline frame header (SOF0) of a JPEG file.
+fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
+    let mut at = 2;
+    while at + 4 <= bytes.len() && bytes[at] == 0xFF {
+        let marker = bytes[at + 1];
+        let length = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
+        if marker == 0xC0 {
+            let body = bytes.get(at + 4..at + 2 + length)?;
+            return Some((
+                u16::from_be_bytes([body[3], body[4]]),
+                u16::from_be_bytes([body[1], body[2]]),
+            ));
+        }
+        at += 2 + length;
+    }
+    None
+}
+
+/// Needs a GPU adapter. A recording of three frames at a tiny size writes `frame_00001.jpg` to
+/// `frame_00003.jpg` (baseline JPEGs of that size, a new image each as the camera flies on)
+/// and `record.json`, nothing else; a second recording into the same directory is refused
+/// before it starts and leaves the frames alone.
+#[test]
+fn a_recording_writes_three_numbered_jpeg_frames() {
+    let dir = scratch("record");
+    let out = dir.join("clip");
+    let args = [
+        "record",
+        "--scene",
+        "cube",
+        "--route",
+        "edge",
+        "--fps",
+        "30",
+        "--from",
+        "30",
+        "--to",
+        "30.1",
+        "--width",
+        "64",
+        "--height",
+        "36",
+        "--out",
+        out.to_str().expect("Unicode"),
+    ];
+    let output = cpe(&args);
+    if skipped_without_gpu(&output, "a_recording_writes_three_numbered_jpeg_frames") {
+        return;
+    }
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).starts_with("wrote 3 frames (frame_00001.jpg to frame_00003.jpg)"),
+        "{}",
+        stdout(&output)
+    );
+    let mut names: Vec<String> = fs::read_dir(&out)
+        .expect("the clip's directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "frame_00001.jpg",
+            "frame_00002.jpg",
+            "frame_00003.jpg",
+            "record.json"
+        ]
+    );
+    let frames: Vec<Vec<u8>> = names[..3]
+        .iter()
+        .map(|name| fs::read(out.join(name)).expect("a frame"))
+        .collect();
+    for (name, frame) in names.iter().zip(&frames) {
+        assert_eq!(&frame[..4], [0xFF, 0xD8, 0xFF, 0xE0], "{name}: SOI, JFIF");
+        assert_eq!(&frame[frame.len() - 2..], [0xFF, 0xD9], "{name}: EOI");
+        assert_eq!(jpeg_size(frame), Some((64, 36)), "{name}");
+    }
+    // 200 m/s along the edge: every frame is a new image.
+    assert_ne!(frames[0], frames[1]);
+    assert_ne!(frames[1], frames[2]);
+    let manifest = report(&out.join("record.json"));
+    assert_eq!(number(&manifest, "frames"), 3.0);
+    assert_eq!(number(&manifest, "fps"), 30.0);
+    assert_eq!(number(&manifest, "from_s"), 30.0);
+    assert_eq!(manifest.at("route").and_then(Json::as_str), Some("edge"));
+    let bytes: usize = frames.iter().map(Vec::len).sum();
+    assert_eq!(number(&manifest, "jpeg.bytes"), bytes as f64);
+    let again = cpe(&args);
+    assert_eq!(again.status.code(), Some(1), "{}", stderr(&again));
+    assert!(
+        stderr(&again).contains("already holds 3 frames"),
+        "{}",
+        stderr(&again)
+    );
+    assert_eq!(
+        fs::read(out.join("frame_00001.jpg")).expect("the first frame is still there"),
+        frames[0]
+    );
     fs::remove_dir_all(&dir).expect("the scratch directory can be removed");
 }
 

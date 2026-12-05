@@ -86,7 +86,17 @@ pub struct GpuTaa {
     pub params: [f32; 4],
 }
 
-const _: () = assert!(size_of::<GpuTaa>() == 144);
+/// The renderer's extended uniform. The original 144-byte prefix and standalone
+/// resolve entry point remain available to callers supplying static geometry.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GpuTaaFrame {
+    pub base: GpuTaa,
+    /// Exposure ratio, moving grids present (0/1), and two padding lanes.
+    pub exposure: [f32; 4],
+}
+
+const _: () = assert!(size_of::<GpuTaaFrame>() == 160);
 
 impl GpuTaa {
     /// The parameters for `now` after `prev`; `frames` is the number of frames in the valid
@@ -159,7 +169,12 @@ impl History {
                         dimension: wgpu::TextureDimension::D2,
                         format: HISTORY_FORMAT,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                            | wgpu::TextureUsages::TEXTURE_BINDING
+                            | if cfg!(test) {
+                                wgpu::TextureUsages::COPY_SRC
+                            } else {
+                                wgpu::TextureUsages::empty()
+                            },
                         view_formats: &[],
                     })
                     .create_view(&wgpu::TextureViewDescriptor::default())
@@ -347,6 +362,21 @@ mod tests {
         .map(|&(name, offset)| (name.to_owned(), u32::try_from(offset).unwrap()))
         .collect();
         assert_eq!(offsets, rust);
-        assert_eq!(*span, 144);
+        assert_eq!(*span as usize, size_of::<GpuTaa>());
+        let (_, extended) = validated
+            .module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("TaaFrame"))
+            .unwrap();
+        let naga::TypeInner::Struct { members, span } = &extended.inner else {
+            panic!("TaaFrame is not a struct");
+        };
+        assert_eq!(members[0].offset as usize, offset_of!(GpuTaaFrame, base));
+        assert_eq!(
+            members[1].offset as usize,
+            offset_of!(GpuTaaFrame, exposure)
+        );
+        assert_eq!(*span as usize, size_of::<GpuTaaFrame>());
     }
 }

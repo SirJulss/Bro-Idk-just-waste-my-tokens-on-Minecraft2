@@ -1,0 +1,68 @@
+{
+  "schema": 2,
+  "mode": "lattice-copy",
+  "method": "the streamed cube shot (Settle, then 32 frames of temporal anti-aliasing without stream updates) 12 m above the +Z face, 40 m from both edges of the +X/+Y/+Z corner, looking straight down; every shown chunk within the farthest visible point (plus 10 % and 8 m) meshed again from the snapshot and drawn in fresh sessions in one insertion order: at its lattice offset (the shot at 21,845) and as an identical copy whose lattice is moved by -shift on every axis (the corner near the origin; lattice centre and pose moved with it; camera, sun, clock and frames the same); identical means equal bytes in every pixel. The streamed shot against the copy at its offset and the copy against itself inserted in reverse order are reported: draw order decides depth ties of coplanar quads",
+  "eye": [
+    20440.5,
+    20440.5,
+    20588
+  ],
+  "eye_lattice": [
+    21805.5,
+    21805.5,
+    21953
+  ],
+  "corner_lattice": 21845,
+  "shift": 21856,
+  "copy_eye_lattice": [
+    -50.5,
+    -50.5,
+    97
+  ],
+  "copy_corner_lattice": -11,
+  "settle_updates": 837,
+  "clock_ms": 1694,
+  "farthest_visible_m": 40.877634936,
+  "chunks_copied": 23,
+  "chunks_by_level": [
+    23,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "level_max": 0,
+  "remeshed_differing_regular_quads": 0,
+  "identical": true,
+  "shot_at_offset_vs_copy_at_origin": {
+    "pixels": 0,
+    "share": 0,
+    "blocks": 0,
+    "max_channel": 0
+  },
+  "identical_to_stream": true,
+  "stream_vs_shot_at_offset": {
+    "pixels": 0,
+    "share": 0,
+    "blocks": 0,
+    "max_channel": 0
+  },
+  "stream_vs_copy_at_origin": {
+    "pixels": 0,
+    "share": 0,
+    "blocks": 0,
+    "max_channel": 0
+  },
+  "draw_order_sensitivity": {
+    "pixels": 113,
+    "share": 0.000054495,
+    "blocks": 0,
+    "max_channel": 8
+  }
+}

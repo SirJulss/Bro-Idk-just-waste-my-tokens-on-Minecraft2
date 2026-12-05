@@ -1,0 +1,188 @@
+{
+  "schema": 3,
+  "probe": "phases",
+  "data": {
+    "fixed_exposure": 1,
+    "kiesel": [
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2907,
+        "pixels": 3063,
+        "area_relative_error": 0.05366357069143457,
+        "centroid_error_px": 0.1193212006332071,
+        "face_ratios": [
+          {
+            "face": 0,
+            "reference_face": 4,
+            "pixels": 1285,
+            "expected": 0.9685976256629294,
+            "measured": 1.0579223999176215,
+            "relative_error": 0.09222072394979941
+          }
+        ],
+        "lit_fraction": 0.5301991511589944,
+        "reference_lit_fraction": 0.8899208806329549,
+        "lit_fraction_error": 0.3597217294739605,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.5301991511589944,
+        "phase_deg": 11.25
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 3178,
+        "pixels": 3347,
+        "area_relative_error": 0.05317809943360596,
+        "centroid_error_px": 0.09315840770463524,
+        "face_ratios": [
+          {
+            "face": 0,
+            "reference_face": 4,
+            "pixels": 1081,
+            "expected": 0.9685976256629294,
+            "measured": 1.0250284065083217,
+            "relative_error": 0.05826029235490826
+          }
+        ],
+        "lit_fraction": 0.4164923812369286,
+        "reference_lit_fraction": 0.6784140969162996,
+        "lit_fraction_error": 0.261921715679371,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.4164923812369286,
+        "phase_deg": 33.75
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2966,
+        "pixels": 3126,
+        "area_relative_error": 0.05394470667565754,
+        "centroid_error_px": 0.08346962113415815,
+        "face_ratios": [
+          {
+            "face": 0,
+            "reference_face": 4,
+            "pixels": 716,
+            "expected": 0.9685976256629294,
+            "measured": 0.9966543091450768,
+            "relative_error": 0.02896629388591032
+          }
+        ],
+        "lit_fraction": 0.2895073576455534,
+        "reference_lit_fraction": 0.46931894807821983,
+        "lit_fraction_error": 0.17981159043266642,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.2895073576455534,
+        "phase_deg": 56.25
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2315,
+        "pixels": 2435,
+        "area_relative_error": 0.05183585313174954,
+        "centroid_error_px": 0.17358298083328952,
+        "face_ratios": [
+          {
+            "face": 0,
+            "reference_face": 4,
+            "pixels": 257,
+            "expected": 0.9685976256629294,
+            "measured": 0.9628242956512952,
+            "relative_error": 0.005960503989138721
+          }
+        ],
+        "lit_fraction": 0.11950718685831623,
+        "reference_lit_fraction": 0.1900647948164147,
+        "lit_fraction_error": 0.07055760795809847,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.11950718685831623,
+        "phase_deg": 78.75
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2322,
+        "pixels": 2422,
+        "area_relative_error": 0.04306632213608963,
+        "centroid_error_px": 0.31912329811320017,
+        "face_ratios": [],
+        "lit_fraction": 0,
+        "reference_lit_fraction": 0,
+        "lit_fraction_error": 0,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.38109000825763834,
+        "phase_deg": 101.25
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2963,
+        "pixels": 3123,
+        "area_relative_error": 0.053999325008437404,
+        "centroid_error_px": 0.037999305517811395,
+        "face_ratios": [],
+        "lit_fraction": 0,
+        "reference_lit_fraction": 0,
+        "lit_fraction_error": 0,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.24431636247198207,
+        "phase_deg": 123.74999999999999
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 3170,
+        "pixels": 3343,
+        "area_relative_error": 0.054574132492113625,
+        "centroid_error_px": 0.09486931385964398,
+        "face_ratios": [],
+        "lit_fraction": 0,
+        "reference_lit_fraction": 0,
+        "lit_fraction_error": 0,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.1492671253365241,
+        "phase_deg": 146.25
+      },
+      {
+        "body": 2,
+        "tick": 93600,
+        "reference_pixels": 2908,
+        "pixels": 3056,
+        "area_relative_error": 0.050894085281980805,
+        "centroid_error_px": 0.057267271120425615,
+        "face_ratios": [],
+        "lit_fraction": 0,
+        "reference_lit_fraction": 0,
+        "lit_fraction_error": 0,
+        "threshold_linear_radiance": 0.009943946915316682,
+        "peak_relative_lit_fraction": 0.05431937172774869,
+        "phase_deg": 168.75
+      }
+    ],
+    "thalassa": {
+      "body": 5,
+      "tick": 0,
+      "reference_pixels": 257464,
+      "pixels": 259821,
+      "area_relative_error": 0.009154677935556021,
+      "centroid_error_px": 0.3173578920388523,
+      "face_ratios": [
+        {
+          "face": 2,
+          "reference_face": 1,
+          "pixels": 29162,
+          "expected": 0.28205386417902145,
+          "measured": 0.2309997906763598,
+          "relative_error": 0.18100823986675563
+        }
+      ],
+      "lit_fraction": 0.4860692553719676,
+      "reference_lit_fraction": 0.5737384644066743,
+      "lit_fraction_error": 0.08766920903470671,
+      "threshold_linear_radiance": 0.016717208105540334,
+      "peak_relative_lit_fraction": 0.46977726973570266
+    }
+  }
+}

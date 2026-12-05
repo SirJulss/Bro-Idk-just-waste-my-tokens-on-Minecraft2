@@ -1,0 +1,42 @@
+[
+  {
+    "command": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "hills-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-3: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-4: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-5: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-6: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "hills-7: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "structures-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "structures-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "structures-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-0: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-1: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-2: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-3: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-4: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-5: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-6: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-7: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-8: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-9: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-10: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-11: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-12: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-13: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-14: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-15: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-16: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-17: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-18: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "cube-19: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 137.92s"
+    ]
+  }
+]

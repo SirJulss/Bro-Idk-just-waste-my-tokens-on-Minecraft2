@@ -101,6 +101,8 @@ struct SkyView {
     /// Grid slot.
     g: usize,
     eye: DVec3,
+    /// Look-ahead and detail radius of an observer whose skyline may only refine nearby nodes.
+    local_detail: Option<(DVec3, f64)>,
     /// Unit up.
     up: DVec3,
     /// A basis of the horizontal plane.
@@ -240,6 +242,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                     pass.views.push(SkyView {
                         g,
                         eye: view.eye,
+                        local_detail: view.detail_radius.map(|radius| (view.ahead, radius)),
                         up,
                         u1,
                         u2,
@@ -312,7 +315,8 @@ impl<M: Clone + Send + 'static> Core<M> {
             let lo = DVec3::new(f64::from(min[0]), f64::from(min[1]), f64::from(min[2]));
             let hi = DVec3::new(f64::from(max[0]), f64::from(max[1]), f64::from(max[2])) + 1.0;
             for view in pass.views.iter_mut().filter(|view| view.g == g) {
-                if metric::distance_to_box(view.eye, &bounds) > RADIUS_M {
+                let eye_distance = metric::distance_to_box(view.eye, &bounds);
+                if eye_distance > RADIUS_M {
                     continue;
                 }
                 let up = view.up;
@@ -336,6 +340,19 @@ impl<M: Clone + Send + 'static> Core<M> {
                 let bin = det::clamp(bin, 0.0, (BINS - 1) as f64) as usize;
                 if !own {
                     view.bins[bin] = det::max(view.bins[bin], elevation);
+                }
+                // Distant peaks still occlude the observer's local skyline. Only local
+                // candidates may set the skyline flag that is shared with the Primary.
+                if let Some((ahead, radius)) = view.local_detail {
+                    let boundary = if node.split {
+                        radius * self.config.merge_factor()
+                    } else {
+                        radius
+                    };
+                    if eye_distance > boundary && metric::distance_to_box(ahead, &bounds) > boundary
+                    {
+                        continue;
+                    }
                 }
                 // Bins on each side that the box spans: its half-diagonal seen from the eye.
                 let half_diagonal = 16.0 * cell * SQRT_3;

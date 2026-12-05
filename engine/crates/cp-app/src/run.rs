@@ -53,7 +53,7 @@ use crate::scene::hills::{HillsScene, Reach};
 use crate::scene::sky::{Sun, daylight, view_direction};
 use crate::scene::structures::{self, StructureScene};
 use crate::scene::{MAX_PITCH, SceneCamera, SceneName};
-use crate::stage::{Engine, Stage, make_renderer, renderer_config};
+use crate::stage::{Engine, Stage, make_legacy_renderer, renderer_config};
 
 /// Mouse look in radians per pixel of mouse motion.
 const MOUSE_RADIANS: f64 = 0.0025;
@@ -482,7 +482,7 @@ impl Live {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
         let render_config = renderer_config(&gpu, config.format);
-        let mut renderer = make_renderer(&gpu, &engine.assets, &render_config)?;
+        let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &render_config)?;
         let (world, fly) = World::start(&mut renderer, &gpu, scene, engine, cube)?;
         let mut live = Self {
             window,

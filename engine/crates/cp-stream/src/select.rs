@@ -182,12 +182,6 @@ impl<M: Clone + Send + 'static> Core<M> {
     /// The metric context of grid slot `g`.
     pub(crate) fn ctx(&self, g: usize) -> MetricCtx<'_> {
         let grid = &self.grids[g];
-        let mut occlusion_views = 0_u32;
-        for (i, view) in grid.views.iter().enumerate().take(32) {
-            if view.is_omni() && !grid.occluder.contains(view.eye) {
-                occlusion_views |= 1 << i;
-            }
-        }
         MetricCtx {
             views: &grid.views,
             tau: self.config.tau_px,
@@ -204,7 +198,9 @@ impl<M: Clone + Send + 'static> Core<M> {
             },
             cube: grid.desc.cube.as_ref(),
             occluder: &grid.occluder,
-            occlusion_views,
+            occlusion_views: grid
+                .occluder
+                .view_mask(&grid.views, self.config.frustum_core_occlusion),
         }
     }
 

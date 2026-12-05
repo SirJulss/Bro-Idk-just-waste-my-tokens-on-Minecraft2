@@ -24,8 +24,8 @@
 //!   throughout. Time `t` is seconds since the epoch, the simulation's tick 0
 //!   (`cp_core::time::Tick::seconds`).
 //! - **System frame:** inertial, origin at the centre of the root star (children do not pull
-//!   their parents, so the star rests at the barycentre of the model), axes parallel to the
-//!   galaxy's. The reference plane (ecliptic) is the XZ plane, north is `+Y`; prograde motion
+//!   their parents, so the star rests at the barycentre of the model), axes rotated by the
+//!   system's placement. The reference plane (ecliptic) is XZ, north is `+Y`; prograde motion
 //!   runs from `+X` towards `-Z`, counter-clockwise seen from `+Y`.
 //! - **Orbits** are classical elements against the reference plane (see [`OrbitElements`]),
 //!   relative to the parent's centre in system axes, valid at the epoch.
@@ -37,17 +37,31 @@
 //! - **Galaxy:** [`cp_core::frames::GalaxyPos`]; the galactic centre at the origin, the disc in
 //!   the XZ plane.
 
+pub mod atmosphere;
 pub mod body;
 pub mod catalogue;
+pub mod conic;
 mod document;
+pub mod eclipse;
 mod error;
 #[cfg(test)]
 mod fixtures;
+pub mod galaxy;
 pub mod gravity;
+pub mod identity;
 pub mod orbit;
+pub mod params;
+pub mod photometry;
+pub mod placement;
+pub mod refframe;
 pub mod schema;
+pub mod sky;
+pub mod soi;
 pub mod system;
+pub mod time;
+pub mod view;
 
+pub use atmosphere::{Atmosphere, AtmosphereDef};
 pub use body::{
     BodyDef, BodyKind, BodyShape, CLEARANCE_LEVELS, CubeDef, MIN_SURFACE_CLEARANCE, Rotation,
     best_grid_offset, root_extent, root_level, surface_clearance,
@@ -58,8 +72,26 @@ pub use catalogue::{
     SOLAR_LUMINOSITY, SOLAR_TEMPERATURE, StarCatalogue, StarEntry, blackbody_color, cell_of,
     cell_origin, split_system_id, star_density, system_id,
 };
+pub use conic::{Conic, ConicError, ConicKind, Crossing};
+pub use eclipse::{Obb, sun_silhouette_visibility};
 pub use error::{DefinitionError, GravityError, UniverseError};
+pub use galaxy::{
+    DensityParts, GALAXY_BAKE_VERSION, bake_sky_rows, bake_volume, luminosity_density,
+    milky_way_radiance, star_density_parts,
+};
 pub use gravity::{CubeGravity, CubeGravityShape, FieldSample, GravityField, SphereGravity};
+pub use identity::{BodyTable, IdentityError};
 pub use orbit::{KeplerOrbit, OrbitElements, OrbitState, solve_kepler};
+pub use params::{BodyDetails, ParamTable, ParamValue};
+pub use photometry::{
+    AU, BodyLight, Insolation, Photometry, SOLAR_CONSTANT, StarLight, SunEvent, SunEventKind,
+    apparent_magnitude, lambert_cube_flux, star_magnitude_v,
+};
+pub use placement::Placement;
+pub use refframe::RefFrame;
 pub use schema::load_systems;
+pub use sky::{ColorLut, SkyStar};
+pub use soi::{RailsVerdict, SOI_MARGIN, Scene, SoiEntry, SoiEventKind, SoiSearch, SoiTable};
 pub use system::{Spin, SystemDef, sphere_of_influence};
+pub use time::{SimTime, seconds_between};
+pub use view::{TickUniverse, UniverseView};

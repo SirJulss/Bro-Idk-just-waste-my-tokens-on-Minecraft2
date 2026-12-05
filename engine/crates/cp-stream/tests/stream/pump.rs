@@ -77,8 +77,8 @@ fn realtime_tokens_stay_within_the_bulk_limit() {
     let mut most_running = 0;
     let mut cancelled_frames = 0;
     let start = Instant::now();
-    for i in 0..600 {
-        // A fast sweep: requests go out of date and are cancelled.
+    for (frame, i) in (0..600).cycle().enumerate() {
+        // Run at least one full sweep. Keep moving if the workers need more time.
         let s = f64::from(i) / 600.0;
         let eye = spec.above(-800.0 + 1600.0 * s, -300.0 + 600.0 * s, 25.0);
         drive.camera(
@@ -93,6 +93,16 @@ fn realtime_tokens_stay_within_the_bulk_limit() {
         most_running = most_running.max(report.running);
         if report.queued > 0 && drive.streamer.stats().cancelled > 0 {
             cancelled_frames += 1;
+        }
+        if frame >= 599 {
+            let completed = drive.streamer.stats().completed;
+            if completed > 100 && cancelled_frames > 0 {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "after 60 s: {completed} completed builds, {cancelled_frames} frames with cancellations"
+            );
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -132,7 +142,7 @@ fn settle_tokens_use_every_worker() {
         DVec3::ZERO,
     );
     let start = Instant::now();
-    let frames = drive.settle(20_000);
+    let frames = drive.settle();
     let max = backend.max.load(Ordering::Relaxed);
     println!(
         "settle (4 workers, bulk 1): settled after {frames} frames and {:?}, {} prepares, at \

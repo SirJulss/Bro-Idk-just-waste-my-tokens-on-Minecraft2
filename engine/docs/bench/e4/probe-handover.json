@@ -1,0 +1,4534 @@
+{
+  "schema": 3,
+  "probe": "handover",
+  "data": {
+    "fixed_exposure": 1,
+    "phase_deg": 45,
+    "bodies": [
+      {
+        "body": 2,
+        "samples": [
+          {
+            "diameter_px": 8,
+            "integrated_flux": 0.000008432776308038811,
+            "reference_flux": 0.000014067110381796439
+          },
+          {
+            "diameter_px": 7.944555789239572,
+            "integrated_flux": 0.00000844787588029468,
+            "reference_flux": 0.000013872801097791654
+          },
+          {
+            "diameter_px": 7.8894958360424985,
+            "integrated_flux": 0.000008896893772160378,
+            "reference_flux": 0.000013681175811909127
+          },
+          {
+            "diameter_px": 7.834817477301616,
+            "integrated_flux": 0.000008777495075046311,
+            "reference_flux": 0.000013492197450027806
+          },
+          {
+            "diameter_px": 7.780518068366491,
+            "integrated_flux": 0.000008545826275668805,
+            "reference_flux": 0.000013305829450132195
+          },
+          {
+            "diameter_px": 7.726594982915512,
+            "integrated_flux": 0.00000846890827253294,
+            "reference_flux": 0.000013122035755238704
+          },
+          {
+            "diameter_px": 7.673045612828857,
+            "integrated_flux": 0.00000846384286715439,
+            "reference_flux": 0.000012940780806419567
+          },
+          {
+            "diameter_px": 7.619867368062349,
+            "integrated_flux": 0.000007959704572408257,
+            "reference_flux": 0.000012762029535923231
+          },
+          {
+            "diameter_px": 7.567057676522179,
+            "integrated_flux": 0.000007843162177242709,
+            "reference_flux": 0.000012585747360389718
+          },
+          {
+            "diameter_px": 7.514613983940502,
+            "integrated_flux": 0.000007816045183386857,
+            "reference_flux": 0.000012411900174159692
+          },
+          {
+            "diameter_px": 7.462533753751895,
+            "integrated_flux": 0.0000075541139947297316,
+            "reference_flux": 0.000012240454342676007
+          },
+          {
+            "diameter_px": 7.410814466970666,
+            "integrated_flux": 0.0000075600650404464415,
+            "reference_flux": 0.000012071376695976338
+          },
+          {
+            "diameter_px": 7.359453622069021,
+            "integrated_flux": 0.000007520563314940075,
+            "reference_flux": 0.00001190463452227572
+          },
+          {
+            "diameter_px": 7.308448734856072,
+            "integrated_flux": 0.000007489650983186807,
+            "reference_flux": 0.000011740195561637758
+          },
+          {
+            "diameter_px": 7.257797338357679,
+            "integrated_flux": 0.000007405398546937786,
+            "reference_flux": 0.000011578027999733213
+          },
+          {
+            "diameter_px": 7.207496982697132,
+            "integrated_flux": 0.000007073557229675541,
+            "reference_flux": 0.000011418100461684835
+          },
+          {
+            "diameter_px": 7.157545234976655,
+            "integrated_flux": 0.000007082424769301115,
+            "reference_flux": 0.00001126038200599718
+          },
+          {
+            "diameter_px": 7.1079396791597365,
+            "integrated_flux": 0.000006945430180072027,
+            "reference_flux": 0.000011104842118570327
+          },
+          {
+            "diameter_px": 7.058677915954268,
+            "integrated_flux": 0.000007019887826024825,
+            "reference_flux": 0.000010951450706796245
+          },
+          {
+            "diameter_px": 7.0097575626965,
+            "integrated_flux": 0.000006825152257135953,
+            "reference_flux": 0.00001080017809373671
+          },
+          {
+            "diameter_px": 6.961176253235793,
+            "integrated_flux": 0.000006920569960340726,
+            "reference_flux": 0.000010650995012381648
+          },
+          {
+            "diameter_px": 6.912931637820182,
+            "integrated_flux": 0.000006903976097973723,
+            "reference_flux": 0.000010503872599986804
+          },
+          {
+            "diameter_px": 6.8650213829827145,
+            "integrated_flux": 0.000007013421530759321,
+            "reference_flux": 0.000010358782392489598
+          },
+          {
+            "diameter_px": 6.817443171428597,
+            "integrated_flux": 0.000006929112291775554,
+            "reference_flux": 0.000010215696319002127
+          },
+          {
+            "diameter_px": 6.7701947019231055,
+            "integrated_flux": 0.000006809643452979349,
+            "reference_flux": 0.000010074586696380248
+          },
+          {
+            "diameter_px": 6.723273689180285,
+            "integrated_flux": 0.000006679120422832505,
+            "reference_flux": 0.000009935426223867641
+          },
+          {
+            "diameter_px": 6.676677863752416,
+            "integrated_flux": 0.000006651679999895947,
+            "reference_flux": 0.000009798187977813897
+          },
+          {
+            "diameter_px": 6.630404971920243,
+            "integrated_flux": 0.000006599671622164156,
+            "reference_flux": 0.000009662845406465553
+          },
+          {
+            "diameter_px": 6.584452775583976,
+            "integrated_flux": 0.000006540244067846171,
+            "reference_flux": 0.000009529372324829048
+          },
+          {
+            "diameter_px": 6.538819052155031,
+            "integrated_flux": 0.000005880217802080344,
+            "reference_flux": 0.000009397742909604675
+          },
+          {
+            "diameter_px": 6.4935015944485315,
+            "integrated_flux": 0.000005883460625504676,
+            "reference_flux": 0.000009267931694190498
+          },
+          {
+            "diameter_px": 6.448498210576559,
+            "integrated_flux": 0.0000058913322699126355,
+            "reference_flux": 0.000009139913563755281
+          },
+          {
+            "diameter_px": 6.403806723842127,
+            "integrated_flux": 0.0000057700376669682915,
+            "reference_flux": 0.000009013663750379453
+          },
+          {
+            "diameter_px": 6.359424972633908,
+            "integrated_flux": 0.000005758112658331293,
+            "reference_flux": 0.00000888915782826324
+          },
+          {
+            "diameter_px": 6.315350810321678,
+            "integrated_flux": 0.000005779076877302682,
+            "reference_flux": 0.000008766371709000928
+          },
+          {
+            "diameter_px": 6.271582105152488,
+            "integrated_flux": 0.00000593188148121166,
+            "reference_flux": 0.000008645281636920448
+          },
+          {
+            "diameter_px": 6.228116740147562,
+            "integrated_flux": 0.000005178366533366767,
+            "reference_flux": 0.000008525864184487317
+          },
+          {
+            "diameter_px": 6.184952612999901,
+            "integrated_flux": 0.000005187162347316255,
+            "reference_flux": 0.000008408096247772073
+          },
+          {
+            "diameter_px": 6.142087635972596,
+            "integrated_flux": 0.000005101722705273782,
+            "reference_flux": 0.00000829195504198029
+          },
+          {
+            "diameter_px": 6.099519735797861,
+            "integrated_flux": 0.000004825418625505904,
+            "reference_flux": 0.000008177418097044388
+          },
+          {
+            "diameter_px": 6.05724685357674,
+            "integrated_flux": 0.000004746728983290352,
+            "reference_flux": 0.000008064463253276283
+          },
+          {
+            "diameter_px": 6.015266944679533,
+            "integrated_flux": 0.000004762890688432627,
+            "reference_flux": 0.000007953068657080124
+          },
+          {
+            "diameter_px": 5.973577978646902,
+            "integrated_flux": 0.000004736833792120325,
+            "reference_flux": 0.000007843212756724218
+          },
+          {
+            "diameter_px": 5.932177939091658,
+            "integrated_flux": 0.0000048153120858843125,
+            "reference_flux": 0.000007734874298171391
+          },
+          {
+            "diameter_px": 5.891064823601237,
+            "integrated_flux": 0.0000047157627305659924,
+            "reference_flux": 0.000007628032320966915
+          },
+          {
+            "diameter_px": 5.850236643640851,
+            "integrated_flux": 0.000004595073006605589,
+            "reference_flux": 0.0000075226661541832605
+          },
+          {
+            "diameter_px": 5.8096914244573,
+            "integrated_flux": 0.000004653039122579829,
+            "reference_flux": 0.000007418755412420835
+          },
+          {
+            "diameter_px": 5.769427204983467,
+            "integrated_flux": 0.000004634653605490202,
+            "reference_flux": 0.000007316279991863991
+          },
+          {
+            "diameter_px": 5.7294420377434605,
+            "integrated_flux": 0.00000454164307046412,
+            "reference_flux": 0.000007215220066391501
+          },
+          {
+            "diameter_px": 5.689733988758422,
+            "integrated_flux": 0.0000044789003197086045,
+            "reference_flux": 0.0000071155560837407525
+          },
+          {
+            "diameter_px": 5.650301137452985,
+            "integrated_flux": 0.000004550486475143677,
+            "reference_flux": 0.000007017268761724942
+          },
+          {
+            "diameter_px": 5.611141576562381,
+            "integrated_flux": 0.000004472933676815999,
+            "reference_flux": 0.0000069203390845025035
+          },
+          {
+            "diameter_px": 5.57225341204019,
+            "integrated_flux": 0.000004283681516540548,
+            "reference_flux": 0.0000068247482988980825
+          },
+          {
+            "diameter_px": 5.533634762966731,
+            "integrated_flux": 0.00000423431808494935,
+            "reference_flux": 0.000006730477910774319
+          },
+          {
+            "diameter_px": 5.495283761458086,
+            "integrated_flux": 0.000004199682666266394,
+            "reference_flux": 0.000006637509681453752
+          },
+          {
+            "diameter_px": 5.457198552575756,
+            "integrated_flux": 0.0000035460295139751723,
+            "reference_flux": 0.0000065458256241901435
+          },
+          {
+            "diameter_px": 5.419377294236941,
+            "integrated_flux": 0.0000035110308746540326,
+            "reference_flux": 0.000006455408000688554
+          },
+          {
+            "diameter_px": 5.381818157125447,
+            "integrated_flux": 0.000003315431592846789,
+            "reference_flux": 0.000006366239317673472
+          },
+          {
+            "diameter_px": 5.344519324603201,
+            "integrated_flux": 0.0000033342861882047358,
+            "reference_flux": 0.000006278302323504361
+          },
+          {
+            "diameter_px": 5.307478992622391,
+            "integrated_flux": 0.0000032729550361902586,
+            "reference_flux": 0.000006191580004837949
+          },
+          {
+            "diameter_px": 5.2706953696382035,
+            "integrated_flux": 0.000003273825796928309,
+            "reference_flux": 0.000006106055583336626
+          },
+          {
+            "diameter_px": 5.2341666765221735,
+            "integrated_flux": 0.0000033202433925859057,
+            "reference_flux": 0.000006021712512422294
+          },
+          {
+            "diameter_px": 5.1978911464761355,
+            "integrated_flux": 0.0000032479341967529155,
+            "reference_flux": 0.00000593853447407509
+          },
+          {
+            "diameter_px": 5.161867024946762,
+            "integrated_flux": 0.000003058462531758436,
+            "reference_flux": 0.000005856505375676282
+          },
+          {
+            "diameter_px": 5.126092569540705,
+            "integrated_flux": 0.0000030919218995073,
+            "reference_flux": 0.000005775609346894815
+          },
+          {
+            "diameter_px": 5.09056604994032,
+            "integrated_flux": 0.000003097485945742616,
+            "reference_flux": 0.0000056958307366168495
+          },
+          {
+            "diameter_px": 5.0552857478199735,
+            "integrated_flux": 0.0000030649614207162397,
+            "reference_flux": 0.000005617154109917689
+          },
+          {
+            "diameter_px": 5.0202499567629335,
+            "integrated_flux": 0.000003049863157811251,
+            "reference_flux": 0.000005539564245075578
+          },
+          {
+            "diameter_px": 4.9854569821788335,
+            "integrated_flux": 0.0000029450141070181466,
+            "reference_flux": 0.000005463046130626708
+          },
+          {
+            "diameter_px": 4.950905141221712,
+            "integrated_flux": 0.000002919056985882011,
+            "reference_flux": 0.000005387584962460938
+          },
+          {
+            "diameter_px": 4.916592762708614,
+            "integrated_flux": 0.0000029322262637768187,
+            "reference_flux": 0.000005313166140957594
+          },
+          {
+            "diameter_px": 4.882518187038762,
+            "integrated_flux": 0.0000028777345652672087,
+            "reference_flux": 0.000005239775268160866
+          },
+          {
+            "diameter_px": 4.848679766113287,
+            "integrated_flux": 0.0000028073712978196674,
+            "reference_flux": 0.0000051673981449942014
+          },
+          {
+            "diameter_px": 4.815075863255511,
+            "integrated_flux": 0.0000028232794943710357,
+            "reference_flux": 0.0000050960207685131876
+          },
+          {
+            "diameter_px": 4.781704853131787,
+            "integrated_flux": 0.0000028264039959863008,
+            "reference_flux": 0.000005025629329196361
+          },
+          {
+            "diameter_px": 4.748565121672887,
+            "integrated_flux": 0.0000028248656156832356,
+            "reference_flux": 0.000004956210208273469
+          },
+          {
+            "diameter_px": 4.71565506599593,
+            "integrated_flux": 0.000002806749511616091,
+            "reference_flux": 0.0000048877499750906075
+          },
+          {
+            "diameter_px": 4.682973094326861,
+            "integrated_flux": 0.0000026152190974271283,
+            "reference_flux": 0.000004820235384511772
+          },
+          {
+            "diameter_px": 4.650517625923451,
+            "integrated_flux": 0.000002704638899699642,
+            "reference_flux": 0.000004753653374356292
+          },
+          {
+            "diameter_px": 4.6182870909988525,
+            "integrated_flux": 0.000002528891384655628,
+            "reference_flux": 0.000004687991062871667
+          },
+          {
+            "diameter_px": 4.586279930645665,
+            "integrated_flux": 0.000002546695826135859,
+            "reference_flux": 0.00000462323574624131
+          },
+          {
+            "diameter_px": 4.554494596760534,
+            "integrated_flux": 0.000002450148343061688,
+            "reference_flux": 0.0000045593748961267055
+          },
+          {
+            "diameter_px": 4.522929551969281,
+            "integrated_flux": 0.0000025159797725836794,
+            "reference_flux": 0.000004496396157243542
+          },
+          {
+            "diameter_px": 4.491583269552537,
+            "integrated_flux": 0.0000024521860282409505,
+            "reference_flux": 0.000004434287344971302
+          },
+          {
+            "diameter_px": 4.460454233371901,
+            "integrated_flux": 0.000002391528203846387,
+            "reference_flux": 0.000004373036442995878
+          },
+          {
+            "diameter_px": 4.429540937796611,
+            "integrated_flux": 0.0000023913912689484865,
+            "reference_flux": 0.000004312631600984762
+          },
+          {
+            "diameter_px": 4.398841887630719,
+            "integrated_flux": 0.0000023757795540971707,
+            "reference_flux": 0.000004253061132294322
+          },
+          {
+            "diameter_px": 4.368355598040769,
+            "integrated_flux": 0.0000021488246476891776,
+            "reference_flux": 0.00000419431351170878
+          },
+          {
+            "diameter_px": 4.338080594483984,
+            "integrated_flux": 0.000002146703316641062,
+            "reference_flux": 0.0000041363773732103995
+          },
+          {
+            "diameter_px": 4.308015412636948,
+            "integrated_flux": 0.000002120758336096909,
+            "reference_flux": 0.000004079241507780483
+          },
+          {
+            "diameter_px": 4.2781585983247705,
+            "integrated_flux": 0.0000021216634476153703,
+            "reference_flux": 0.000004022894861230732
+          },
+          {
+            "diameter_px": 4.248508707450764,
+            "integrated_flux": 0.0000021335615557971213,
+            "reference_flux": 0.000003967326532064578
+          },
+          {
+            "diameter_px": 4.219064305926587,
+            "integrated_flux": 0.0000021226443681709806,
+            "reference_flux": 0.000003912525769368052
+          },
+          {
+            "diameter_px": 4.189823969602887,
+            "integrated_flux": 0.00000200546775632965,
+            "reference_flux": 0.000003858481970729778
+          },
+          {
+            "diameter_px": 4.160786284200418,
+            "integrated_flux": 0.0000020266268800577726,
+            "reference_flux": 0.0000038051846801897044
+          },
+          {
+            "diameter_px": 4.131949845241629,
+            "integrated_flux": 0.0000020599438617656273,
+            "reference_flux": 0.0000037526235862161722
+          },
+          {
+            "diameter_px": 4.103313257982742,
+            "integrated_flux": 0.000002041260646192755,
+            "reference_flux": 0.0000037007885197109196
+          },
+          {
+            "diameter_px": 4.074875137346285,
+            "integrated_flux": 0.0000019093739781949787,
+            "reference_flux": 0.0000036496694520416487
+          },
+          {
+            "diameter_px": 4.046634107854103,
+            "integrated_flux": 0.0000016894882450985418,
+            "reference_flux": 0.000003599256493101761
+          },
+          {
+            "diameter_px": 4.018588803560828,
+            "integrated_flux": 0.00000170344535803201,
+            "reference_flux": 0.0000035495398893969097
+          },
+          {
+            "diameter_px": 3.990737867987812,
+            "integrated_flux": 0.0000017227696124731134,
+            "reference_flux": 0.0000035005100221579584
+          },
+          {
+            "diameter_px": 3.9630799540575197,
+            "integrated_flux": 0.0000017249560204462637,
+            "reference_flux": 0.0000034521574054800302
+          },
+          {
+            "diameter_px": 3.9356137240283706,
+            "integrated_flux": 0.000001716010550958599,
+            "reference_flux": 0.000003404472684487249
+          },
+          {
+            "diameter_px": 3.9083378494300374,
+            "integrated_flux": 0.000001636227852514014,
+            "reference_flux": 0.0000033574466335228212
+          },
+          {
+            "diameter_px": 3.881251010999193,
+            "integrated_flux": 0.0000016118447237575074,
+            "reference_flux": 0.000003311070154364151
+          },
+          {
+            "diameter_px": 3.8543518986156973,
+            "integrated_flux": 0.0000016047231221416771,
+            "reference_flux": 0.000003265334274462571
+          },
+          {
+            "diameter_px": 3.8276392112392337,
+            "integrated_flux": 0.0000015953337551010673,
+            "reference_flux": 0.0000032202301452074135
+          },
+          {
+            "diameter_px": 3.80111165684638,
+            "integrated_flux": 0.0000012986416403148237,
+            "reference_flux": 0.000003175749040214052
+          },
+          {
+            "diameter_px": 3.774767952368116,
+            "integrated_flux": 0.0000010763329754173554,
+            "reference_flux": 0.00000313188235363559
+          },
+          {
+            "diameter_px": 3.748606823627765,
+            "integrated_flux": 0.0000010512018385932228,
+            "reference_flux": 0.0000030886215984978726
+          },
+          {
+            "diameter_px": 3.7226270052793655,
+            "integrated_flux": 0.0000010662749304999938,
+            "reference_flux": 0.0000030459584050574855
+          },
+          {
+            "diameter_px": 3.696827240746469,
+            "integrated_flux": 0.000001056577570970789,
+            "reference_flux": 0.0000030038845191824602
+          },
+          {
+            "diameter_px": 3.671206282161364,
+            "integrated_flux": 0.0000010874615104388678,
+            "reference_flux": 0.000002962391800755318
+          },
+          {
+            "diameter_px": 3.645762890304718,
+            "integrated_flux": 0.0000009416174317668371,
+            "reference_flux": 0.0000029214722220981895
+          },
+          {
+            "diameter_px": 3.6204958345456424,
+            "integrated_flux": 0.00000095844536177382,
+            "reference_flux": 0.0000028811178664196867
+          },
+          {
+            "diameter_px": 3.595403892782167,
+            "integrated_flux": 0.0000008014647860120692,
+            "reference_flux": 0.0000028413209262832204
+          },
+          {
+            "diameter_px": 3.5704858513821325,
+            "integrated_flux": 0.0000007656914849913136,
+            "reference_flux": 0.0000028020737020964867
+          },
+          {
+            "diameter_px": 3.5457405051244875,
+            "integrated_flux": 0.0000008172512451991866,
+            "reference_flux": 0.000002763368600621802
+          },
+          {
+            "diameter_px": 3.5211666571409985,
+            "integrated_flux": 0.0000008647556531430303,
+            "reference_flux": 0.0000027251981335070365
+          },
+          {
+            "diameter_px": 3.4967631188583588,
+            "integrated_flux": 0.0000007691276137719553,
+            "reference_flux": 0.0000026875549158368194
+          },
+          {
+            "diameter_px": 3.472528709940699,
+            "integrated_flux": 0.0000007906875118071035,
+            "reference_flux": 0.0000026504316647037672
+          },
+          {
+            "diameter_px": 3.4484622582325004,
+            "integrated_flux": 0.0000008293540600105676,
+            "reference_flux": 0.000002613821197799445
+          },
+          {
+            "diameter_px": 3.4245625997018974,
+            "integrated_flux": 0.000000800712219887171,
+            "reference_flux": 0.000002577716432024793
+          },
+          {
+            "diameter_px": 3.4008285783843784,
+            "integrated_flux": 0.0000008198762569529495,
+            "reference_flux": 0.000002542110382119741
+          },
+          {
+            "diameter_px": 3.3772590463268743,
+            "integrated_flux": 0.0000007710590192397458,
+            "reference_flux": 0.000002506996159311763
+          },
+          {
+            "diameter_px": 3.3538528635322353,
+            "integrated_flux": 0.0000007846823964692873,
+            "reference_flux": 0.0000024723669699830857
+          },
+          {
+            "diameter_px": 3.3306088979040918,
+            "integrated_flux": 0.0000007967224390509426,
+            "reference_flux": 0.00000243821611435632
+          },
+          {
+            "diameter_px": 3.307526025192098,
+            "integrated_flux": 0.0000007936155750487823,
+            "reference_flux": 0.0000024045369851982394
+          },
+          {
+            "diameter_px": 3.2846031289375537,
+            "integrated_flux": 0.0000008386124719942002,
+            "reference_flux": 0.0000023713230665414617
+          },
+          {
+            "diameter_px": 3.2618391004194067,
+            "integrated_flux": 0.0000008529245259978824,
+            "reference_flux": 0.0000023385679324237995
+          },
+          {
+            "diameter_px": 3.239232838600624,
+            "integrated_flux": 0.0000003464585359630513,
+            "reference_flux": 0.00000230626524564501
+          },
+          {
+            "diameter_px": 3.21678325007494,
+            "integrated_flux": 0.0000002859553399075817,
+            "reference_flux": 0.0000022744087565407295
+          },
+          {
+            "diameter_px": 3.1944892490139685,
+            "integrated_flux": 0.0000003059440197836567,
+            "reference_flux": 0.0000022429923017733354
+          },
+          {
+            "diameter_px": 3.172349757114687,
+            "integrated_flux": 0.0000003720567015663248,
+            "reference_flux": 0.0000022120098031395138
+          },
+          {
+            "diameter_px": 3.150363703547279,
+            "integrated_flux": 0.00000039379515816272313,
+            "reference_flux": 0.000002181455266394297
+          },
+          {
+            "diameter_px": 3.1285300249033443,
+            "integrated_flux": 0.000000422752376675881,
+            "reference_flux": 0.000002151322780091349
+          },
+          {
+            "diameter_px": 3.1068476651444605,
+            "integrated_flux": 0.00000046190962476925033,
+            "reference_flux": 0.0000021216065144392584
+          },
+          {
+            "diameter_px": 3.085315575551109,
+            "integrated_flux": 0.0000004730342675024847,
+            "reference_flux": 0.0000020923007201736468
+          },
+          {
+            "diameter_px": 3.0639327146719477,
+            "integrated_flux": 0.0000004746650078166626,
+            "reference_flux": 0.000002063399727444838
+          },
+          {
+            "diameter_px": 3.042698048273442,
+            "integrated_flux": 0.0000005507246276592423,
+            "reference_flux": 0.000002034897944720909
+          },
+          {
+            "diameter_px": 3.02161054928984,
+            "integrated_flux": 0.000000577568306953788,
+            "reference_flux": 0.000002006789857705882
+          },
+          {
+            "diameter_px": 3.0006691977734947,
+            "integrated_flux": 0.0000006046811473139063,
+            "reference_flux": 0.000001979070028272859
+          },
+          {
+            "diameter_px": 2.9798729808455353,
+            "integrated_flux": 0.0000005330839761251677,
+            "reference_flux": 0.0000019517330934119045
+          },
+          {
+            "diameter_px": 2.9592208926468717,
+            "integrated_flux": 0.0000005453567809989971,
+            "reference_flux": 0.0000019247737641924453
+          },
+          {
+            "diameter_px": 2.9387119342895502,
+            "integrated_flux": 0.00000056905681678437,
+            "reference_flux": 0.0000018981868247400188
+          },
+          {
+            "diameter_px": 2.9183451138084324,
+            "integrated_flux": 0.0000005863595383058942,
+            "reference_flux": 0.0000018719671312271377
+          },
+          {
+            "diameter_px": 2.8981194461132254,
+            "integrated_flux": 0.0000005315396260622827,
+            "reference_flux": 0.0000018461096108781166
+          },
+          {
+            "diameter_px": 2.878033952940825,
+            "integrated_flux": 0.0000005131161973936467,
+            "reference_flux": 0.000001820609260987617
+          },
+          {
+            "diameter_px": 2.8580876628080105,
+            "integrated_flux": 0.0000005224016716543852,
+            "reference_flux": 0.000001795461147952777
+          },
+          {
+            "diameter_px": 2.8382796109644466,
+            "integrated_flux": 0.000000542799202674853,
+            "reference_flux": 0.0000017706604063186892
+          },
+          {
+            "diameter_px": 2.81860883934603,
+            "integrated_flux": 0.0000005112561540072024,
+            "reference_flux": 0.000001746202237837078
+          },
+          {
+            "diameter_px": 2.7990743965285407,
+            "integrated_flux": 0.0000005992077393176095,
+            "reference_flux": 0.0000017220819105379644
+          },
+          {
+            "diameter_px": 2.779675337681635,
+            "integrated_flux": 0.0000006030003501127745,
+            "reference_flux": 0.000001698294757814173
+          },
+          {
+            "diameter_px": 2.760410724523137,
+            "integrated_flux": 0.0000005811728365576992,
+            "reference_flux": 0.0000016748361775184654
+          },
+          {
+            "diameter_px": 2.7412796252736613,
+            "integrated_flux": 0.0000005932066981180225,
+            "reference_flux": 0.0000016517016310731592
+          },
+          {
+            "diameter_px": 2.722281114611543,
+            "integrated_flux": 0.0000006101230936416444,
+            "reference_flux": 0.000001628886642592036
+          },
+          {
+            "diameter_px": 2.7034142736280864,
+            "integrated_flux": 0.0000006011420818963698,
+            "reference_flux": 0.0000016063867980143898
+          },
+          {
+            "diameter_px": 2.6846781897831127,
+            "integrated_flux": 0.0000006931447338850119,
+            "reference_flux": 0.0000015841977442510208
+          },
+          {
+            "diameter_px": 2.6660719568608306,
+            "integrated_flux": 0.0000007246556341894916,
+            "reference_flux": 0.0000015623151883420439
+          },
+          {
+            "diameter_px": 2.6475946749259975,
+            "integrated_flux": 0.0000007481064849593094,
+            "reference_flux": 0.0000015407348966263128
+          },
+          {
+            "diameter_px": 2.6292454502804,
+            "integrated_flux": 0.0000006977306863335895,
+            "reference_flux": 0.0000015194526939223338
+          },
+          {
+            "diameter_px": 2.611023395419619,
+            "integrated_flux": 0.0000006926781925935893,
+            "reference_flux": 0.000001498464462720476
+          },
+          {
+            "diameter_px": 2.5929276289901124,
+            "integrated_flux": 0.0000007015613307301793,
+            "reference_flux": 0.0000014777661423863572
+          },
+          {
+            "diameter_px": 2.574957275746579,
+            "integrated_flux": 0.0000006888505889116125,
+            "reference_flux": 0.0000014573537283752183
+          },
+          {
+            "diameter_px": 2.5571114665096304,
+            "integrated_flux": 0.0000007525710976711963,
+            "reference_flux": 0.0000014372232714571625
+          },
+          {
+            "diameter_px": 2.5393893381237462,
+            "integrated_flux": 0.0000007672265195600484,
+            "reference_flux": 0.000001417370876953082
+          },
+          {
+            "diameter_px": 2.521790033415532,
+            "integrated_flux": 0.0000007571221203552934,
+            "reference_flux": 0.0000013977927039811563
+          },
+          {
+            "diameter_px": 2.504312701152252,
+            "integrated_flux": 0.000000744608968205775,
+            "reference_flux": 0.0000013784849647137397
+          },
+          {
+            "diameter_px": 2.4869564960006643,
+            "integrated_flux": 0.000000740543445266145,
+            "reference_flux": 0.0000013594439236445303
+          },
+          {
+            "diameter_px": 2.4697205784861294,
+            "integrated_flux": 0.000000735954529361643,
+            "reference_flux": 0.0000013406658968658495
+          },
+          {
+            "diameter_px": 2.4526041149520106,
+            "integrated_flux": 0.0000007295215642916921,
+            "reference_flux": 0.0000013221472513559129
+          },
+          {
+            "diameter_px": 2.4356062775193488,
+            "integrated_flux": 0.0000007842995876725998,
+            "reference_flux": 0.0000013038844042759387
+          },
+          {
+            "diameter_px": 2.418726244046823,
+            "integrated_flux": 0.0000008899310829890236,
+            "reference_flux": 0.0000012858738222769717
+          },
+          {
+            "diameter_px": 2.401963198090984,
+            "integrated_flux": 0.0000008974793272144716,
+            "reference_flux": 0.0000012681120208162767
+          },
+          {
+            "diameter_px": 2.385316328866766,
+            "integrated_flux": 0.0000008972696618941102,
+            "reference_flux": 0.000001250595563483183
+          },
+          {
+            "diameter_px": 2.3687848312082673,
+            "integrated_flux": 0.0000008952905845076191,
+            "reference_flux": 0.0000012333210613342233
+          },
+          {
+            "diameter_px": 2.3523679055298152,
+            "integrated_flux": 0.0000008738322298715119,
+            "reference_flux": 0.0000012162851722374834
+          },
+          {
+            "diameter_px": 2.3360647577872826,
+            "integrated_flux": 0.0000008479572294580325,
+            "reference_flux": 0.0000011994846002259828
+          },
+          {
+            "diameter_px": 2.3198745994396863,
+            "integrated_flux": 0.0000008375290694975102,
+            "reference_flux": 0.0000011829160948599988
+          },
+          {
+            "diameter_px": 2.3037966474110494,
+            "integrated_flux": 0.000001011229164441683,
+            "reference_flux": 0.000001166576450598202
+          },
+          {
+            "diameter_px": 2.2878301240525207,
+            "integrated_flux": 0.000000991011117008069,
+            "reference_flux": 0.0000011504625061774688
+          },
+          {
+            "diameter_px": 2.271974257104768,
+            "integrated_flux": 0.0000009810436926009499,
+            "reference_flux": 0.0000011345711440012698
+          },
+          {
+            "diameter_px": 2.2562282796606197,
+            "integrated_flux": 0.0000009776796092859547,
+            "reference_flux": 0.0000011188992895364995
+          },
+          {
+            "diameter_px": 2.240591430127977,
+            "integrated_flux": 0.0000009621598248689032,
+            "reference_flux": 0.0000011034439107186403
+          },
+          {
+            "diameter_px": 2.2250629521929737,
+            "integrated_flux": 0.0000009489044616575197,
+            "reference_flux": 0.0000010882020173651453
+          },
+          {
+            "diameter_px": 2.2096420947833977,
+            "integrated_flux": 0.0000009380172591695435,
+            "reference_flux": 0.0000010731706605969202
+          },
+          {
+            "diameter_px": 2.194328112032362,
+            "integrated_flux": 0.0000009104614255378958,
+            "reference_flux": 0.0000010583469322677976
+          },
+          {
+            "diameter_px": 2.17912026324223,
+            "integrated_flux": 0.0000009782966058886499,
+            "reference_flux": 0.0000010437279644018924
+          },
+          {
+            "diameter_px": 2.16401781284879,
+            "integrated_flux": 0.0000009636129929708896,
+            "reference_flux": 0.000001029310928638731
+          },
+          {
+            "diameter_px": 2.149020030385676,
+            "integrated_flux": 0.0000009484932180884107,
+            "reference_flux": 0.000001015093035686038
+          },
+          {
+            "diameter_px": 2.1341261904490403,
+            "integrated_flux": 0.0000009381846217653782,
+            "reference_flux": 0.000001001071534780092
+          },
+          {
+            "diameter_px": 2.1193355726624645,
+            "integrated_flux": 0.0000009253855973598068,
+            "reference_flux": 0.0000009872437131535263
+          },
+          {
+            "diameter_px": 2.1046474616421182,
+            "integrated_flux": 0.0000009060871783942963,
+            "reference_flux": 0.0000009736068955104854
+          },
+          {
+            "diameter_px": 2.0900611469621575,
+            "integrated_flux": 0.0000008791364959940762,
+            "reference_flux": 0.0000009601584435090296
+          },
+          {
+            "diameter_px": 2.075575923120363,
+            "integrated_flux": 0.0000008874098017392815,
+            "reference_flux": 0.0000009468957552506919
+          },
+          {
+            "diameter_px": 2.061191089504019,
+            "integrated_flux": 0.0000009333537906073064,
+            "reference_flux": 0.0000009338162647770815
+          },
+          {
+            "diameter_px": 2.0469059503560216,
+            "integrated_flux": 0.000000920565310260874,
+            "reference_flux": 0.0000009209174415734432
+          },
+          {
+            "diameter_px": 2.032719814741232,
+            "integrated_flux": 0.0000009078814328206885,
+            "reference_flux": 0.0000009081967900790736
+          },
+          {
+            "diameter_px": 2.0186319965130557,
+            "integrated_flux": 0.0000008952077624072149,
+            "reference_flux": 0.0000008956518492045017
+          },
+          {
+            "diameter_px": 2.004641814280254,
+            "integrated_flux": 0.0000008830932990581496,
+            "reference_flux": 0.0000008832801918553349
+          },
+          {
+            "diameter_px": 1.9907485913739886,
+            "integrated_flux": 0.0000008706542058946945,
+            "reference_flux": 0.0000008710794244626859
+          },
+          {
+            "diameter_px": 1.9769516558150926,
+            "integrated_flux": 0.0000008586870525152599,
+            "reference_flux": 0.0000008590471865200817
+          },
+          {
+            "diameter_px": 1.963250340281569,
+            "integrated_flux": 0.0000008467552709515537,
+            "reference_flux": 0.0000008471811501267762
+          },
+          {
+            "diameter_px": 1.9496439820763127,
+            "integrated_flux": 0.0000008352605627148365,
+            "reference_flux": 0.0000008354790195373624
+          },
+          {
+            "diameter_px": 1.9361319230950573,
+            "integrated_flux": 0.0000008235164874415351,
+            "reference_flux": 0.0000008239385307176109
+          },
+          {
+            "diameter_px": 1.9227135097945476,
+            "integrated_flux": 0.0000008121853881428041,
+            "reference_flux": 0.0000008125574509064457
+          },
+          {
+            "diameter_px": 1.9093880931609264,
+            "integrated_flux": 0.0000008009402034532005,
+            "reference_flux": 0.0000008013335781839639
+          },
+          {
+            "diameter_px": 1.8961550286783433,
+            "integrated_flux": 0.0000007899039566769451,
+            "reference_flux": 0.0000007902647410454275
+          },
+          {
+            "diameter_px": 1.883013676297782,
+            "integrated_flux": 0.0000007790211009381131,
+            "reference_flux": 0.000000779348797981138
+          },
+          {
+            "diameter_px": 1.8699634004061036,
+            "integrated_flux": 0.0000007683756241080846,
+            "reference_flux": 0.0000007685836370621141
+          },
+          {
+            "diameter_px": 1.8570035697953036,
+            "integrated_flux": 0.0000007577454394185965,
+            "reference_flux": 0.0000007579671755314939
+          },
+          {
+            "diameter_px": 1.844133557631979,
+            "integrated_flux": 0.0000007472822772975775,
+            "reference_flux": 0.0000007474973594015769
+          },
+          {
+            "diameter_px": 1.831352741427013,
+            "integrated_flux": 0.0000007367896439742865,
+            "reference_flux": 0.000000737172163056438
+          },
+          {
+            "diameter_px": 1.8186605030054668,
+            "integrated_flux": 0.0000007267862446802605,
+            "reference_flux": 0.0000007269895888600259
+          },
+          {
+            "diameter_px": 1.8060562284766792,
+            "integrated_flux": 0.0000007167727025389417,
+            "reference_flux": 0.0000007169476667696782
+          },
+          {
+            "diameter_px": 1.7935393082045739,
+            "integrated_flux": 0.0000007067376686143735,
+            "reference_flux": 0.0000007070444539549701
+          },
+          {
+            "diameter_px": 1.7811091367781726,
+            "integrated_flux": 0.0000006970474035193685,
+            "reference_flux": 0.0000006972780344218348
+          },
+          {
+            "diameter_px": 1.7687651129823156,
+            "integrated_flux": 0.0000006874121597437498,
+            "reference_flux": 0.0000006876465186418702
+          },
+          {
+            "diameter_px": 1.7565066397685805,
+            "integrated_flux": 0.0000006778699804074398,
+            "reference_flux": 0.0000006781480431867699
+          },
+          {
+            "diameter_px": 1.744333124226403,
+            "integrated_flux": 0.0000006686805369401482,
+            "reference_flux": 0.0000006687807703677988
+          },
+          {
+            "diameter_px": 1.732243977554402,
+            "integrated_flux": 0.00000065931579057103,
+            "reference_flux": 0.0000006595428878802551
+          },
+          {
+            "diameter_px": 1.7202386150319007,
+            "integrated_flux": 0.0000006501774537721877,
+            "reference_flux": 0.0000006504326084528398
+          },
+          {
+            "diameter_px": 1.7083164559906439,
+            "integrated_flux": 0.0000006411961355660451,
+            "reference_flux": 0.0000006414481695018676
+          },
+          {
+            "diameter_px": 1.6964769237867126,
+            "integrated_flux": 0.0000006324408641808646,
+            "reference_flux": 0.0000006325878327902588
+          },
+          {
+            "diameter_px": 1.6847194457726329,
+            "integrated_flux": 0.0000006236043158937958,
+            "reference_flux": 0.0000006238498840912363
+          },
+          {
+            "diameter_px": 1.6730434532696814,
+            "integrated_flux": 0.0000006149966022842327,
+            "reference_flux": 0.0000006152326328566755
+          },
+          {
+            "diameter_px": 1.6614483815403762,
+            "integrated_flux": 0.0000006065228793118264,
+            "reference_flux": 0.0000006067344118900254
+          },
+          {
+            "diameter_px": 1.6499336697611644,
+            "integrated_flux": 0.00000059816597815068,
+            "reference_flux": 0.0000005983535770237566
+          },
+          {
+            "diameter_px": 1.6384987609952935,
+            "integrated_flux": 0.0000005898829118192321,
+            "reference_flux": 0.0000005900885068012574
+          },
+          {
+            "diameter_px": 1.6271431021658782,
+            "integrated_flux": 0.0000005816856696501523,
+            "reference_flux": 0.0000005819376021631322
+          },
+          {
+            "diameter_px": 1.6158661440291453,
+            "integrated_flux": 0.000000573699569821368,
+            "reference_flux": 0.0000005738992861378235
+          },
+          {
+            "diameter_px": 1.6046673411478714,
+            "integrated_flux": 0.0000005658604409708214,
+            "reference_flux": 0.0000005659720035365154
+          },
+          {
+            "diameter_px": 1.5935461518649987,
+            "integrated_flux": 0.0000005579743663317428,
+            "reference_flux": 0.0000005581542206522457
+          },
+          {
+            "diameter_px": 1.58250203827744,
+            "integrated_flux": 0.0000005503510228804966,
+            "reference_flux": 0.0000005504444249631801
+          },
+          {
+            "diameter_px": 1.571534466210057,
+            "integrated_flux": 0.0000005426599925097621,
+            "reference_flux": 0.000000542841124839977
+          },
+          {
+            "diameter_px": 1.5606429051898287,
+            "integrated_flux": 0.0000005352233295446479,
+            "reference_flux": 0.0000005353428492572033
+          },
+          {
+            "diameter_px": 1.5498268284201895,
+            "integrated_flux": 0.0000005278083176272636,
+            "reference_flux": 0.000000527948147508729
+          },
+          {
+            "diameter_px": 1.5390857127555528,
+            "integrated_flux": 0.0000005204629395885246,
+            "reference_flux": 0.0000005206555889270586
+          },
+          {
+            "diameter_px": 1.5284190386760046,
+            "integrated_flux": 0.0000005133418271726024,
+            "reference_flux": 0.0000005134637626065352
+          },
+          {
+            "diameter_px": 1.5178262902621793,
+            "integrated_flux": 0.0000005061849254557899,
+            "reference_flux": 0.000000506371277130372
+          },
+          {
+            "diameter_px": 1.5073069551703022,
+            "integrated_flux": 0.0000004992891856146683,
+            "reference_flux": 0.0000004993767603014489
+          },
+          {
+            "diameter_px": 1.4968605246074123,
+            "integrated_flux": 0.000000492294616687129,
+            "reference_flux": 0.0000004924788588768344
+          },
+          {
+            "diameter_px": 1.4864864933067496,
+            "integrated_flux": 0.0000004855617744672397,
+            "reference_flux": 0.0000004856762383059682
+          },
+          {
+            "diameter_px": 1.476184359503321,
+            "integrated_flux": 0.0000004788431172167271,
+            "reference_flux": 0.0000004789675824724652
+          },
+          {
+            "diameter_px": 1.4659536249096272,
+            "integrated_flux": 0.00000047220451992896405,
+            "reference_flux": 0.0000004723515934394819
+          },
+          {
+            "diameter_px": 1.4557937946915644,
+            "integrated_flux": 0.00000046560281426654256,
+            "reference_flux": 0.0000004658269911986042
+          },
+          {
+            "diameter_px": 1.4457043774444889,
+            "integrated_flux": 0.0000004591985426330799,
+            "reference_flux": 0.000000459392513422199
+          },
+          {
+            "diameter_px": 1.4356848851694508,
+            "integrated_flux": 0.00000045288240879827844,
+            "reference_flux": 0.00000045304691521919214
+          },
+          {
+            "diameter_px": 1.4257348332495885,
+            "integrated_flux": 0.0000004465870581900388,
+            "reference_flux": 0.00000044678896889421444
+          },
+          {
+            "diameter_px": 1.4158537404266918,
+            "integrated_flux": 0.00000044051315500486824,
+            "reference_flux": 0.00000044061746371007814
+          },
+          {
+            "diameter_px": 1.4060411287779218,
+            "integrated_flux": 0.0000004343361576411866,
+            "reference_flux": 0.00000043453120565353356
+          },
+          {
+            "diameter_px": 1.3962965236926979,
+            "integrated_flux": 0.00000042827679158920705,
+            "reference_flux": 0.00000042852901720426016
+          },
+          {
+            "diameter_px": 1.3866194538497387,
+            "integrated_flux": 0.00000042251085826275685,
+            "reference_flux": 0.00000042260973710704913
+          },
+          {
+            "diameter_px": 1.3770094511942694,
+            "integrated_flux": 0.0000004166317048209601,
+            "reference_flux": 0.00000041677222014713513
+          },
+          {
+            "diameter_px": 1.3674660509153798,
+            "integrated_flux": 0.0000004109048687730569,
+            "reference_flux": 0.00000041101533692862615
+          },
+          {
+            "diameter_px": 1.3579887914235445,
+            "integrated_flux": 0.0000004051507288722136,
+            "reference_flux": 0.00000040533797365600013
+          },
+          {
+            "diameter_px": 1.348577214328296,
+            "integrated_flux": 0.00000039964795086248646,
+            "reference_flux": 0.0000003997390319186147
+          },
+          {
+            "diameter_px": 1.3392308644160549,
+            "integrated_flux": 0.00000039406302986782337,
+            "reference_flux": 0.0000003942174284781963
+          },
+          {
+            "diameter_px": 1.3299492896281104,
+            "integrated_flux": 0.00000038862179480346733,
+            "reference_flux": 0.0000003887720950592638
+          },
+          {
+            "diameter_px": 1.3207320410387577,
+            "integrated_flux": 0.000000383205271339623,
+            "reference_flux": 0.00000038340197814244773
+          },
+          {
+            "diameter_px": 1.311578672833582,
+            "integrated_flux": 0.00000037789745237729424,
+            "reference_flux": 0.000000378106038760662
+          },
+          {
+            "diameter_px": 1.3024887422878988,
+            "integrated_flux": 0.0000003726701102016078,
+            "reference_flux": 0.00000037288325229809607
+          },
+          {
+            "diameter_px": 1.2934618097453368,
+            "integrated_flux": 0.00000036763077694546863,
+            "reference_flux": 0.00000036773260829197666
+          },
+          {
+            "diameter_px": 1.2844974385965762,
+            "integrated_flux": 0.0000003624351362645526,
+            "reference_flux": 0.0000003626531102370747
+          },
+          {
+            "diameter_px": 1.2755951952582285,
+            "integrated_flux": 0.0000003575812394926847,
+            "reference_flux": 0.00000035764377539290756
+          },
+          {
+            "diameter_px": 1.266754649151868,
+            "integrated_flux": 0.000000352609886148426,
+            "reference_flux": 0.0000003527036345936081
+          },
+          {
+            "diameter_px": 1.2579753726832015,
+            "integrated_flux": 0.0000003477183457625232,
+            "reference_flux": 0.0000003478317320604156
+          },
+          {
+            "diameter_px": 1.2492569412213923,
+            "integrated_flux": 0.0000003429370886004913,
+            "reference_flux": 0.00000034302712521676253
+          },
+          {
+            "diameter_px": 1.240598933078516,
+            "integrated_flux": 0.00000033820238929339287,
+            "reference_flux": 0.00000033828888450590945
+          },
+          {
+            "diameter_px": 1.2320009294891705,
+            "integrated_flux": 0.0000003334907156883783,
+            "reference_flux": 0.0000003336160932111045
+          },
+          {
+            "diameter_px": 1.2234625145902152,
+            "integrated_flux": 0.00000032891372578530813,
+            "reference_flux": 0.0000003290078472782218
+          },
+          {
+            "diameter_px": 1.2149832754006622,
+            "integrated_flux": 0.00000032435055618505893,
+            "reference_flux": 0.0000003244632551408547
+          },
+          {
+            "diameter_px": 1.2065628018016983,
+            "integrated_flux": 0.0000003199044861463026,
+            "reference_flux": 0.0000003199814375478209
+          },
+          {
+            "diameter_px": 1.1982006865168502,
+            "integrated_flux": 0.0000003154708819381044,
+            "reference_flux": 0.00000031556152739305323
+          },
+          {
+            "diameter_px": 1.1898965250922837,
+            "integrated_flux": 0.0000003111156741206324,
+            "reference_flux": 0.00000031120266954783807
+          },
+          {
+            "diameter_px": 1.1816499158772438,
+            "integrated_flux": 0.00000030682420588429525,
+            "reference_flux": 0.0000003069040206953722
+          },
+          {
+            "diameter_px": 1.1734604600046263,
+            "integrated_flux": 0.0000003025881460065743,
+            "reference_flux": 0.000000302664749167605
+          },
+          {
+            "diameter_px": 1.1653277613716855,
+            "integrated_flux": 0.0000002984160030639491,
+            "reference_flux": 0.0000002984840347843334
+          },
+          {
+            "diameter_px": 1.1572514266208767,
+            "integrated_flux": 0.0000002942102963430795,
+            "reference_flux": 0.0000002943610686945203
+          },
+          {
+            "diameter_px": 1.14923106512083,
+            "integrated_flux": 0.00000029017759826597977,
+            "reference_flux": 0.0000002902950532198048
+          },
+          {
+            "diameter_px": 1.1412662889474563,
+            "integrated_flux": 0.00000028620487192558524,
+            "reference_flux": 0.00000028628520170017333
+          },
+          {
+            "diameter_px": 1.1333567128651842,
+            "integrated_flux": 0.0000002822416821554486,
+            "reference_flux": 0.0000002823307383417629
+          },
+          {
+            "diameter_px": 1.1255019543083287,
+            "integrated_flux": 0.0000002783573494316852,
+            "reference_flux": 0.00000027843089806676776
+          },
+          {
+            "diameter_px": 1.1177016333625858,
+            "integrated_flux": 0.00000027448316154802374,
+            "reference_flux": 0.0000002745849263654173
+          },
+          {
+            "diameter_px": 1.1099553727466571,
+            "integrated_flux": 0.0000002707027304385291,
+            "reference_flux": 0.00000027079207914999966
+          },
+          {
+            "diameter_px": 1.1022627977940025,
+            "integrated_flux": 0.0000002669334271838281,
+            "reference_flux": 0.00000026705162261090145
+          },
+          {
+            "diameter_px": 1.0946235364347185,
+            "integrated_flux": 0.0000002632466509890229,
+            "reference_flux": 0.0000002633628330746375
+          },
+          {
+            "diameter_px": 1.0870372191775421,
+            "integrated_flux": 0.0000002596723411291261,
+            "reference_flux": 0.0000002597249968638386
+          },
+          {
+            "diameter_px": 1.0795034790919786,
+            "integrated_flux": 0.00000025602911208066835,
+            "reference_flux": 0.00000025613741015917575
+          },
+          {
+            "diameter_px": 1.0720219517905545,
+            "integrated_flux": 0.00000025250043771575937,
+            "reference_flux": 0.0000002525993788631908
+          },
+          {
+            "diameter_px": 1.0645922754111943,
+            "integrated_flux": 0.00000024898082112332637,
+            "reference_flux": 0.0000002491102184660081
+          },
+          {
+            "diameter_px": 1.0572140905997165,
+            "integrated_flux": 0.00000024560565555503316,
+            "reference_flux": 0.00000024566925391290103
+          },
+          {
+            "diameter_px": 1.0498870404924536,
+            "integrated_flux": 0.00000024218227776379737,
+            "reference_flux": 0.00000024227581947368766
+          },
+          {
+            "diameter_px": 1.0426107706989902,
+            "integrated_flux": 0.00000023884579295880094,
+            "reference_flux": 0.00000023892925861393027
+          },
+          {
+            "diameter_px": 1.0353849292850241,
+            "integrated_flux": 0.00000023557089581617549,
+            "reference_flux": 0.00000023562892386791542
+          },
+          {
+            "diameter_px": 1.0282091667553428,
+            "integrated_flux": 0.0000002322575806034828,
+            "reference_flux": 0.0000002323741767133867
+          },
+          {
+            "diameter_px": 1.0210831360369197,
+            "integrated_flux": 0.00000022907604411186789,
+            "reference_flux": 0.00000022916438744800867
+          },
+          {
+            "diameter_px": 1.0140064924621257,
+            "integrated_flux": 0.0000002259086775669402,
+            "reference_flux": 0.00000022599893506753673
+          },
+          {
+            "diameter_px": 1.0069788937520614,
+            "integrated_flux": 0.00000022275606165718102,
+            "reference_flux": 0.00000022287720714567122
+          },
+          {
+            "diameter_px": 1,
+            "integrated_flux": 0.00000021972168357935841,
+            "reference_flux": 0.00000021979859971556935
+          }
+        ],
+        "relative_step_max": 0.5937993041556511,
+        "zero_to_nonzero_steps": 0,
+        "relative_flux_error_max": 0.8742726701674739
+      },
+      {
+        "body": 5,
+        "samples": [
+          {
+            "diameter_px": 8,
+            "integrated_flux": 0.000005130800135930846,
+            "reference_flux": 0.000013752365566656314
+          },
+          {
+            "diameter_px": 7.944555789239572,
+            "integrated_flux": 0.000004972131224544642,
+            "reference_flux": 0.000013562403859233655
+          },
+          {
+            "diameter_px": 7.8894958360424985,
+            "integrated_flux": 0.000004981615829938008,
+            "reference_flux": 0.000013375066096768824
+          },
+          {
+            "diameter_px": 7.834817477301616,
+            "integrated_flux": 0.000004866602441176687,
+            "reference_flux": 0.000013190316034656355
+          },
+          {
+            "diameter_px": 7.780518068366491,
+            "integrated_flux": 0.0000046471942558833835,
+            "reference_flux": 0.00001300811792893824
+          },
+          {
+            "diameter_px": 7.726594982915512,
+            "integrated_flux": 0.000004578634468511305,
+            "reference_flux": 0.000012828436529388505
+          },
+          {
+            "diameter_px": 7.673045612828857,
+            "integrated_flux": 0.000004623006961875753,
+            "reference_flux": 0.000012651237072693257
+          },
+          {
+            "diameter_px": 7.619867368062349,
+            "integrated_flux": 0.000004360545238232118,
+            "reference_flux": 0.000012476485275724997
+          },
+          {
+            "diameter_px": 7.567057676522179,
+            "integrated_flux": 0.000004332139674823197,
+            "reference_flux": 0.00001230414732890974
+          },
+          {
+            "diameter_px": 7.514613983940502,
+            "integrated_flux": 0.000004381709306305115,
+            "reference_flux": 0.000012134189889685853
+          },
+          {
+            "diameter_px": 7.462533753751895,
+            "integrated_flux": 0.000004055552777128521,
+            "reference_flux": 0.000011966580076053196
+          },
+          {
+            "diameter_px": 7.410814466970666,
+            "integrated_flux": 0.000003912348750015028,
+            "reference_flux": 0.000011801285460211344
+          },
+          {
+            "diameter_px": 7.359453622069021,
+            "integrated_flux": 0.000004002220555167223,
+            "reference_flux": 0.000011638274062285784
+          },
+          {
+            "diameter_px": 7.308448734856072,
+            "integrated_flux": 0.000003968638437437731,
+            "reference_flux": 0.000011477514344140648
+          },
+          {
+            "diameter_px": 7.257797338357679,
+            "integrated_flux": 0.000003925266902494761,
+            "reference_flux": 0.000011318975203276958
+          },
+          {
+            "diameter_px": 7.207496982697132,
+            "integrated_flux": 0.000003823485163475981,
+            "reference_flux": 0.000011162625966815231
+          },
+          {
+            "diameter_px": 7.157545234976655,
+            "integrated_flux": 0.000003835486187654178,
+            "reference_flux": 0.00001100843638556108
+          },
+          {
+            "diameter_px": 7.1079396791597365,
+            "integrated_flux": 0.000003827200174923709,
+            "reference_flux": 0.00001085637662815286
+          },
+          {
+            "diameter_px": 7.058677915954268,
+            "integrated_flux": 0.000003734059956059223,
+            "reference_flux": 0.000010706417275290134
+          },
+          {
+            "diameter_px": 7.0097575626965,
+            "integrated_flux": 0.000003645877646610562,
+            "reference_flux": 0.000010558529314041875
+          },
+          {
+            "diameter_px": 6.961176253235793,
+            "integrated_flux": 0.000003632859045790876,
+            "reference_flux": 0.000010412684132233255
+          },
+          {
+            "diameter_px": 6.912931637820182,
+            "integrated_flux": 0.0000036460301559189182,
+            "reference_flux": 0.000010268853512910009
+          },
+          {
+            "diameter_px": 6.8650213829827145,
+            "integrated_flux": 0.0000036206578696986348,
+            "reference_flux": 0.000010127009628879237
+          },
+          {
+            "diameter_px": 6.817443171428597,
+            "integrated_flux": 0.000003607489508193783,
+            "reference_flux": 0.00000998712503732563
+          },
+          {
+            "diameter_px": 6.7701947019231055,
+            "integrated_flux": 0.0000035443135373438903,
+            "reference_flux": 0.000009849172674502042
+          },
+          {
+            "diameter_px": 6.723273689180285,
+            "integrated_flux": 0.0000035247150931911172,
+            "reference_flux": 0.00000971312585049343
+          },
+          {
+            "diameter_px": 6.676677863752416,
+            "integrated_flux": 0.0000034683654811395357,
+            "reference_flux": 0.000009578958244053083
+          },
+          {
+            "diameter_px": 6.630404971920243,
+            "integrated_flux": 0.000003187524969762131,
+            "reference_flux": 0.00000944664389751022
+          },
+          {
+            "diameter_px": 6.584452775583976,
+            "integrated_flux": 0.0000031755697149560285,
+            "reference_flux": 0.000009316157211747898
+          },
+          {
+            "diameter_px": 6.538819052155031,
+            "integrated_flux": 0.0000032537358021874263,
+            "reference_flux": 0.000009187472941250289
+          },
+          {
+            "diameter_px": 6.4935015944485315,
+            "integrated_flux": 0.000003125970615311253,
+            "reference_flux": 0.000009060566189218408
+          },
+          {
+            "diameter_px": 6.448498210576559,
+            "integrated_flux": 0.000003097713176337103,
+            "reference_flux": 0.000008935412402753262
+          },
+          {
+            "diameter_px": 6.403806723842127,
+            "integrated_flux": 0.000003019781177395179,
+            "reference_flux": 0.000008811987368105546
+          },
+          {
+            "diameter_px": 6.359424972633908,
+            "integrated_flux": 0.000002838864295339457,
+            "reference_flux": 0.000008690267205990976
+          },
+          {
+            "diameter_px": 6.315350810321678,
+            "integrated_flux": 0.000002811376103038205,
+            "reference_flux": 0.000008570228366970312
+          },
+          {
+            "diameter_px": 6.271582105152488,
+            "integrated_flux": 0.000002713178453048642,
+            "reference_flux": 0.000008451847626893195
+          },
+          {
+            "diameter_px": 6.228116740147562,
+            "integrated_flux": 0.0000027147680166254447,
+            "reference_flux": 0.000008335102082404942
+          },
+          {
+            "diameter_px": 6.184952612999901,
+            "integrated_flux": 0.0000026726564888998852,
+            "reference_flux": 0.000008219969146515373
+          },
+          {
+            "diameter_px": 6.142087635972596,
+            "integrated_flux": 0.0000026804904037824594,
+            "reference_flux": 0.000008106426544228854
+          },
+          {
+            "diameter_px": 6.099519735797861,
+            "integrated_flux": 0.0000026435278117344067,
+            "reference_flux": 0.00000799445230823474
+          },
+          {
+            "diameter_px": 6.05724685357674,
+            "integrated_flux": 0.000002738452724935322,
+            "reference_flux": 0.000007884024774657292
+          },
+          {
+            "diameter_px": 6.015266944679533,
+            "integrated_flux": 0.0000026910587300020574,
+            "reference_flux": 0.000007775122578864323
+          },
+          {
+            "diameter_px": 5.973577978646902,
+            "integrated_flux": 0.0000025152437847725293,
+            "reference_flux": 0.000007667724651333766
+          },
+          {
+            "diameter_px": 5.932177939091658,
+            "integrated_flux": 0.0000024877194794478542,
+            "reference_flux": 0.000007561810213577267
+          },
+          {
+            "diameter_px": 5.891064823601237,
+            "integrated_flux": 0.0000024021939514693543,
+            "reference_flux": 0.000007457358774120184
+          },
+          {
+            "diameter_px": 5.850236643640851,
+            "integrated_flux": 0.0000023472739130629376,
+            "reference_flux": 0.0000073543501245370275
+          },
+          {
+            "diameter_px": 5.8096914244573,
+            "integrated_flux": 0.000002446087813782542,
+            "reference_flux": 0.00000725276433554169
+          },
+          {
+            "diameter_px": 5.769427204983467,
+            "integrated_flux": 0.0000024770813788453643,
+            "reference_flux": 0.000007152581753131712
+          },
+          {
+            "diameter_px": 5.7294420377434605,
+            "integrated_flux": 0.000002442184327554776,
+            "reference_flux": 0.000007053782994785775
+          },
+          {
+            "diameter_px": 5.689733988758422,
+            "integrated_flux": 0.0000024243318846653828,
+            "reference_flux": 0.000006956348945713719
+          },
+          {
+            "diameter_px": 5.650301137452985,
+            "integrated_flux": 0.000002435502210421283,
+            "reference_flux": 0.000006860260755158376
+          },
+          {
+            "diameter_px": 5.611141576562381,
+            "integrated_flux": 0.0000024025309760154452,
+            "reference_flux": 0.000006765499832748472
+          },
+          {
+            "diameter_px": 5.57225341204019,
+            "integrated_flux": 0.000002477032204585992,
+            "reference_flux": 0.000006672047844901911
+          },
+          {
+            "diameter_px": 5.533634762966731,
+            "integrated_flux": 0.000002467333498172095,
+            "reference_flux": 0.000006579886711278746
+          },
+          {
+            "diameter_px": 5.495283761458086,
+            "integrated_flux": 0.0000021959865159747165,
+            "reference_flux": 0.000006488998601283128
+          },
+          {
+            "diameter_px": 5.457198552575756,
+            "integrated_flux": 0.0000018782243096743596,
+            "reference_flux": 0.000006399365930613607
+          },
+          {
+            "diameter_px": 5.419377294236941,
+            "integrated_flux": 0.0000018783596493294814,
+            "reference_flux": 0.000006310971357861036
+          },
+          {
+            "diameter_px": 5.381818157125447,
+            "integrated_flux": 0.0000019064309508698892,
+            "reference_flux": 0.0000062237977811535145
+          },
+          {
+            "diameter_px": 5.344519324603201,
+            "integrated_flux": 0.0000018938903545284464,
+            "reference_flux": 0.000006137828334847648
+          },
+          {
+            "diameter_px": 5.307478992622391,
+            "integrated_flux": 0.0000018818428528079957,
+            "reference_flux": 0.000006053046386265523
+          },
+          {
+            "diameter_px": 5.2706953696382035,
+            "integrated_flux": 0.0000018862898621138545,
+            "reference_flux": 0.000005969435532476743
+          },
+          {
+            "diameter_px": 5.2341666765221735,
+            "integrated_flux": 0.0000019011933971549863,
+            "reference_flux": 0.0000058869795971249265
+          },
+          {
+            "diameter_px": 5.1978911464761355,
+            "integrated_flux": 0.0000018735931418859337,
+            "reference_flux": 0.000005805662627298031
+          },
+          {
+            "diameter_px": 5.161867024946762,
+            "integrated_flux": 0.0000018969411539934702,
+            "reference_flux": 0.00000572546889044192
+          },
+          {
+            "diameter_px": 5.126092569540705,
+            "integrated_flux": 0.0000019308630036859986,
+            "reference_flux": 0.000005646382871316549
+          },
+          {
+            "diameter_px": 5.09056604994032,
+            "integrated_flux": 0.0000018910105616773319,
+            "reference_flux": 0.0000055683892689942
+          },
+          {
+            "diameter_px": 5.0552857478199735,
+            "integrated_flux": 0.0000018161086624679859,
+            "reference_flux": 0.000005491472993899186
+          },
+          {
+            "diameter_px": 5.0202499567629335,
+            "integrated_flux": 0.0000017781302539107499,
+            "reference_flux": 0.0000054156191648884325
+          },
+          {
+            "diameter_px": 4.9854569821788335,
+            "integrated_flux": 0.0000017801684194436585,
+            "reference_flux": 0.000005340813106372405
+          },
+          {
+            "diameter_px": 4.950905141221712,
+            "integrated_flux": 0.0000018212345153034137,
+            "reference_flux": 0.000005267040345475787
+          },
+          {
+            "diameter_px": 4.916592762708614,
+            "integrated_flux": 0.0000018487003088701424,
+            "reference_flux": 0.000005194286609237383
+          },
+          {
+            "diameter_px": 4.882518187038762,
+            "integrated_flux": 0.0000017100802872990176,
+            "reference_flux": 0.000005122537821848706
+          },
+          {
+            "diameter_px": 4.848679766113287,
+            "integrated_flux": 0.0000016775521459362914,
+            "reference_flux": 0.000005051780101930698
+          },
+          {
+            "diameter_px": 4.815075863255511,
+            "integrated_flux": 0.0000016803450439280678,
+            "reference_flux": 0.000004981999759848072
+          },
+          {
+            "diameter_px": 4.781704853131787,
+            "integrated_flux": 0.00000160555346654836,
+            "reference_flux": 0.000004913183295060763
+          },
+          {
+            "diameter_px": 4.748565121672887,
+            "integrated_flux": 0.0000015450332960631051,
+            "reference_flux": 0.000004845317393511932
+          },
+          {
+            "diameter_px": 4.71565506599593,
+            "integrated_flux": 0.0000015624681040491508,
+            "reference_flux": 0.000004778388925052084
+          },
+          {
+            "diameter_px": 4.682973094326861,
+            "integrated_flux": 0.000001536740300807444,
+            "reference_flux": 0.000004712384940898753
+          },
+          {
+            "diameter_px": 4.650517625923451,
+            "integrated_flux": 0.0000015157383843605394,
+            "reference_flux": 0.000004647292671131259
+          },
+          {
+            "diameter_px": 4.6182870909988525,
+            "integrated_flux": 0.0000015041899206252162,
+            "reference_flux": 0.0000045830995222201125
+          },
+          {
+            "diameter_px": 4.586279930645665,
+            "integrated_flux": 0.0000014201662066294586,
+            "reference_flux": 0.000004519793074590494
+          },
+          {
+            "diameter_px": 4.554494596760534,
+            "integrated_flux": 0.0000013428175420635808,
+            "reference_flux": 0.0000044573610802194274
+          },
+          {
+            "diameter_px": 4.522929551969281,
+            "integrated_flux": 0.000001343492837803681,
+            "reference_flux": 0.000004395791460266133
+          },
+          {
+            "diameter_px": 4.491583269552537,
+            "integrated_flux": 0.0000011855942272886145,
+            "reference_flux": 0.000004335072302735104
+          },
+          {
+            "diameter_px": 4.460454233371901,
+            "integrated_flux": 0.0000012169930153706853,
+            "reference_flux": 0.000004275191860171471
+          },
+          {
+            "diameter_px": 4.429540937796611,
+            "integrated_flux": 0.0000011570313368523433,
+            "reference_flux": 0.0000042161385473882015
+          },
+          {
+            "diameter_px": 4.398841887630719,
+            "integrated_flux": 0.0000011889907711671072,
+            "reference_flux": 0.000004157900939224686
+          },
+          {
+            "diameter_px": 4.368355598040769,
+            "integrated_flux": 0.000001186714527005721,
+            "reference_flux": 0.000004100467768336295
+          },
+          {
+            "diameter_px": 4.338080594483984,
+            "integrated_flux": 0.0000012328558260317728,
+            "reference_flux": 0.000004043827923014456
+          },
+          {
+            "diameter_px": 4.308015412636948,
+            "integrated_flux": 0.0000012713115914989132,
+            "reference_flux": 0.000003987970445036869
+          },
+          {
+            "diameter_px": 4.2781585983247705,
+            "integrated_flux": 0.000001263662603047922,
+            "reference_flux": 0.000003932884527547365
+          },
+          {
+            "diameter_px": 4.248508707450764,
+            "integrated_flux": 0.0000012653836733607403,
+            "reference_flux": 0.000003878559512965115
+          },
+          {
+            "diameter_px": 4.219064305926587,
+            "integrated_flux": 0.0000012371900194836915,
+            "reference_flux": 0.000003824984890922662
+          },
+          {
+            "diameter_px": 4.189823969602887,
+            "integrated_flux": 0.0000012259149237346207,
+            "reference_flux": 0.000003772150296232476
+          },
+          {
+            "diameter_px": 4.160786284200418,
+            "integrated_flux": 0.00000123128502696134,
+            "reference_flux": 0.0000037200455068815754
+          },
+          {
+            "diameter_px": 4.131949845241629,
+            "integrated_flux": 0.0000012747092018829042,
+            "reference_flux": 0.0000036686604420538493
+          },
+          {
+            "diameter_px": 4.103313257982742,
+            "integrated_flux": 0.0000012011010218308184,
+            "reference_flux": 0.0000036179851601797093
+          },
+          {
+            "diameter_px": 4.074875137346285,
+            "integrated_flux": 0.000001188450793142589,
+            "reference_flux": 0.000003568009857012672
+          },
+          {
+            "diameter_px": 4.046634107854103,
+            "integrated_flux": 0.0000010854422712185677,
+            "reference_flux": 0.0000035187248637325073
+          },
+          {
+            "diameter_px": 4.018588803560828,
+            "integrated_flux": 0.0000010068475978208334,
+            "reference_flux": 0.000003470120645074603
+          },
+          {
+            "diameter_px": 3.990737867987812,
+            "integrated_flux": 0.000001005975199014678,
+            "reference_flux": 0.0000034221877974851493
+          },
+          {
+            "diameter_px": 3.9630799540575197,
+            "integrated_flux": 0.0000010014304158260275,
+            "reference_flux": 0.0000033749170473018162
+          },
+          {
+            "diameter_px": 3.9356137240283706,
+            "integrated_flux": 0.0000010092218332033393,
+            "reference_flux": 0.0000033282992489595683
+          },
+          {
+            "diameter_px": 3.9083378494300374,
+            "integrated_flux": 0.0000010069815142923614,
+            "reference_flux": 0.0000032823253832212333
+          },
+          {
+            "diameter_px": 3.881251010999193,
+            "integrated_flux": 0.000000920804542543528,
+            "reference_flux": 0.0000032369865554325667
+          },
+          {
+            "diameter_px": 3.8543518986156973,
+            "integrated_flux": 0.0000009158267983538131,
+            "reference_flux": 0.000003192273993801349
+          },
+          {
+            "diameter_px": 3.8276392112392337,
+            "integrated_flux": 0.0000008882769286194285,
+            "reference_flux": 0.0000031481790477003113
+          },
+          {
+            "diameter_px": 3.80111165684638,
+            "integrated_flux": 0.0000008854813103272324,
+            "reference_flux": 0.00000310469318599348
+          },
+          {
+            "diameter_px": 3.774767952368116,
+            "integrated_flux": 0.0000008719051534524903,
+            "reference_flux": 0.0000030618079953856367
+          },
+          {
+            "diameter_px": 3.748606823627765,
+            "integrated_flux": 0.0000008607722043037275,
+            "reference_flux": 0.0000030195151787945756
+          },
+          {
+            "diameter_px": 3.7226270052793655,
+            "integrated_flux": 0.0000008419170696525178,
+            "reference_flux": 0.000002977806553745866
+          },
+          {
+            "diameter_px": 3.696827240746469,
+            "integrated_flux": 0.0000008487510998424546,
+            "reference_flux": 0.000002936674050789759
+          },
+          {
+            "diameter_px": 3.671206282161364,
+            "integrated_flux": 0.0000008160116046686969,
+            "reference_flux": 0.000002896109711939983
+          },
+          {
+            "diameter_px": 3.645762890304718,
+            "integrated_flux": 0.0000007916302548511035,
+            "reference_flux": 0.000002856105689134091
+          },
+          {
+            "diameter_px": 3.6204958345456424,
+            "integrated_flux": 0.0000007792271486666455,
+            "reference_flux": 0.000002816654242715089
+          },
+          {
+            "diameter_px": 3.595403892782167,
+            "integrated_flux": 0.0000007700442604412817,
+            "reference_flux": 0.000002777747739934015
+          },
+          {
+            "diameter_px": 3.5704858513821325,
+            "integrated_flux": 0.0000007677010686738971,
+            "reference_flux": 0.0000027393786534732356
+          },
+          {
+            "diameter_px": 3.5457405051244875,
+            "integrated_flux": 0.0000007745404716227758,
+            "reference_flux": 0.0000027015395599900993
+          },
+          {
+            "diameter_px": 3.5211666571409985,
+            "integrated_flux": 0.000000723302577214539,
+            "reference_flux": 0.0000026642231386807465
+          },
+          {
+            "diameter_px": 3.4967631188583588,
+            "integrated_flux": 0.0000007357996957870976,
+            "reference_flux": 0.000002627422169863729
+          },
+          {
+            "diameter_px": 3.472528709940699,
+            "integrated_flux": 0.0000006057032820847267,
+            "reference_flux": 0.000002591129533583204
+          },
+          {
+            "diameter_px": 3.4484622582325004,
+            "integrated_flux": 0.00000056362346339653,
+            "reference_flux": 0.0000025553382082314293
+          },
+          {
+            "diameter_px": 3.4245625997018974,
+            "integrated_flux": 0.0000005870463675585437,
+            "reference_flux": 0.00000252004126919027
+          },
+          {
+            "diameter_px": 3.4008285783843784,
+            "integrated_flux": 0.0000005792129376513546,
+            "reference_flux": 0.0000024852318874914867
+          },
+          {
+            "diameter_px": 3.3772590463268743,
+            "integrated_flux": 0.0000005712138284280541,
+            "reference_flux": 0.000002450903328495515
+          },
+          {
+            "diameter_px": 3.3538528635322353,
+            "integrated_flux": 0.0000006191275551999989,
+            "reference_flux": 0.000002417048950588508
+          },
+          {
+            "diameter_px": 3.3306088979040918,
+            "integrated_flux": 0.0000006241596713076233,
+            "reference_flux": 0.000002383662203897366
+          },
+          {
+            "diameter_px": 3.307526025192098,
+            "integrated_flux": 0.0000006681866515655882,
+            "reference_flux": 0.0000023507366290225196
+          },
+          {
+            "diameter_px": 3.2846031289375537,
+            "integrated_flux": 0.0000006594556590296264,
+            "reference_flux": 0.0000023182658557882186
+          },
+          {
+            "diameter_px": 3.2618391004194067,
+            "integrated_flux": 0.0000006747500941184582,
+            "reference_flux": 0.000002286243602010081
+          },
+          {
+            "diameter_px": 3.239232838600624,
+            "integrated_flux": 0.000000564433108036576,
+            "reference_flux": 0.0000022546636722796667
+          },
+          {
+            "diameter_px": 3.21678325007494,
+            "integrated_flux": 0.0000005543102220845076,
+            "reference_flux": 0.000002223519956765841
+          },
+          {
+            "diameter_px": 3.1944892490139685,
+            "integrated_flux": 0.000000566994724367136,
+            "reference_flux": 0.000002192806430032687
+          },
+          {
+            "diameter_px": 3.172349757114687,
+            "integrated_flux": 0.0000006293713969633691,
+            "reference_flux": 0.0000021625171498737635
+          },
+          {
+            "diameter_px": 3.150363703547279,
+            "integrated_flux": 0.0000006364699884955673,
+            "reference_flux": 0.000002132646256162443
+          },
+          {
+            "diameter_px": 3.1285300249033443,
+            "integrated_flux": 0.0000005929640271748658,
+            "reference_flux": 0.000002103187969718152
+          },
+          {
+            "diameter_px": 3.1068476651444605,
+            "integrated_flux": 0.0000006130941326086184,
+            "reference_flux": 0.0000020741365911882552
+          },
+          {
+            "diameter_px": 3.085315575551109,
+            "integrated_flux": 0.0000005978268501142392,
+            "reference_flux": 0.0000020454864999453904
+          },
+          {
+            "diameter_px": 3.0639327146719477,
+            "integrated_flux": 0.0000005822637016596455,
+            "reference_flux": 0.0000020172321530000377
+          },
+          {
+            "diameter_px": 3.042698048273442,
+            "integrated_flux": 0.0000006628929133288081,
+            "reference_flux": 0.0000019893680839281045
+          },
+          {
+            "diameter_px": 3.02161054928984,
+            "integrated_flux": 0.0000006547344481243947,
+            "reference_flux": 0.0000019618889018133287
+          },
+          {
+            "diameter_px": 3.0006691977734947,
+            "integrated_flux": 0.0000007092903906043387,
+            "reference_flux": 0.0000019347892902042806
+          },
+          {
+            "diameter_px": 2.9798729808455353,
+            "integrated_flux": 0.0000006873870525381511,
+            "reference_flux": 0.0000019080640060857876
+          },
+          {
+            "diameter_px": 2.9592208926468717,
+            "integrated_flux": 0.0000006911295530875118,
+            "reference_flux": 0.0000018817078788645484
+          },
+          {
+            "diameter_px": 2.9387119342895502,
+            "integrated_flux": 0.0000007874776471123826,
+            "reference_flux": 0.0000018557158093687771
+          },
+          {
+            "diameter_px": 2.9183451138084324,
+            "integrated_flux": 0.000000756915833613939,
+            "reference_flux": 0.0000018300827688616498
+          },
+          {
+            "diameter_px": 2.8981194461132254,
+            "integrated_flux": 0.0000007635347385045977,
+            "reference_flux": 0.0000018048037980683904
+          },
+          {
+            "diameter_px": 2.878033952940825,
+            "integrated_flux": 0.0000007090835134298246,
+            "reference_flux": 0.000001779874006216781
+          },
+          {
+            "diameter_px": 2.8580876628080105,
+            "integrated_flux": 0.0000007005408641293431,
+            "reference_flux": 0.000001755288570090947
+          },
+          {
+            "diameter_px": 2.8382796109644466,
+            "integrated_flux": 0.0000006768282480089369,
+            "reference_flux": 0.0000017310427330981893
+          },
+          {
+            "diameter_px": 2.81860883934603,
+            "integrated_flux": 0.0000006833586402639901,
+            "reference_flux": 0.0000017071318043487246
+          },
+          {
+            "diameter_px": 2.7990743965285407,
+            "integrated_flux": 0.0000007378312370947352,
+            "reference_flux": 0.0000016835511577481215
+          },
+          {
+            "diameter_px": 2.779675337681635,
+            "integrated_flux": 0.0000007685442235919366,
+            "reference_flux": 0.0000016602962311022924
+          },
+          {
+            "diameter_px": 2.760410724523137,
+            "integrated_flux": 0.0000007629442358484219,
+            "reference_flux": 0.0000016373625252348235
+          },
+          {
+            "diameter_px": 2.7412796252736613,
+            "integrated_flux": 0.0000007487444647383639,
+            "reference_flux": 0.000001614745603116522
+          },
+          {
+            "diameter_px": 2.722281114611543,
+            "integrated_flux": 0.0000007613433888881891,
+            "reference_flux": 0.000001592441089006966
+          },
+          {
+            "diameter_px": 2.7034142736280864,
+            "integrated_flux": 0.0000007669982720039249,
+            "reference_flux": 0.000001570444667607931
+          },
+          {
+            "diameter_px": 2.6846781897831127,
+            "integrated_flux": 0.0000008147167711111436,
+            "reference_flux": 0.0000015487520832284889
+          },
+          {
+            "diameter_px": 2.6660719568608306,
+            "integrated_flux": 0.0000007956227575111518,
+            "reference_flux": 0.0000015273591389616642
+          },
+          {
+            "diameter_px": 2.6475946749259975,
+            "integrated_flux": 0.0000007934082979644405,
+            "reference_flux": 0.000001506261695872437
+          },
+          {
+            "diameter_px": 2.6292454502804,
+            "integrated_flux": 0.0000008098566819959025,
+            "reference_flux": 0.0000014854556721969893
+          },
+          {
+            "diameter_px": 2.611023395419619,
+            "integrated_flux": 0.000000808088646173341,
+            "reference_flux": 0.0000014649370425529821
+          },
+          {
+            "diameter_px": 2.5929276289901124,
+            "integrated_flux": 0.0000008137187220918737,
+            "reference_flux": 0.000001444701837160771
+          },
+          {
+            "diameter_px": 2.574957275746579,
+            "integrated_flux": 0.0000008218100018604016,
+            "reference_flux": 0.0000014247461410753557
+          },
+          {
+            "diameter_px": 2.5571114665096304,
+            "integrated_flux": 0.0000008969987010470551,
+            "reference_flux": 0.000001405066093428955
+          },
+          {
+            "diameter_px": 2.5393893381237462,
+            "integrated_flux": 0.0000008896521623701421,
+            "reference_flux": 0.0000013856578866840295
+          },
+          {
+            "diameter_px": 2.521790033415532,
+            "integrated_flux": 0.0000008466594797525955,
+            "reference_flux": 0.0000013665177658966383
+          },
+          {
+            "diameter_px": 2.504312701152252,
+            "integrated_flux": 0.000000846820284397612,
+            "reference_flux": 0.0000013476420279899531
+          },
+          {
+            "diameter_px": 2.4869564960006643,
+            "integrated_flux": 0.0000008532466311911775,
+            "reference_flux": 0.0000013290270210378257
+          },
+          {
+            "diameter_px": 2.4697205784861294,
+            "integrated_flux": 0.0000008504851690799866,
+            "reference_flux": 0.0000013106691435582362
+          },
+          {
+            "diameter_px": 2.4526041149520106,
+            "integrated_flux": 0.0000008457952810928351,
+            "reference_flux": 0.0000012925648438165118
+          },
+          {
+            "diameter_px": 2.4356062775193488,
+            "integrated_flux": 0.0000009153303702161188,
+            "reference_flux": 0.0000012747106191381614
+          },
+          {
+            "diameter_px": 2.418726244046823,
+            "integrated_flux": 0.0000009492296165479967,
+            "reference_flux": 0.0000012571030152312104
+          },
+          {
+            "diameter_px": 2.401963198090984,
+            "integrated_flux": 0.0000009885036028038473,
+            "reference_flux": 0.0000012397386255178878
+          },
+          {
+            "diameter_px": 2.385316328866766,
+            "integrated_flux": 0.0000009537821188780805,
+            "reference_flux": 0.0000012226140904755535
+          },
+          {
+            "diameter_px": 2.3687848312082673,
+            "integrated_flux": 0.0000009383741812983107,
+            "reference_flux": 0.0000012057260969867196
+          },
+          {
+            "diameter_px": 2.3523679055298152,
+            "integrated_flux": 0.0000009154903744493767,
+            "reference_flux": 0.000001189071377698063
+          },
+          {
+            "diameter_px": 2.3360647577872826,
+            "integrated_flux": 0.0000009290643221724529,
+            "reference_flux": 0.0000011726467103882732
+          },
+          {
+            "diameter_px": 2.3198745994396863,
+            "integrated_flux": 0.0000009133963790195732,
+            "reference_flux": 0.0000011564489173446515
+          },
+          {
+            "diameter_px": 2.3037966474110494,
+            "integrated_flux": 0.0000009674758405988678,
+            "reference_flux": 0.000001140474864748311
+          },
+          {
+            "diameter_px": 2.2878301240525207,
+            "integrated_flux": 0.0000009398507081447821,
+            "reference_flux": 0.0000011247214620678661
+          },
+          {
+            "diameter_px": 2.271974257104768,
+            "integrated_flux": 0.0000009161693541401698,
+            "reference_flux": 0.0000011091856614615077
+          },
+          {
+            "diameter_px": 2.2562282796606197,
+            "integrated_flux": 0.0000009511152387071641,
+            "reference_flux": 0.0000010938644571873266
+          },
+          {
+            "diameter_px": 2.240591430127977,
+            "integrated_flux": 0.0000009390774974456425,
+            "reference_flux": 0.0000010787548850217875
+          },
+          {
+            "diameter_px": 2.2250629521929737,
+            "integrated_flux": 0.0000009211117224416687,
+            "reference_flux": 0.0000010638540216862372
+          },
+          {
+            "diameter_px": 2.2096420947833977,
+            "integrated_flux": 0.0000009041226272524599,
+            "reference_flux": 0.0000010491589842813294
+          },
+          {
+            "diameter_px": 2.194328112032362,
+            "integrated_flux": 0.0000009049866578742923,
+            "reference_flux": 0.0000010346669297292657
+          },
+          {
+            "diameter_px": 2.17912026324223,
+            "integrated_flux": 0.0000009562208608241551,
+            "reference_flux": 0.0000010203750542237397
+          },
+          {
+            "diameter_px": 2.16401781284879,
+            "integrated_flux": 0.0000009503940324428452,
+            "reference_flux": 0.0000010062805926874792
+          },
+          {
+            "diameter_px": 2.149020030385676,
+            "integrated_flux": 0.0000009370660263574631,
+            "reference_flux": 0.0000009923808182372805
+          },
+          {
+            "diameter_px": 2.1341261904490403,
+            "integrated_flux": 0.0000009173273633556007,
+            "reference_flux": 0.0000009786730416564342
+          },
+          {
+            "diameter_px": 2.1193355726624645,
+            "integrated_flux": 0.0000009045720683207778,
+            "reference_flux": 0.000000965154610874436
+          },
+          {
+            "diameter_px": 2.1046474616421182,
+            "integrated_flux": 0.0000008919838419636492,
+            "reference_flux": 0.0000009518229104538846
+          },
+          {
+            "diameter_px": 2.0900611469621575,
+            "integrated_flux": 0.0000008779960863368463,
+            "reference_flux": 0.000000938675361084472
+          },
+          {
+            "diameter_px": 2.075575923120363,
+            "integrated_flux": 0.0000008675237128891383,
+            "reference_flux": 0.0000009257094190839535
+          },
+          {
+            "diameter_px": 2.061191089504019,
+            "integrated_flux": 0.0000009126242761013328,
+            "reference_flux": 0.0000009129225759060219
+          },
+          {
+            "diameter_px": 2.0469059503560216,
+            "integrated_flux": 0.0000009000101715361801,
+            "reference_flux": 0.000000900312357654969
+          },
+          {
+            "diameter_px": 2.032719814741232,
+            "integrated_flux": 0.0000008875730418473688,
+            "reference_flux": 0.0000008878763246070599
+          },
+          {
+            "diameter_px": 2.0186319965130557,
+            "integrated_flux": 0.000000875230493179573,
+            "reference_flux": 0.0000008756120707385149
+          },
+          {
+            "diameter_px": 2.004641814280254,
+            "integrated_flux": 0.0000008632324933554567,
+            "reference_flux": 0.000000863517223260008
+          },
+          {
+            "diameter_px": 1.9907485913739886,
+            "integrated_flux": 0.0000008512139524556129,
+            "reference_flux": 0.0000008515894421576017
+          },
+          {
+            "diameter_px": 1.9769516558150926,
+            "integrated_flux": 0.0000008396625965989704,
+            "reference_flux": 0.0000008398264197400188
+          },
+          {
+            "diameter_px": 1.963250340281569,
+            "integrated_flux": 0.0000008277827742685205,
+            "reference_flux": 0.0000008282258801921701
+          },
+          {
+            "diameter_px": 1.9496439820763127,
+            "integrated_flux": 0.0000008164061284223571,
+            "reference_flux": 0.0000008167855791348454
+          },
+          {
+            "diameter_px": 1.9361319230950573,
+            "integrated_flux": 0.0000008050611153107717,
+            "reference_flux": 0.0000008055033031904902
+          },
+          {
+            "diameter_px": 1.9227135097945476,
+            "integrated_flux": 0.0000007942272707692656,
+            "reference_flux": 0.0000007943768695549809
+          },
+          {
+            "diameter_px": 1.9093880931609264,
+            "integrated_flux": 0.0000007829699263926696,
+            "reference_flux": 0.0000007834041255753125
+          },
+          {
+            "diameter_px": 1.8961550286783433,
+            "integrated_flux": 0.0000007722098271244383,
+            "reference_flux": 0.0000007725829483331179
+          },
+          {
+            "diameter_px": 1.883013676297782,
+            "integrated_flux": 0.0000007615452228944914,
+            "reference_flux": 0.0000007619112442339465
+          },
+          {
+            "diameter_px": 1.8699634004061036,
+            "integrated_flux": 0.0000007511078361799441,
+            "reference_flux": 0.0000007513869486022097
+          },
+          {
+            "diameter_px": 1.8570035697953036,
+            "integrated_flux": 0.0000007407683585225645,
+            "reference_flux": 0.0000007410080252817269
+          },
+          {
+            "diameter_px": 1.844133557631979,
+            "integrated_flux": 0.0000007306411275880238,
+            "reference_flux": 0.0000007307724662417828
+          },
+          {
+            "diameter_px": 1.831352741427013,
+            "integrated_flux": 0.0000007203559986984838,
+            "reference_flux": 0.0000007206782911886312
+          },
+          {
+            "diameter_px": 1.8186605030054668,
+            "integrated_flux": 0.0000007105937051565949,
+            "reference_flux": 0.0000007107235471823658
+          },
+          {
+            "diameter_px": 1.8060562284766792,
+            "integrated_flux": 0.0000007005809429101533,
+            "reference_flux": 0.0000007009063082590789
+          },
+          {
+            "diameter_px": 1.7935393082045739,
+            "integrated_flux": 0.0000006909281883605535,
+            "reference_flux": 0.0000006912246750582408
+          },
+          {
+            "diameter_px": 1.7811091367781726,
+            "integrated_flux": 0.0000006814893208774992,
+            "reference_flux": 0.0000006816767744552273
+          },
+          {
+            "diameter_px": 1.7687651129823156,
+            "integrated_flux": 0.0000006720482567386662,
+            "reference_flux": 0.0000006722607591989245
+          },
+          {
+            "diameter_px": 1.7565066397685805,
+            "integrated_flux": 0.0000006627421980994471,
+            "reference_flux": 0.0000006629748075543357
+          },
+          {
+            "diameter_px": 1.744333124226403,
+            "integrated_flux": 0.0000006536652376351116,
+            "reference_flux": 0.0000006538171229501262
+          },
+          {
+            "diameter_px": 1.732243977554402,
+            "integrated_flux": 0.0000006446119298847662,
+            "reference_flux": 0.0000006447859336310382
+          },
+          {
+            "diameter_px": 1.7202386150319007,
+            "integrated_flux": 0.0000006356670080183869,
+            "reference_flux": 0.0000006358794923151062
+          },
+          {
+            "diameter_px": 1.7083164559906439,
+            "integrated_flux": 0.0000006269563987915437,
+            "reference_flux": 0.0000006270960758556062
+          },
+          {
+            "diameter_px": 1.6964769237867126,
+            "integrated_flux": 0.000000618226480385816,
+            "reference_flux": 0.0000006184339849076749
+          },
+          {
+            "diameter_px": 1.6847194457726329,
+            "integrated_flux": 0.0000006097247530783503,
+            "reference_flux": 0.0000006098915435995333
+          },
+          {
+            "diameter_px": 1.6730434532696814,
+            "integrated_flux": 0.0000006012152887413115,
+            "reference_flux": 0.0000006014670992082563
+          },
+          {
+            "diameter_px": 1.6614483815403762,
+            "integrated_flux": 0.000000592990524115524,
+            "reference_flux": 0.0000005931590218400121
+          },
+          {
+            "diameter_px": 1.6499336697611644,
+            "integrated_flux": 0.0000005847734549108049,
+            "reference_flux": 0.0000005849657041147274
+          },
+          {
+            "diameter_px": 1.6384987609952935,
+            "integrated_flux": 0.0000005767679668038316,
+            "reference_flux": 0.000000576885560855101
+          },
+          {
+            "diameter_px": 1.6271431021658782,
+            "integrated_flux": 0.0000005687462923316714,
+            "reference_flux": 0.0000005689170287799203
+          },
+          {
+            "diameter_px": 1.6158661440291453,
+            "integrated_flux": 0.0000005608656619790657,
+            "reference_flux": 0.0000005610585662016064
+          },
+          {
+            "diameter_px": 1.6046673411478714,
+            "integrated_flux": 0.0000005530616445703149,
+            "reference_flux": 0.0000005533086527279437
+          },
+          {
+            "diameter_px": 1.5935461518649987,
+            "integrated_flux": 0.0000005454977348519324,
+            "reference_flux": 0.0000005456657889679245
+          },
+          {
+            "diameter_px": 1.58250203827744,
+            "integrated_flux": 0.0000005379591873992996,
+            "reference_flux": 0.0000005381284962416608
+          },
+          {
+            "diameter_px": 1.571534466210057,
+            "integrated_flux": 0.0000005305659401627296,
+            "reference_flux": 0.0000005306953162942992
+          },
+          {
+            "diameter_px": 1.5606429051898287,
+            "integrated_flux": 0.0000005231947609194393,
+            "reference_flux": 0.0000005233648110138913
+          },
+          {
+            "diameter_px": 1.5498268284201895,
+            "integrated_flux": 0.000000515911327521365,
+            "reference_flux": 0.000000516135562153158
+          },
+          {
+            "diameter_px": 1.5390857127555528,
+            "integrated_flux": 0.0000005088493740712959,
+            "reference_flux": 0.0000005090061710550996
+          },
+          {
+            "diameter_px": 1.5284190386760046,
+            "integrated_flux": 0.0000005018329827177083,
+            "reference_flux": 0.0000005019752583823927
+          },
+          {
+            "diameter_px": 1.5178262902621793,
+            "integrated_flux": 0.0000004948269357088977,
+            "reference_flux": 0.0000004950414638505307
+          },
+          {
+            "diameter_px": 1.5073069551703022,
+            "integrated_flux": 0.0000004880771804563693,
+            "reference_flux": 0.0000004882034459646432
+          },
+          {
+            "diameter_px": 1.4968605246074123,
+            "integrated_flux": 0.0000004812758526005016,
+            "reference_flux": 0.0000004814598817599566
+          },
+          {
+            "diameter_px": 1.4864864933067496,
+            "integrated_flux": 0.0000004746877309124869,
+            "reference_flux": 0.00000047480946654583626
+          },
+          {
+            "diameter_px": 1.476184359503321,
+            "integrated_flux": 0.0000004680496944619128,
+            "reference_flux": 0.00000046825091365336686
+          },
+          {
+            "diameter_px": 1.4659536249096272,
+            "integrated_flux": 0.0000004616511300491876,
+            "reference_flux": 0.0000004617829541864167
+          },
+          {
+            "diameter_px": 1.4557937946915644,
+            "integrated_flux": 0.0000004553089314541331,
+            "reference_flux": 0.00000045540433677614245
+          },
+          {
+            "diameter_px": 1.4457043774444889,
+            "integrated_flux": 0.0000004489397861895039,
+            "reference_flux": 0.00000044911382733888395
+          },
+          {
+            "diameter_px": 1.4356848851694508,
+            "integrated_flux": 0.0000004426676862366753,
+            "reference_flux": 0.0000004429102088374044
+          },
+          {
+            "diameter_px": 1.4257348332495885,
+            "integrated_flux": 0.00000043660475031913767,
+            "reference_flux": 0.00000043679228104542696
+          },
+          {
+            "diameter_px": 1.4158537404266918,
+            "integrated_flux": 0.00000043056982228540565,
+            "reference_flux": 0.0000004307588603154249
+          },
+          {
+            "diameter_px": 1.4060411287779218,
+            "integrated_flux": 0.0000004245934338311484,
+            "reference_flux": 0.00000042480877934961965
+          },
+          {
+            "diameter_px": 1.3962965236926979,
+            "integrated_flux": 0.00000041881373724888266,
+            "reference_flux": 0.00000041894088697414035
+          },
+          {
+            "diameter_px": 1.3866194538497387,
+            "integrated_flux": 0.00000041301123945489704,
+            "reference_flux": 0.00000041315404791630386
+          },
+          {
+            "diameter_px": 1.3770094511942694,
+            "integrated_flux": 0.0000004072453410670752,
+            "reference_flux": 0.0000004074471425849728
+          },
+          {
+            "diameter_px": 1.3674660509153798,
+            "integrated_flux": 0.0000004016709857797361,
+            "reference_flux": 0.0000004018190668539446
+          },
+          {
+            "diameter_px": 1.3579887914235445,
+            "integrated_flux": 0.0000003961196591079279,
+            "reference_flux": 0.00000039626873184833483
+          },
+          {
+            "diameter_px": 1.348577214328296,
+            "integrated_flux": 0.0000003907252445894236,
+            "reference_flux": 0.00000039079506373390986
+          },
+          {
+            "diameter_px": 1.3392308644160549,
+            "integrated_flux": 0.0000003852623693276428,
+            "reference_flux": 0.00000038539700350933063
+          },
+          {
+            "diameter_px": 1.3299492896281104,
+            "integrated_flux": 0.00000037991157681326393,
+            "reference_flux": 0.00000038007350680126485
+          },
+          {
+            "diameter_px": 1.3207320410387577,
+            "integrated_flux": 0.0000003747212305383888,
+            "reference_flux": 0.00000037482354366233144
+          },
+          {
+            "diameter_px": 1.311578672833582,
+            "integrated_flux": 0.00000036942106123516363,
+            "reference_flux": 0.0000003696460983718322
+          },
+          {
+            "diameter_px": 1.3024887422878988,
+            "integrated_flux": 0.00000036438828385821464,
+            "reference_flux": 0.0000003645401692392408
+          },
+          {
+            "diameter_px": 1.2934618097453368,
+            "integrated_flux": 0.0000003593528152628515,
+            "reference_flux": 0.0000003595047684104021
+          },
+          {
+            "diameter_px": 1.2844974385965762,
+            "integrated_flux": 0.00000035434576293229695,
+            "reference_flux": 0.0000003545389216764114
+          },
+          {
+            "diameter_px": 1.2755951952582285,
+            "integrated_flux": 0.00000034956180185999163,
+            "reference_flux": 0.0000003496416682851306
+          },
+          {
+            "diameter_px": 1.266754649151868,
+            "integrated_flux": 0.00000034463648283874345,
+            "reference_flux": 0.00000034481206075531144
+          },
+          {
+            "diameter_px": 1.2579753726832015,
+            "integrated_flux": 0.00000033992715429308854,
+            "reference_flux": 0.0000003400491646932826
+          },
+          {
+            "diameter_px": 1.2492569412213923,
+            "integrated_flux": 0.000000335230136304881,
+            "reference_flux": 0.0000003353520586121731
+          },
+          {
+            "diameter_px": 1.240598933078516,
+            "integrated_flux": 0.00000033061190238468333,
+            "reference_flux": 0.00000033071983375362725
+          },
+          {
+            "diameter_px": 1.2320009294891705,
+            "integrated_flux": 0.0000003260123935898686,
+            "reference_flux": 0.000000326151593911989
+          },
+          {
+            "diameter_px": 1.2234625145902152,
+            "integrated_flux": 0.00000032153124840275895,
+            "reference_flux": 0.00000032164645526090756
+          },
+          {
+            "diameter_px": 1.2149832754006622,
+            "integrated_flux": 0.0000003171257191878982,
+            "reference_flux": 0.000000317203546182345
+          },
+          {
+            "diameter_px": 1.2065628018016983,
+            "integrated_flux": 0.0000003127231512175754,
+            "reference_flux": 0.0000003128220070979406
+          },
+          {
+            "diameter_px": 1.1982006865168502,
+            "integrated_flux": 0.00000030844049742279224,
+            "reference_flux": 0.00000030850099030270753
+          },
+          {
+            "diameter_px": 1.1898965250922837,
+            "integrated_flux": 0.00000030411327811919524,
+            "reference_flux": 0.0000003042396598010247
+          },
+          {
+            "diameter_px": 1.1816499158772438,
+            "integrated_flux": 0.0000002999224680746123,
+            "reference_flux": 0.00000030003719114489616
+          },
+          {
+            "diameter_px": 1.1734604600046263,
+            "integrated_flux": 0.00000029575547890568575,
+            "reference_flux": 0.00000029589277127444336
+          },
+          {
+            "diameter_px": 1.1653277613716855,
+            "integrated_flux": 0.0000002917153482673134,
+            "reference_flux": 0.00000029180559836059943
+          },
+          {
+            "diameter_px": 1.1572514266208767,
+            "integrated_flux": 0.0000002876932171826913,
+            "reference_flux": 0.00000028777488164997985
+          },
+          {
+            "diameter_px": 1.14923106512083,
+            "integrated_flux": 0.0000002836893385019674,
+            "reference_flux": 0.00000028379984131189245
+          },
+          {
+            "diameter_px": 1.1412662889474563,
+            "integrated_flux": 0.0000002798263651841342,
+            "reference_flux": 0.00000027987970828746227
+          },
+          {
+            "diameter_px": 1.1333567128651842,
+            "integrated_flux": 0.0000002759267695267668,
+            "reference_flux": 0.00000027601372414084025
+          },
+          {
+            "diameter_px": 1.1255019543083287,
+            "integrated_flux": 0.0000002721438144649143,
+            "reference_flux": 0.00000027220114091246775
+          },
+          {
+            "diameter_px": 1.1177016333625858,
+            "integrated_flux": 0.00000026832659246317714,
+            "reference_flux": 0.0000002684412209743666
+          },
+          {
+            "diameter_px": 1.1099553727466571,
+            "integrated_flux": 0.00000026464036558590594,
+            "reference_flux": 0.00000026473323688742874
+          },
+          {
+            "diameter_px": 1.1022627977940025,
+            "integrated_flux": 0.00000026096575675926254,
+            "reference_flux": 0.0000002610764712606776
+          },
+          {
+            "diameter_px": 1.0946235364347185,
+            "integrated_flux": 0.0000002574206071077694,
+            "reference_flux": 0.00000025747021661247304
+          },
+          {
+            "diameter_px": 1.0870372191775421,
+            "integrated_flux": 0.00000025381551340291653,
+            "reference_flux": 0.0000002539137752336334
+          },
+          {
+            "diameter_px": 1.0795034790919786,
+            "integrated_flux": 0.00000025033542081309537,
+            "reference_flux": 0.0000002504064590524478
+          },
+          {
+            "diameter_px": 1.0720219517905545,
+            "integrated_flux": 0.0000002468826012327492,
+            "reference_flux": 0.000000246947589501554
+          },
+          {
+            "diameter_px": 1.0645922754111943,
+            "integrated_flux": 0.00000024341433758043784,
+            "reference_flux": 0.0000002435364973866554
+          },
+          {
+            "diameter_px": 1.0572140905997165,
+            "integrated_flux": 0.00000024006918517733774,
+            "reference_flux": 0.00000024017252275704904
+          },
+          {
+            "diameter_px": 1.0498870404924536,
+            "integrated_flux": 0.0000002367762761001355,
+            "reference_flux": 0.0000002368550147779453
+          },
+          {
+            "diameter_px": 1.0426107706989902,
+            "integrated_flux": 0.0000002335138340095691,
+            "reference_flux": 0.0000002335833316045479
+          },
+          {
+            "diameter_px": 1.0353849292850241,
+            "integrated_flux": 0.00000023026720264443407,
+            "reference_flux": 0.00000023035684025787675
+          },
+          {
+            "diameter_px": 1.0282091667553428,
+            "integrated_flux": 0.00000022708172756096232,
+            "reference_flux": 0.0000002271749165023032
+          },
+          {
+            "diameter_px": 1.0210831360369197,
+            "integrated_flux": 0.00000022397579398719687,
+            "reference_flux": 0.00000022403694472477808
+          },
+          {
+            "diameter_px": 1.0140064924621257,
+            "integrated_flux": 0.00000022081843997052785,
+            "reference_flux": 0.00000022094231781572746
+          },
+          {
+            "diameter_px": 1.0069788937520614,
+            "integrated_flux": 0.0000002178175620251315,
+            "reference_flux": 0.00000021789043705159487
+          },
+          {
+            "diameter_px": 1,
+            "integrated_flux": 0.00000021479062608727293,
+            "reference_flux": 0.0000002148807119790049
+          }
+        ],
+        "relative_step_max": 0.17680955081559868,
+        "zero_to_nonzero_steps": 0,
+        "relative_flux_error_max": 0.7794329292377237
+      },
+      {
+        "body": 6,
+        "samples": [
+          {
+            "diameter_px": 8,
+            "integrated_flux": 0.000003995505262857547,
+            "reference_flux": 0.00002243179068894496
+          },
+          {
+            "diameter_px": 7.944555789239572,
+            "integrated_flux": 0.00000387111715141073,
+            "reference_flux": 0.00002212193990442602
+          },
+          {
+            "diameter_px": 7.8894958360424985,
+            "integrated_flux": 0.000003486758852795414,
+            "reference_flux": 0.000021816369095143933
+          },
+          {
+            "diameter_px": 7.834817477301616,
+            "integrated_flux": 0.0000033933943836456962,
+            "reference_flux": 0.000021515019141713042
+          },
+          {
+            "diameter_px": 7.780518068366491,
+            "integrated_flux": 0.0000034472790205695527,
+            "reference_flux": 0.000021217831741364967
+          },
+          {
+            "diameter_px": 7.726594982915512,
+            "integrated_flux": 0.0000034421658875581522,
+            "reference_flux": 0.00002092474939666865
+          },
+          {
+            "diameter_px": 7.673045612828857,
+            "integrated_flux": 0.0000035032958004536946,
+            "reference_flux": 0.00002063571540440627
+          },
+          {
+            "diameter_px": 7.619867368062349,
+            "integrated_flux": 0.000003537036523429662,
+            "reference_flux": 0.00002035067384460266
+          },
+          {
+            "diameter_px": 7.567057676522179,
+            "integrated_flux": 0.000003483408032590101,
+            "reference_flux": 0.000020069569569706466
+          },
+          {
+            "diameter_px": 7.514613983940502,
+            "integrated_flux": 0.0000035623041763768404,
+            "reference_flux": 0.00001979234819392054
+          },
+          {
+            "diameter_px": 7.462533753751895,
+            "integrated_flux": 0.000003546865073517567,
+            "reference_flux": 0.000019518956082679933
+          },
+          {
+            "diameter_px": 7.410814466970666,
+            "integrated_flux": 0.000003551033670014032,
+            "reference_flux": 0.00001924934034227496
+          },
+          {
+            "diameter_px": 7.359453622069021,
+            "integrated_flux": 0.0000034348339820100504,
+            "reference_flux": 0.000018983448809617896
+          },
+          {
+            "diameter_px": 7.308448734856072,
+            "integrated_flux": 0.0000034443276585495596,
+            "reference_flux": 0.000018721230042150797
+          },
+          {
+            "diameter_px": 7.257797338357679,
+            "integrated_flux": 0.000003428435699645574,
+            "reference_flux": 0.000018462633307892802
+          },
+          {
+            "diameter_px": 7.207496982697132,
+            "integrated_flux": 0.000003204021781403404,
+            "reference_flux": 0.000018207608575624977
+          },
+          {
+            "diameter_px": 7.157545234976655,
+            "integrated_flux": 0.0000030999871794722053,
+            "reference_flux": 0.00001795610650521062
+          },
+          {
+            "diameter_px": 7.1079396791597365,
+            "integrated_flux": 0.000003136159076929253,
+            "reference_flux": 0.000017708078438049347
+          },
+          {
+            "diameter_px": 7.058677915954268,
+            "integrated_flux": 0.0000030963005478729025,
+            "reference_flux": 0.000017463476387663037
+          },
+          {
+            "diameter_px": 7.0097575626965,
+            "integrated_flux": 0.0000030161263722255837,
+            "reference_flux": 0.000017222253030411757
+          },
+          {
+            "diameter_px": 6.961176253235793,
+            "integrated_flux": 0.0000029683550439379343,
+            "reference_flux": 0.000016984361696337983
+          },
+          {
+            "diameter_px": 6.912931637820182,
+            "integrated_flux": 0.0000029572049481014584,
+            "reference_flux": 0.00001674975636013728
+          },
+          {
+            "diameter_px": 6.8650213829827145,
+            "integrated_flux": 0.000002941258119459178,
+            "reference_flux": 0.00001651839163225368
+          },
+          {
+            "diameter_px": 6.817443171428597,
+            "integrated_flux": 0.000002722498964686113,
+            "reference_flux": 0.00001629022275009808
+          },
+          {
+            "diameter_px": 6.7701947019231055,
+            "integrated_flux": 0.000002612595786928275,
+            "reference_flux": 0.000016065205569387955
+          },
+          {
+            "diameter_px": 6.723273689180285,
+            "integrated_flux": 0.000002587608584161038,
+            "reference_flux": 0.000015843296555606627
+          },
+          {
+            "diameter_px": 6.676677863752416,
+            "integrated_flux": 0.000002615336201668613,
+            "reference_flux": 0.00001562445277558062
+          },
+          {
+            "diameter_px": 6.630404971920243,
+            "integrated_flux": 0.0000026358455147944364,
+            "reference_flux": 0.000015408631889173238
+          },
+          {
+            "diameter_px": 6.584452775583976,
+            "integrated_flux": 0.00000242973502587492,
+            "reference_flux": 0.000015195792141092993
+          },
+          {
+            "diameter_px": 6.538819052155031,
+            "integrated_flux": 0.000002460542383498892,
+            "reference_flux": 0.000014985892352815065
+          },
+          {
+            "diameter_px": 6.4935015944485315,
+            "integrated_flux": 0.0000023972282392242136,
+            "reference_flux": 0.000014778891914614442
+          },
+          {
+            "diameter_px": 6.448498210576559,
+            "integrated_flux": 0.0000021744855046002203,
+            "reference_flux": 0.0000145747507777091
+          },
+          {
+            "diameter_px": 6.403806723842127,
+            "integrated_flux": 0.0000021852556757436385,
+            "reference_flux": 0.000014373429446511639
+          },
+          {
+            "diameter_px": 6.359424972633908,
+            "integrated_flux": 0.00000221136645696499,
+            "reference_flux": 0.00001417488897098803
+          },
+          {
+            "diameter_px": 6.315350810321678,
+            "integrated_flux": 0.0000021524001949663553,
+            "reference_flux": 0.000013979090939121848
+          },
+          {
+            "diameter_px": 6.271582105152488,
+            "integrated_flux": 0.0000021961096689718203,
+            "reference_flux": 0.000013785997469482658
+          },
+          {
+            "diameter_px": 6.228116740147562,
+            "integrated_flux": 0.0000018859732178504556,
+            "reference_flux": 0.000013595571203896981
+          },
+          {
+            "diameter_px": 6.184952612999901,
+            "integrated_flux": 0.0000018540031354062287,
+            "reference_flux": 0.00001340777530022057
+          },
+          {
+            "diameter_px": 6.142087635972596,
+            "integrated_flux": 0.0000019009267900737438,
+            "reference_flux": 0.000013222573425210455
+          },
+          {
+            "diameter_px": 6.099519735797861,
+            "integrated_flux": 0.0000019064733886461132,
+            "reference_flux": 0.000013039929747495512
+          },
+          {
+            "diameter_px": 6.05724685357674,
+            "integrated_flux": 0.0000019023274513302236,
+            "reference_flux": 0.000012859808930644073
+          },
+          {
+            "diameter_px": 6.015266944679533,
+            "integrated_flux": 0.0000018227154500710536,
+            "reference_flux": 0.000012682176126327317
+          },
+          {
+            "diameter_px": 5.973577978646902,
+            "integrated_flux": 0.0000017647330264223054,
+            "reference_flux": 0.000012506996967577118
+          },
+          {
+            "diameter_px": 5.932177939091658,
+            "integrated_flux": 0.0000018139137647183583,
+            "reference_flux": 0.00001233423756213698
+          },
+          {
+            "diameter_px": 5.891064823601237,
+            "integrated_flux": 0.0000018177763692879121,
+            "reference_flux": 0.000012163864485904833
+          },
+          {
+            "diameter_px": 5.850236643640851,
+            "integrated_flux": 0.0000012985613674167316,
+            "reference_flux": 0.000011995844776466424
+          },
+          {
+            "diameter_px": 5.8096914244573,
+            "integrated_flux": 0.000001235201187736646,
+            "reference_flux": 0.000011830145926718006
+          },
+          {
+            "diameter_px": 5.769427204983467,
+            "integrated_flux": 0.0000012653635183753688,
+            "reference_flux": 0.000011666735878577103
+          },
+          {
+            "diameter_px": 5.7294420377434605,
+            "integrated_flux": 0.0000012707302315603286,
+            "reference_flux": 0.00001150558301678021
+          },
+          {
+            "diameter_px": 5.689733988758422,
+            "integrated_flux": 0.0000012778588246475866,
+            "reference_flux": 0.000011346656162766099
+          },
+          {
+            "diameter_px": 5.650301137452985,
+            "integrated_flux": 0.0000013189090720663221,
+            "reference_flux": 0.000011189924568643631
+          },
+          {
+            "diameter_px": 5.611141576562381,
+            "integrated_flux": 0.0000013545515883901445,
+            "reference_flux": 0.000011035357911242949
+          },
+          {
+            "diameter_px": 5.57225341204019,
+            "integrated_flux": 0.000001354254033064894,
+            "reference_flux": 0.000010882926286248738
+          },
+          {
+            "diameter_px": 5.533634762966731,
+            "integrated_flux": 0.0000013923755729586745,
+            "reference_flux": 0.000010732600202414607
+          },
+          {
+            "diameter_px": 5.495283761458086,
+            "integrated_flux": 0.000001399367429149326,
+            "reference_flux": 0.000010584350575857368
+          },
+          {
+            "diameter_px": 5.457198552575756,
+            "integrated_flux": 0.000001263128765731977,
+            "reference_flux": 0.000010438148724430092
+          },
+          {
+            "diameter_px": 5.419377294236941,
+            "integrated_flux": 0.0000012320327026906834,
+            "reference_flux": 0.000010293966362172942
+          },
+          {
+            "diameter_px": 5.381818157125447,
+            "integrated_flux": 0.00000125000905688988,
+            "reference_flux": 0.000010151775593840622
+          },
+          {
+            "diameter_px": 5.344519324603201,
+            "integrated_flux": 0.00000104103200928479,
+            "reference_flux": 0.000010011548909505429
+          },
+          {
+            "diameter_px": 5.307478992622391,
+            "integrated_flux": 0.0000009327361444725575,
+            "reference_flux": 0.000009873259179234866
+          },
+          {
+            "diameter_px": 5.2706953696382035,
+            "integrated_flux": 0.0000010162681382670735,
+            "reference_flux": 0.000009736879647842732
+          },
+          {
+            "diameter_px": 5.2341666765221735,
+            "integrated_flux": 0.000001016391773968046,
+            "reference_flux": 0.00000960238392971277
+          },
+          {
+            "diameter_px": 5.1978911464761355,
+            "integrated_flux": 0.0000010468452154600588,
+            "reference_flux": 0.00000946974600369379
+          },
+          {
+            "diameter_px": 5.161867024946762,
+            "integrated_flux": 0.0000010854514486687013,
+            "reference_flux": 0.00000933894020806528
+          },
+          {
+            "diameter_px": 5.126092569540705,
+            "integrated_flux": 0.0000009930494910604162,
+            "reference_flux": 0.000009209941235572612
+          },
+          {
+            "diameter_px": 5.09056604994032,
+            "integrated_flux": 0.0000009919948785447896,
+            "reference_flux": 0.000009082724128530781
+          },
+          {
+            "diameter_px": 5.0552857478199735,
+            "integrated_flux": 0.0000009535289829542531,
+            "reference_flux": 0.00000895726427399579
+          },
+          {
+            "diameter_px": 5.0202499567629335,
+            "integrated_flux": 0.0000009702189118644189,
+            "reference_flux": 0.000008833537399002753
+          },
+          {
+            "diameter_px": 4.9854569821788335,
+            "integrated_flux": 0.0000009069316051477018,
+            "reference_flux": 0.000008711519565869739
+          },
+          {
+            "diameter_px": 4.950905141221712,
+            "integrated_flux": 0.0000009141502705099653,
+            "reference_flux": 0.00000859118716756651
+          },
+          {
+            "diameter_px": 4.916592762708614,
+            "integrated_flux": 0.0000009167279269852019,
+            "reference_flux": 0.000008472516923147214
+          },
+          {
+            "diameter_px": 4.882518187038762,
+            "integrated_flux": 0.0000007283470820111674,
+            "reference_flux": 0.000008355485873246193
+          },
+          {
+            "diameter_px": 4.848679766113287,
+            "integrated_flux": 0.0000007507474387848008,
+            "reference_flux": 0.000008240071375635971
+          },
+          {
+            "diameter_px": 4.815075863255511,
+            "integrated_flux": 0.0000008030588953174477,
+            "reference_flux": 0.000008126251100846623
+          },
+          {
+            "diameter_px": 4.781704853131787,
+            "integrated_flux": 0.0000008306017337921861,
+            "reference_flux": 0.000008014003027845649
+          },
+          {
+            "diameter_px": 4.748565121672887,
+            "integrated_flux": 0.000000879779418055282,
+            "reference_flux": 0.000007903305439777529
+          },
+          {
+            "diameter_px": 4.71565506599593,
+            "integrated_flux": 0.0000008570613556790838,
+            "reference_flux": 0.000007794136919762104
+          },
+          {
+            "diameter_px": 4.682973094326861,
+            "integrated_flux": 0.0000008683460825948801,
+            "reference_flux": 0.000007686476346751032
+          },
+          {
+            "diameter_px": 4.650517625923451,
+            "integrated_flux": 0.0000008791395659543923,
+            "reference_flux": 0.000007580302891441426
+          },
+          {
+            "diameter_px": 4.6182870909988525,
+            "integrated_flux": 0.0000009037839338699894,
+            "reference_flux": 0.000007475596012246006
+          },
+          {
+            "diameter_px": 4.586279930645665,
+            "integrated_flux": 0.0000008959143517299547,
+            "reference_flux": 0.000007372335451318848
+          },
+          {
+            "diameter_px": 4.554494596760534,
+            "integrated_flux": 0.0000009425895373590267,
+            "reference_flux": 0.000007270501230636067
+          },
+          {
+            "diameter_px": 4.522929551969281,
+            "integrated_flux": 0.0000005426314283805396,
+            "reference_flux": 0.000007170073648130641
+          },
+          {
+            "diameter_px": 4.491583269552537,
+            "integrated_flux": 0.000000588133492086088,
+            "reference_flux": 0.000007071033273880592
+          },
+          {
+            "diameter_px": 4.460454233371901,
+            "integrated_flux": 0.0000006285764266773647,
+            "reference_flux": 0.00000697336094634986
+          },
+          {
+            "diameter_px": 4.429540937796611,
+            "integrated_flux": 0.0000006481900478408246,
+            "reference_flux": 0.000006877037768681076
+          },
+          {
+            "diameter_px": 4.398841887630719,
+            "integrated_flux": 0.0000006301990386701806,
+            "reference_flux": 0.000006782045105039545
+          },
+          {
+            "diameter_px": 4.368355598040769,
+            "integrated_flux": 0.00000027357215628146817,
+            "reference_flux": 0.0000066883645770077376
+          },
+          {
+            "diameter_px": 4.338080594483984,
+            "integrated_flux": 0.00000031153480150160284,
+            "reference_flux": 0.0000065959780600295814
+          },
+          {
+            "diameter_px": 4.308015412636948,
+            "integrated_flux": 0.00000037146050608758384,
+            "reference_flux": 0.000006504867679903886
+          },
+          {
+            "diameter_px": 4.2781585983247705,
+            "integrated_flux": 0.0000003156409737600947,
+            "reference_flux": 0.00000641501580932614
+          },
+          {
+            "diameter_px": 4.248508707450764,
+            "integrated_flux": 0.00000035668026289600795,
+            "reference_flux": 0.000006326405064478175
+          },
+          {
+            "diameter_px": 4.219064305926587,
+            "integrated_flux": 0.00000037767882834981996,
+            "reference_flux": 0.000006239018301664844
+          },
+          {
+            "diameter_px": 4.189823969602887,
+            "integrated_flux": 0.000000360453733797065,
+            "reference_flux": 0.0000061528386139972136
+          },
+          {
+            "diameter_px": 4.160786284200418,
+            "integrated_flux": 0.0000003999061858643369,
+            "reference_flux": 0.0000060678493281215644
+          },
+          {
+            "diameter_px": 4.131949845241629,
+            "integrated_flux": 0.00000042378444713315304,
+            "reference_flux": 0.000005984034000993546
+          },
+          {
+            "diameter_px": 4.103313257982742,
+            "integrated_flux": 0.0000004515183883374677,
+            "reference_flux": 0.000005901376416696915
+          },
+          {
+            "diameter_px": 4.074875137346285,
+            "integrated_flux": 0.0000004703662019438162,
+            "reference_flux": 0.000005819860583306212
+          },
+          {
+            "diameter_px": 4.046634107854103,
+            "integrated_flux": 0.0000003757688154383446,
+            "reference_flux": 0.0000057394707297927795
+          },
+          {
+            "diameter_px": 4.018588803560828,
+            "integrated_flux": 0.0000003785316946575261,
+            "reference_flux": 0.000005660191302973493
+          },
+          {
+            "diameter_px": 3.990737867987812,
+            "integrated_flux": 0.0000003879758518387272,
+            "reference_flux": 0.000005582006964501667
+          },
+          {
+            "diameter_px": 3.9630799540575197,
+            "integrated_flux": 0.00000041972075680079966,
+            "reference_flux": 0.000005504902587899516
+          },
+          {
+            "diameter_px": 3.9356137240283706,
+            "integrated_flux": 0.0000003870240438325099,
+            "reference_flux": 0.000005428863255631601
+          },
+          {
+            "diameter_px": 3.9083378494300374,
+            "integrated_flux": 0.00000041776237185521055,
+            "reference_flux": 0.000005353874256218705
+          },
+          {
+            "diameter_px": 3.881251010999193,
+            "integrated_flux": 0.0000004602983591091324,
+            "reference_flux": 0.000005279921081391575
+          },
+          {
+            "diameter_px": 3.8543518986156973,
+            "integrated_flux": 0.0000004874661723673904,
+            "reference_flux": 0.00000520698942328398
+          },
+          {
+            "diameter_px": 3.8276392112392337,
+            "integrated_flux": 0.0000004721664322348061,
+            "reference_flux": 0.0000051350651716645365
+          },
+          {
+            "diameter_px": 3.80111165684638,
+            "integrated_flux": 0.000000374305454156054,
+            "reference_flux": 0.000005064134411206777
+          },
+          {
+            "diameter_px": 3.774767952368116,
+            "integrated_flux": 0.00000024981825692055723,
+            "reference_flux": 0.000004994183418796926
+          },
+          {
+            "diameter_px": 3.748606823627765,
+            "integrated_flux": 0.0000002695531790811863,
+            "reference_flux": 0.000004925198660878856
+          },
+          {
+            "diameter_px": 3.7226270052793655,
+            "integrated_flux": 0.0000002299715369980438,
+            "reference_flux": 0.000004857166790835729
+          },
+          {
+            "diameter_px": 3.696827240746469,
+            "integrated_flux": 0.0000002144805662258469,
+            "reference_flux": 0.000004790074646407798
+          },
+          {
+            "diameter_px": 3.671206282161364,
+            "integrated_flux": 0.00000023208434799255823,
+            "reference_flux": 0.000004723909247145883
+          },
+          {
+            "diameter_px": 3.645762890304718,
+            "integrated_flux": 0.0000002556801561924962,
+            "reference_flux": 0.0000046586577919000105
+          },
+          {
+            "diameter_px": 3.6204958345456424,
+            "integrated_flux": 0.00000029410003513021013,
+            "reference_flux": 0.0000045943076563427595
+          },
+          {
+            "diameter_px": 3.595403892782167,
+            "integrated_flux": 0.00000034284342546857593,
+            "reference_flux": 0.0000045308463905267976
+          },
+          {
+            "diameter_px": 3.5704858513821325,
+            "integrated_flux": 0.00000015618725381373125,
+            "reference_flux": 0.000004468261716476169
+          },
+          {
+            "diameter_px": 3.5457405051244875,
+            "integrated_flux": 0.000000196631634394437,
+            "reference_flux": 0.000004406541525810855
+          },
+          {
+            "diameter_px": 3.5211666571409985,
+            "integrated_flux": 0.000000257794600348729,
+            "reference_flux": 0.000004345673877404138
+          },
+          {
+            "diameter_px": 3.4967631188583588,
+            "integrated_flux": 0.00000027647993779876603,
+            "reference_flux": 0.000004285646995072327
+          },
+          {
+            "diameter_px": 3.472528709940699,
+            "integrated_flux": 0.0000002806308542188643,
+            "reference_flux": 0.000004226449265296396
+          },
+          {
+            "diameter_px": 3.4484622582325004,
+            "integrated_flux": 0.0000002843975642055135,
+            "reference_flux": 0.000004168069234975099
+          },
+          {
+            "diameter_px": 3.4245625997018974,
+            "integrated_flux": 0.0000002863113127311271,
+            "reference_flux": 0.000004110495609209112
+          },
+          {
+            "diameter_px": 3.4008285783843784,
+            "integrated_flux": 0.00000033188019973897374,
+            "reference_flux": 0.000004053717249115783
+          },
+          {
+            "diameter_px": 3.3772590463268743,
+            "integrated_flux": 0.0000003201786883211339,
+            "reference_flux": 0.000003997723169674077
+          },
+          {
+            "diameter_px": 3.3538528635322353,
+            "integrated_flux": 0.000000350179771657024,
+            "reference_flux": 0.000003942502537599282
+          },
+          {
+            "diameter_px": 3.3306088979040918,
+            "integrated_flux": 0.0000003368970809393708,
+            "reference_flux": 0.000003888044669247064
+          },
+          {
+            "diameter_px": 3.307526025192098,
+            "integrated_flux": 0.00000044326195382665006,
+            "reference_flux": 0.000003834339028546495
+          },
+          {
+            "diameter_px": 3.2846031289375537,
+            "integrated_flux": 0.0000004093403649858785,
+            "reference_flux": 0.0000037813752249616003
+          },
+          {
+            "diameter_px": 3.2618391004194067,
+            "integrated_flux": 0.0000004332401890008799,
+            "reference_flux": 0.000003729143011481102
+          },
+          {
+            "diameter_px": 3.239232838600624,
+            "integrated_flux": 0.00000043614158411607323,
+            "reference_flux": 0.0000036776322826358915
+          },
+          {
+            "diameter_px": 3.21678325007494,
+            "integrated_flux": 0.0000004918952954689263,
+            "reference_flux": 0.000003626833072543918
+          },
+          {
+            "diameter_px": 3.1944892490139685,
+            "integrated_flux": 0.00000042737194414268715,
+            "reference_flux": 0.0000035767355529820583
+          },
+          {
+            "diameter_px": 3.172349757114687,
+            "integrated_flux": 0.0000005237022313090319,
+            "reference_flux": 0.000003527330031484639
+          },
+          {
+            "diameter_px": 3.150363703547279,
+            "integrated_flux": 0.0000005563422422397189,
+            "reference_flux": 0.0000034786069494682137
+          },
+          {
+            "diameter_px": 3.1285300249033443,
+            "integrated_flux": 0.0000005647001011791025,
+            "reference_flux": 0.000003430556880382247
+          },
+          {
+            "diameter_px": 3.1068476651444605,
+            "integrated_flux": 0.000000527621730264017,
+            "reference_flux": 0.000003383170527885334
+          },
+          {
+            "diameter_px": 3.085315575551109,
+            "integrated_flux": 0.0000005566997352904798,
+            "reference_flux": 0.0000033364387240466324
+          },
+          {
+            "diameter_px": 3.0639327146719477,
+            "integrated_flux": 0.000000536215407027141,
+            "reference_flux": 0.000003290352427572106
+          },
+          {
+            "diameter_px": 3.042698048273442,
+            "integrated_flux": 0.0000006496798367853303,
+            "reference_flux": 0.000003244902722055306
+          },
+          {
+            "diameter_px": 3.02161054928984,
+            "integrated_flux": 0.0000006302332320580969,
+            "reference_flux": 0.00000320008081425229
+          },
+          {
+            "diameter_px": 3.0006691977734947,
+            "integrated_flux": 0.0000006603153733581288,
+            "reference_flux": 0.0000031558780323803653
+          },
+          {
+            "diameter_px": 2.9798729808455353,
+            "integrated_flux": 0.0000006563174767166983,
+            "reference_flux": 0.000003112285824440361
+          },
+          {
+            "diameter_px": 2.9592208926468717,
+            "integrated_flux": 0.0000006747824800092792,
+            "reference_flux": 0.0000030692957565620405
+          },
+          {
+            "diameter_px": 2.9387119342895502,
+            "integrated_flux": 0.0000006778270301339344,
+            "reference_flux": 0.0000030268995113723927
+          },
+          {
+            "diameter_px": 2.9183451138084324,
+            "integrated_flux": 0.0000007984920417756641,
+            "reference_flux": 0.0000029850888863864445
+          },
+          {
+            "diameter_px": 2.8981194461132254,
+            "integrated_flux": 0.0000008280957466991764,
+            "reference_flux": 0.0000029438557924203245
+          },
+          {
+            "diameter_px": 2.878033952940825,
+            "integrated_flux": 0.0000008411548240897541,
+            "reference_flux": 0.0000029031922520262176
+          },
+          {
+            "diameter_px": 2.8580876628080105,
+            "integrated_flux": 0.0000007850038147538962,
+            "reference_flux": 0.000002863090397948962
+          },
+          {
+            "diameter_px": 2.8382796109644466,
+            "integrated_flux": 0.0000008490430075709053,
+            "reference_flux": 0.0000028235424716039486
+          },
+          {
+            "diameter_px": 2.81860883934603,
+            "integrated_flux": 0.0000008525917508812986,
+            "reference_flux": 0.000002784540821576063
+          },
+          {
+            "diameter_px": 2.7990743965285407,
+            "integrated_flux": 0.0000009581273737146475,
+            "reference_flux": 0.0000027460779021393377
+          },
+          {
+            "diameter_px": 2.779675337681635,
+            "integrated_flux": 0.0000009325708381315292,
+            "reference_flux": 0.0000027081462717970785
+          },
+          {
+            "diameter_px": 2.760410724523137,
+            "integrated_flux": 0.0000009595602450572418,
+            "reference_flux": 0.000002670738591842133
+          },
+          {
+            "diameter_px": 2.7412796252736613,
+            "integrated_flux": 0.0000009739424139251947,
+            "reference_flux": 0.0000026338476249370654
+          },
+          {
+            "diameter_px": 2.722281114611543,
+            "integrated_flux": 0.0000009523069362608742,
+            "reference_flux": 0.0000025974662337139255
+          },
+          {
+            "diameter_px": 2.7034142736280864,
+            "integrated_flux": 0.0000009676414039630926,
+            "reference_flux": 0.000002561587379393376
+          },
+          {
+            "diameter_px": 2.6846781897831127,
+            "integrated_flux": 0.000001072174765399515,
+            "reference_flux": 0.000002526204120422881
+          },
+          {
+            "diameter_px": 2.6660719568608306,
+            "integrated_flux": 0.0000010826855595927846,
+            "reference_flux": 0.0000024913096111337164
+          },
+          {
+            "diameter_px": 2.6475946749259975,
+            "integrated_flux": 0.000001131613824194546,
+            "reference_flux": 0.000002456897100416513
+          },
+          {
+            "diameter_px": 2.6292454502804,
+            "integrated_flux": 0.0000011130000271435886,
+            "reference_flux": 0.0000024229599304151224
+          },
+          {
+            "diameter_px": 2.611023395419619,
+            "integrated_flux": 0.0000010846675384688007,
+            "reference_flux": 0.0000023894915352384907
+          },
+          {
+            "diameter_px": 2.5929276289901124,
+            "integrated_flux": 0.0000011223556034502243,
+            "reference_flux": 0.0000023564854396903586
+          },
+          {
+            "diameter_px": 2.574957275746579,
+            "integrated_flux": 0.000001174935245466737,
+            "reference_flux": 0.0000023239352580164825
+          },
+          {
+            "diameter_px": 2.5571114665096304,
+            "integrated_flux": 0.0000012448449666110574,
+            "reference_flux": 0.0000022918346926691745
+          },
+          {
+            "diameter_px": 2.5393893381237462,
+            "integrated_flux": 0.0000012677434062354344,
+            "reference_flux": 0.0000022601775330888983
+          },
+          {
+            "diameter_px": 2.521790033415532,
+            "integrated_flux": 0.000001255754378240057,
+            "reference_flux": 0.0000022289576545027095
+          },
+          {
+            "diameter_px": 2.504312701152252,
+            "integrated_flux": 0.0000012851297525516096,
+            "reference_flux": 0.000002198169016739272
+          },
+          {
+            "diameter_px": 2.4869564960006643,
+            "integrated_flux": 0.000001227291818547198,
+            "reference_flux": 0.0000021678056630602657
+          },
+          {
+            "diameter_px": 2.4697205784861294,
+            "integrated_flux": 0.0000012316975138761097,
+            "reference_flux": 0.000002137861719007914
+          },
+          {
+            "diameter_px": 2.4526041149520106,
+            "integrated_flux": 0.0000012414737590398208,
+            "reference_flux": 0.00000210833139126845
+          },
+          {
+            "diameter_px": 2.4356062775193488,
+            "integrated_flux": 0.0000013352628307206336,
+            "reference_flux": 0.000002079208966551265
+          },
+          {
+            "diameter_px": 2.418726244046823,
+            "integrated_flux": 0.0000013274731279479593,
+            "reference_flux": 0.0000020504888104835546
+          },
+          {
+            "diameter_px": 2.401963198090984,
+            "integrated_flux": 0.0000013433041667049387,
+            "reference_flux": 0.0000020221653665202165
+          },
+          {
+            "diameter_px": 2.385316328866766,
+            "integrated_flux": 0.0000013228573855408034,
+            "reference_flux": 0.0000019942331548688268
+          },
+          {
+            "diameter_px": 2.3687848312082673,
+            "integrated_flux": 0.0000013340100961506584,
+            "reference_flux": 0.000001966686771429436
+          },
+          {
+            "diameter_px": 2.3523679055298152,
+            "integrated_flux": 0.0000013920155478906644,
+            "reference_flux": 0.0000019395208867490507
+          },
+          {
+            "diameter_px": 2.3360647577872826,
+            "integrated_flux": 0.0000014249147376107316,
+            "reference_flux": 0.000001912730244990511
+          },
+          {
+            "diameter_px": 2.3198745994396863,
+            "integrated_flux": 0.0000014083830119321884,
+            "reference_flux": 0.0000018863096629156483
+          },
+          {
+            "diameter_px": 2.3037966474110494,
+            "integrated_flux": 0.000001496044070409881,
+            "reference_flux": 0.0000018602540288824676
+          },
+          {
+            "diameter_px": 2.2878301240525207,
+            "integrated_flux": 0.0000015866014272676467,
+            "reference_flux": 0.0000018345583018561881
+          },
+          {
+            "diameter_px": 2.271974257104768,
+            "integrated_flux": 0.0000015609868512142578,
+            "reference_flux": 0.0000018092175104339496
+          },
+          {
+            "diameter_px": 2.2562282796606197,
+            "integrated_flux": 0.0000015471476396367696,
+            "reference_flux": 0.000001784226751882978
+          },
+          {
+            "diameter_px": 2.240591430127977,
+            "integrated_flux": 0.0000015074203620161533,
+            "reference_flux": 0.0000017595811911920487
+          },
+          {
+            "diameter_px": 2.2250629521929737,
+            "integrated_flux": 0.000001462532928955878,
+            "reference_flux": 0.0000017352760601360459
+          },
+          {
+            "diameter_px": 2.2096420947833977,
+            "integrated_flux": 0.0000014382585452474064,
+            "reference_flux": 0.0000017113066563534461
+          },
+          {
+            "diameter_px": 2.194328112032362,
+            "integrated_flux": 0.0000014603474237017441,
+            "reference_flux": 0.0000016876683424365403
+          },
+          {
+            "diameter_px": 2.17912026324223,
+            "integrated_flux": 0.000001559537394968438,
+            "reference_flux": 0.0000016643565450342285
+          },
+          {
+            "diameter_px": 2.16401781284879,
+            "integrated_flux": 0.000001525356279936444,
+            "reference_flux": 0.0000016413667539672035
+          },
+          {
+            "diameter_px": 2.149020030385676,
+            "integrated_flux": 0.0000015082810454113444,
+            "reference_flux": 0.0000016186945213553555
+          },
+          {
+            "diameter_px": 2.1341261904490403,
+            "integrated_flux": 0.000001496120659726228,
+            "reference_flux": 0.0000015963354607572358
+          },
+          {
+            "diameter_px": 2.1193355726624645,
+            "integrated_flux": 0.0000014752685204435747,
+            "reference_flux": 0.0000015742852463213992
+          },
+          {
+            "diameter_px": 2.1046474616421182,
+            "integrated_flux": 0.0000014539128247851994,
+            "reference_flux": 0.0000015525396119494775
+          },
+          {
+            "diameter_px": 2.0900611469621575,
+            "integrated_flux": 0.0000014447686029996714,
+            "reference_flux": 0.0000015310943504708056
+          },
+          {
+            "diameter_px": 2.075575923120363,
+            "integrated_flux": 0.0000014149856888857307,
+            "reference_flux": 0.000001509945312828451
+          },
+          {
+            "diameter_px": 2.061191089504019,
+            "integrated_flux": 0.0000014884788144605937,
+            "reference_flux": 0.0000014890884072764945
+          },
+          {
+            "diameter_px": 2.0469059503560216,
+            "integrated_flux": 0.0000014680293563634874,
+            "reference_flux": 0.0000014685195985883823
+          },
+          {
+            "diameter_px": 2.032719814741232,
+            "integrated_flux": 0.00000144774466292798,
+            "reference_flux": 0.0000014482349072762302
+          },
+          {
+            "diameter_px": 2.0186319965130557,
+            "integrated_flux": 0.0000014278515622570812,
+            "reference_flux": 0.0000014282304088209017
+          },
+          {
+            "diameter_px": 2.004641814280254,
+            "integrated_flux": 0.0000014082459767533213,
+            "reference_flux": 0.0000014085022329127227
+          },
+          {
+            "diameter_px": 1.9907485913739886,
+            "integrated_flux": 0.0000013885824882735518,
+            "reference_flux": 0.0000013890465627026866
+          },
+          {
+            "diameter_px": 1.9769516558150926,
+            "integrated_flux": 0.0000013690968475837421,
+            "reference_flux": 0.0000013698596340639975
+          },
+          {
+            "diameter_px": 1.963250340281569,
+            "integrated_flux": 0.0000013505260012173917,
+            "reference_flux": 0.000001350937734863827
+          },
+          {
+            "diameter_px": 1.9496439820763127,
+            "integrated_flux": 0.0000013319538741366684,
+            "reference_flux": 0.0000013322772042451066
+          },
+          {
+            "diameter_px": 1.9361319230950573,
+            "integrated_flux": 0.000001313614562707512,
+            "reference_flux": 0.0000013138744319182633
+          },
+          {
+            "diameter_px": 1.9227135097945476,
+            "integrated_flux": 0.00000129534398266437,
+            "reference_flux": 0.0000012957258574627295
+          },
+          {
+            "diameter_px": 1.9093880931609264,
+            "integrated_flux": 0.0000012775685866862701,
+            "reference_flux": 0.0000012778279696381008
+          },
+          {
+            "diameter_px": 1.8961550286783433,
+            "integrated_flux": 0.0000012598536217643725,
+            "reference_flux": 0.0000012601773057048049
+          },
+          {
+            "diameter_px": 1.883013676297782,
+            "integrated_flux": 0.0000012422405845831493,
+            "reference_flux": 0.0000012427704507541642
+          },
+          {
+            "diameter_px": 1.8699634004061036,
+            "integrated_flux": 0.0000012251523634636561,
+            "reference_flux": 0.0000012256040370477037
+          },
+          {
+            "diameter_px": 1.8570035697953036,
+            "integrated_flux": 0.0000012083557421548032,
+            "reference_flux": 0.000001208674743365593
+          },
+          {
+            "diameter_px": 1.844133557631979,
+            "integrated_flux": 0.0000011916681193666247,
+            "reference_flux": 0.0000011919792943640728
+          },
+          {
+            "diameter_px": 1.831352741427013,
+            "integrated_flux": 0.0000011752483008703463,
+            "reference_flux": 0.0000011755144599417785
+          },
+          {
+            "diameter_px": 1.8186605030054668,
+            "integrated_flux": 0.0000011589296455318593,
+            "reference_flux": 0.0000011592770546148003
+          },
+          {
+            "diameter_px": 1.8060562284766792,
+            "integrated_flux": 0.0000011430182714078066,
+            "reference_flux": 0.0000011432639369003852
+          },
+          {
+            "diameter_px": 1.7935393082045739,
+            "integrated_flux": 0.000001127227203988302,
+            "reference_flux": 0.0000011274720087091435
+          },
+          {
+            "diameter_px": 1.7811091367781726,
+            "integrated_flux": 0.000001111500157339698,
+            "reference_flux": 0.000001111898214745657
+          },
+          {
+            "diameter_px": 1.7687651129823156,
+            "integrated_flux": 0.000001096117839686002,
+            "reference_flux": 0.0000010965395419173682
+          },
+          {
+            "diameter_px": 1.7565066397685805,
+            "integrated_flux": 0.0000010810359215008432,
+            "reference_flux": 0.0000010813930187516287
+          },
+          {
+            "diameter_px": 1.744333124226403,
+            "integrated_flux": 0.0000010662405235224328,
+            "reference_flux": 0.0000010664557148208007
+          },
+          {
+            "diameter_px": 1.732243977554402,
+            "integrated_flux": 0.0000010512848676575714,
+            "reference_flux": 0.0000010517247401753036
+          },
+          {
+            "diameter_px": 1.7202386150319007,
+            "integrated_flux": 0.0000010368892334276875,
+            "reference_flux": 0.000001037197244784492
+          },
+          {
+            "diameter_px": 1.7083164559906439,
+            "integrated_flux": 0.0000010224413975888155,
+            "reference_flux": 0.0000010228704179852506
+          },
+          {
+            "diameter_px": 1.6964769237867126,
+            "integrated_flux": 0.0000010085136071383265,
+            "reference_flux": 0.0000010087414879382112
+          },
+          {
+            "diameter_px": 1.6847194457726329,
+            "integrated_flux": 0.00000099450133012235,
+            "reference_flux": 0.0000009948077210914784
+          },
+          {
+            "diameter_px": 1.6730434532696814,
+            "integrated_flux": 0.000000980697729517046,
+            "reference_flux": 0.000000981066421651768
+          },
+          {
+            "diameter_px": 1.6614483815403762,
+            "integrated_flux": 0.0000009672384837082781,
+            "reference_flux": 0.000000967514931062842
+          },
+          {
+            "diameter_px": 1.6499336697611644,
+            "integrated_flux": 0.000000953873935001515,
+            "reference_flux": 0.000000954150627491155
+          },
+          {
+            "diameter_px": 1.6384987609952935,
+            "integrated_flux": 0.0000009406525660844693,
+            "reference_flux": 0.0000009409709253186004
+          },
+          {
+            "diameter_px": 1.6271431021658782,
+            "integrated_flux": 0.000000927786320134448,
+            "reference_flux": 0.0000009279732746422695
+          },
+          {
+            "diameter_px": 1.6158661440291453,
+            "integrated_flux": 0.0000009147922770227893,
+            "reference_flux": 0.0000009151551607811133
+          },
+          {
+            "diameter_px": 1.6046673411478714,
+            "integrated_flux": 0.0000009022837144919261,
+            "reference_flux": 0.0000009025141037894248
+          },
+          {
+            "diameter_px": 1.5935461518649987,
+            "integrated_flux": 0.000000889805708039766,
+            "reference_flux": 0.0000008900476579770367
+          },
+          {
+            "diameter_px": 1.58250203827744,
+            "integrated_flux": 0.0000008773960281429908,
+            "reference_flux": 0.0000008777534114361514
+          },
+          {
+            "diameter_px": 1.571534466210057,
+            "integrated_flux": 0.0000008654897251677474,
+            "reference_flux": 0.0000008656289855747016
+          },
+          {
+            "diameter_px": 1.5606429051898287,
+            "integrated_flux": 0.0000008532150820667269,
+            "reference_flux": 0.0000008536720346561627
+          },
+          {
+            "diameter_px": 1.5498268284201895,
+            "integrated_flux": 0.0000008415481901163014,
+            "reference_flux": 0.0000008418802453457155
+          },
+          {
+            "diameter_px": 1.5390857127555528,
+            "integrated_flux": 0.0000008300470401747347,
+            "reference_flux": 0.0000008302513362626826
+          },
+          {
+            "diameter_px": 1.5284190386760046,
+            "integrated_flux": 0.0000008183548115030055,
+            "reference_flux": 0.0000008187830575391439
+          },
+          {
+            "diameter_px": 1.5178262902621793,
+            "integrated_flux": 0.0000008071430106237703,
+            "reference_flux": 0.0000008074731903846531
+          },
+          {
+            "diameter_px": 1.5073069551703022,
+            "integrated_flux": 0.0000007960207486789951,
+            "reference_flux": 0.0000007963195466569587
+          },
+          {
+            "diameter_px": 1.4968605246074123,
+            "integrated_flux": 0.0000007849275320161501,
+            "reference_flux": 0.0000007853199684386661
+          },
+          {
+            "diameter_px": 1.4864864933067496,
+            "integrated_flux": 0.0000007742922791646799,
+            "reference_flux": 0.0000007744723276197352
+          },
+          {
+            "diameter_px": 1.476184359503321,
+            "integrated_flux": 0.000000763320904176378,
+            "reference_flux": 0.0000007637745254857555
+          },
+          {
+            "diameter_px": 1.4659536249096272,
+            "integrated_flux": 0.0000007528092184626082,
+            "reference_flux": 0.0000007532244923119005
+          },
+          {
+            "diameter_px": 1.4557937946915644,
+            "integrated_flux": 0.0000007425427772236956,
+            "reference_flux": 0.0000007428201869624956
+          },
+          {
+            "diameter_px": 1.4457043774444889,
+            "integrated_flux": 0.0000007323044403798055,
+            "reference_flux": 0.0000007325595964961149
+          },
+          {
+            "diameter_px": 1.4356848851694508,
+            "integrated_flux": 0.000000721989101086731,
+            "reference_flux": 0.0000007224407357761341
+          },
+          {
+            "diameter_px": 1.4257348332495885,
+            "integrated_flux": 0.0000007120946533034982,
+            "reference_flux": 0.0000007124616470866608
+          },
+          {
+            "diameter_px": 1.4158537404266918,
+            "integrated_flux": 0.0000007022589197944431,
+            "reference_flux": 0.0000007026203997537738
+          },
+          {
+            "diameter_px": 1.4060411287779218,
+            "integrated_flux": 0.0000006924743804860669,
+            "reference_flux": 0.0000006929150897719892
+          },
+          {
+            "diameter_px": 1.3962965236926979,
+            "integrated_flux": 0.0000006831017409963574,
+            "reference_flux": 0.0000006833438394358908
+          },
+          {
+            "diameter_px": 1.3866194538497387,
+            "integrated_flux": 0.0000006736234406010644,
+            "reference_flux": 0.000000673904796976844
+          },
+          {
+            "diameter_px": 1.3770094511942694,
+            "integrated_flux": 0.0000006644090435537888,
+            "reference_flux": 0.0000006645961362047347
+          },
+          {
+            "diameter_px": 1.3674660509153798,
+            "integrated_flux": 0.0000006552128867884728,
+            "reference_flux": 0.0000006554160561546483
+          },
+          {
+            "diameter_px": 1.3579887914235445,
+            "integrated_flux": 0.0000006461626415588415,
+            "reference_flux": 0.000000646362780738437
+          },
+          {
+            "diameter_px": 1.348577214328296,
+            "integrated_flux": 0.0000006372153325568756,
+            "reference_flux": 0.0000006374345584010935
+          },
+          {
+            "diameter_px": 1.3392308644160549,
+            "integrated_flux": 0.0000006284598890046056,
+            "reference_flux": 0.0000006286296617818771
+          },
+          {
+            "diameter_px": 1.3299492896281104,
+            "integrated_flux": 0.0000006197793836813384,
+            "reference_flux": 0.0000006199463873801154
+          },
+          {
+            "diameter_px": 1.3207320410387577,
+            "integrated_flux": 0.0000006112314415088503,
+            "reference_flux": 0.0000006113830552256264
+          },
+          {
+            "diameter_px": 1.311578672833582,
+            "integrated_flux": 0.0000006026875673910911,
+            "reference_flux": 0.00000060293800855369
+          },
+          {
+            "diameter_px": 1.3024887422878988,
+            "integrated_flux": 0.0000005944872041898998,
+            "reference_flux": 0.000000594609613484512
+          },
+          {
+            "diameter_px": 1.2934618097453368,
+            "integrated_flux": 0.0000005862905341655259,
+            "reference_flux": 0.0000005863962587071119
+          },
+          {
+            "diameter_px": 1.2844974385965762,
+            "integrated_flux": 0.000000578116318791219,
+            "reference_flux": 0.0000005782963551675828
+          },
+          {
+            "diameter_px": 1.2755951952582285,
+            "integrated_flux": 0.0000005701730173582315,
+            "reference_flux": 0.0000005703083357616496
+          },
+          {
+            "diameter_px": 1.266754649151868,
+            "integrated_flux": 0.0000005623402667855087,
+            "reference_flux": 0.0000005624306550314829
+          },
+          {
+            "diameter_px": 1.2579753726832015,
+            "integrated_flux": 0.0000005544966104775674,
+            "reference_flux": 0.000000554661788866692
+          },
+          {
+            "diameter_px": 1.2492569412213923,
+            "integrated_flux": 0.0000005468998398103364,
+            "reference_flux": 0.0000005470002342094567
+          },
+          {
+            "diameter_px": 1.240598933078516,
+            "integrated_flux": 0.0000005392579825254187,
+            "reference_flux": 0.000000539444508763722
+          },
+          {
+            "diameter_px": 1.2320009294891705,
+            "integrated_flux": 0.0000005318061062974097,
+            "reference_flux": 0.0000005319931507084225
+          },
+          {
+            "diameter_px": 1.2234625145902152,
+            "integrated_flux": 0.000000524468339788222,
+            "reference_flux": 0.0000005246447184146536
+          },
+          {
+            "diameter_px": 1.2149832754006622,
+            "integrated_flux": 0.0000005172509566807388,
+            "reference_flux": 0.0000005173977901667622
+          },
+          {
+            "diameter_px": 1.2065628018016983,
+            "integrated_flux": 0.000000510149499487031,
+            "reference_flux": 0.0000005102509638872827
+          },
+          {
+            "diameter_px": 1.1982006865168502,
+            "integrated_flux": 0.0000005029954811479695,
+            "reference_flux": 0.0000005032028568656736
+          },
+          {
+            "diameter_px": 1.1898965250922837,
+            "integrated_flux": 0.0000004960799656319407,
+            "reference_flux": 0.0000004962521054908026
+          },
+          {
+            "diameter_px": 1.1816499158772438,
+            "integrated_flux": 0.0000004892002160715972,
+            "reference_flux": 0.0000004893973649871259
+          },
+          {
+            "diameter_px": 1.1734604600046263,
+            "integrated_flux": 0.0000004824709868096531,
+            "reference_flux": 0.0000004826373091545129
+          },
+          {
+            "diameter_px": 1.1653277613716855,
+            "integrated_flux": 0.0000004757489196744883,
+            "reference_flux": 0.0000004759706301116605
+          },
+          {
+            "diameter_px": 1.1572514266208767,
+            "integrated_flux": 0.0000004692115333824644,
+            "reference_flux": 0.00000046939603804305864
+          },
+          {
+            "diameter_px": 1.14923106512083,
+            "integrated_flux": 0.00000046265564140086174,
+            "reference_flux": 0.0000004629122609494448
+          },
+          {
+            "diameter_px": 1.1412662889474563,
+            "integrated_flux": 0.00000045638823877768216,
+            "reference_flux": 0.00000045651804440170814
+          },
+          {
+            "diameter_px": 1.1333567128651842,
+            "integrated_flux": 0.0000004501115532684971,
+            "reference_flux": 0.0000004502121512981924
+          },
+          {
+            "diameter_px": 1.1255019543083287,
+            "integrated_flux": 0.00000044389895569920904,
+            "reference_flux": 0.00000044399336162535305
+          },
+          {
+            "diameter_px": 1.1177016333625858,
+            "integrated_flux": 0.00000043770421088585494,
+            "reference_flux": 0.00000043786047222171685
+          },
+          {
+            "diameter_px": 1.1099553727466571,
+            "integrated_flux": 0.00000043162859768178857,
+            "reference_flux": 0.0000004318122965451049
+          },
+          {
+            "diameter_px": 1.1022627977940025,
+            "integrated_flux": 0.0000004256140889384826,
+            "reference_flux": 0.0000004258476644430691
+          },
+          {
+            "diameter_px": 1.0946235364347185,
+            "integrated_flux": 0.0000004198232679093068,
+            "reference_flux": 0.00000041996542192650193
+          },
+          {
+            "diameter_px": 1.0870372191775421,
+            "integrated_flux": 0.0000004140345424682683,
+            "reference_flux": 0.0000004141644309463711
+          },
+          {
+            "diameter_px": 1.0795034790919786,
+            "integrated_flux": 0.00000040822427686257366,
+            "reference_flux": 0.0000004084435691735385
+          },
+          {
+            "diameter_px": 1.0720219517905545,
+            "integrated_flux": 0.00000040261014632252074,
+            "reference_flux": 0.0000004028017297816208
+          },
+          {
+            "diameter_px": 1.0645922754111943,
+            "integrated_flux": 0.0000003970627511714055,
+            "reference_flux": 0.0000003972378212328517
+          },
+          {
+            "diameter_px": 1.0572140905997165,
+            "integrated_flux": 0.00000039160550845759256,
+            "reference_flux": 0.00000039175076706689715
+          },
+          {
+            "diameter_px": 1.0498870404924536,
+            "integrated_flux": 0.00000038619256513032177,
+            "reference_flux": 0.00000038633950569259286
+          },
+          {
+            "diameter_px": 1.0426107706989902,
+            "integrated_flux": 0.00000038091233508278163,
+            "reference_flux": 0.0000003810029901825533
+          },
+          {
+            "diameter_px": 1.0353849292850241,
+            "integrated_flux": 0.0000003756578011927567,
+            "reference_flux": 0.00000037574018807062433
+          },
+          {
+            "diameter_px": 1.0282091667553428,
+            "integrated_flux": 0.0000003704247109329984,
+            "reference_flux": 0.00000037055008115212703
+          },
+          {
+            "diameter_px": 1.0210831360369197,
+            "integrated_flux": 0.00000036523249041352464,
+            "reference_flux": 0.0000003654316652868648
+          },
+          {
+            "diameter_px": 1.0140064924621257,
+            "integrated_flux": 0.0000003602516979085656,
+            "reference_flux": 0.00000036038395020484934
+          },
+          {
+            "diameter_px": 1.0069788937520614,
+            "integrated_flux": 0.00000035532596053102423,
+            "reference_flux": 0.0000003554059593147131
+          },
+          {
+            "diameter_px": 1,
+            "integrated_flux": 0.0000003504076053851801,
+            "reference_flux": 0.000000350496729514765
+          }
+        ],
+        "relative_step_max": 0.5658956305951393,
+        "zero_to_nonzero_steps": 0,
+        "relative_flux_error_max": 0.9650451867584636
+      }
+    ]
+  }
+}

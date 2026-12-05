@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "mode": "stability",
+  "eye": [
+    20479.5,
+    1584.5,
+    20486.5
+  ],
+  "warm_up_frames": 64,
+  "frames": 32,
+  "limit_steps": 1,
+  "stable_share": 0.999999518,
+  "max_deviation_steps": 1.058817147
+}

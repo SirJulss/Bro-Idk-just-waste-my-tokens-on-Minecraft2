@@ -229,10 +229,15 @@ fn item_fade_level(item: DrawItem, clock: u32) -> u32 {
     return fade_level_at(item.fade, item.reserved[0], clock);
 }
 
-// Whether the item keeps at least one dither threshold at the frame clock: items that keep
-// none are culled (docs/STREAMING.md §6.4).
-fn item_keeps_any(item: DrawItem, clock: u32) -> bool {
-    return fade_keeps_any(fade_is_parent(item.fade), item_fade_level(item, clock));
+// Zero object flags give full object coverage.
+fn object_fade_level(flags: u32) -> u32 {
+    return FADE_LEVELS - ((flags >> 8u) & 31u);
+}
+
+fn item_keeps_any(item: DrawItem, flags: u32, clock: u32) -> bool {
+    let object_level = object_fade_level(flags);
+    let item_level = item_fade_level(item, clock);
+    return object_level > 0u && select(item_level > 0u, item_level < object_level, fade_is_parent(item.fade));
 }
 
 // 1 for the cutout pipeline (cutout layer, and every item that is not full: a ramp or a static
@@ -241,8 +246,8 @@ fn item_class(item: DrawItem) -> u32 {
     return select(0u, 1u, item_layer(item) == LAYER_CUTOUT || !fade_is_full(item.fade));
 }
 
-fn item_segment(item: DrawItem) -> u32 {
-    return item_class(item) * LOD_LEVELS + item_level(item);
+fn item_segment(item: DrawItem, flags: u32) -> u32 {
+    return select(item_class(item), 1u, object_fade_level(flags) < FADE_LEVELS) * LOD_LEVELS + item_level(item);
 }
 
 // Quads of range slot `slot` (0-5 regular, 6-11 walls) from the item's count words.

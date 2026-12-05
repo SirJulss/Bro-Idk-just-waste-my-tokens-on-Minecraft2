@@ -1,4 +1,4 @@
-# Cubeplanet Engine – Architecture Contract (v5)
+# Cubeplanet Engine – Architecture Contract (v6)
 
 **Status:** binding for all work under `engine/`. Maintained by the lead session. Implement against this
 document; if something here is wrong, contradictory or impossible, **report it** (do not silently
@@ -6,8 +6,7 @@ deviate). v2 (2026-11-26) incorporates three independent contract reviews (wgpu 
 frame budget on the baseline GPU, data model) and the decisions taken while building E0; v3 adds the
 physics engine, specified in the companion document `PHYSIK.md`; v4 (2026-11-28) applies the
 amendments of the E3 contract `STREAMING.md` (its §12), which specifies streaming and LOD in detail;
-v5 (2026-11-28) replaces the player character (`PHYSIK.md` v4, Characters and items). §11 lists the
-changes.
+v5 (2026-11-28) replaces the player character (`PHYSIK.md` v4, Characters and items). v6 (2026-11-30) applies E4 day 0 (`UNIVERSUM.md` §§12–14). §11 records the decisions.
 
 The game design lives in `../../docs/SPIELPLAN.md` (German). The old prototype in `../../src` is a
 quarry for ideas and tested maths only; nothing in `engine/` may depend on it.
@@ -22,7 +21,7 @@ seamlessly from a single block up to the galaxy, at 60 fps with all effects on a
 
 1. **Everything has levels of detail** – geometry, simulation and storage. No cost may scale with
    total world size, only with what is visible or active.
-2. **No baked-in planet.** Bodies, systems, blocks and materials are data.
+2. **No baked-in planet.** Bodies, systems, blocks and materials are data. System files declare each body's generator and parameters, atmosphere and photometry, and the system's placement.
 3. **Headless, deterministic simulation.** The client is a view.
 4. **GPU-driven rendering.** The frame thread never waits for generation, meshing or disk.
 5. **Measurable from day one.** Benchmarks, per-pass GPU timings and golden images are engine features.
@@ -56,15 +55,17 @@ No hardware ray tracing and no mesh shaders on the baseline.
 | Space | Type | Meaning |
 |---|---|---|
 | Galaxy | `GalaxyPos { sector: [i64; 3], local: DVec3 }` | sectors of 2^40 m |
-| System | `DVec3` | inertial frame, origin at the system barycentre |
+| System | `DVec3` | inertial frame centred on the root star. Children do not pull their parents. Placement rotates system axes into galaxy axes |
+| Inertial(body) | `DVec3` | body-centred, with system axes, for conics, rails and trackers |
 | Body | `DVec3` / `IVec3` | body-fixed rotating frame, origin at the cube centre; voxel `(x,y,z)` spans `[x − o, x − o + 1)` m of the body frame (`o` = lattice offset, below); lattice = body + o |
 | Construct | `DVec3` / `IVec3` | local grid of a moving construct; pose relative to its parent frame |
 | Chunk | `LodKey { level: u8, pos: IVec3 }` | 32³ cells, cell size `2^level` m, min corner at `pos * (32 << level)` voxels |
-| Render | `Vec3` | origin near the camera, axes of the camera's reference frame |
+| Render | `Vec3` | origin near the camera, axes of the displayed view's frame (environment body, telescope target, map focus or system). Frame changes rebase previous camera and object poses without a cut |
 
 - `GridId { Body(BodyId), Construct(EntityId) }` names a voxel grid. `ChunkKey { grid: GridId, lod:
   LodKey }`, `CellAddress { grid: GridId, cell: IVec3 }`. `FrameId { System(SystemId), Body(BodyId),
   Construct(EntityId) }`.
+- Outside all planetary SOIs the scene is `FrameId::System(id)`, including the root star. E4 loads one system. Later systems receive disjoint body-id bases. Saves use body keys or indices into their key-sorted body table.
 - Right-handed everywhere. There is no global "up": up is the local direction of `-gravity`.
 - `CHUNK_BITS = 5`, `CHUNK_SIZE = 32`, `CHUNK_VOLUME = 32768`, `MAX_LOD_LEVEL = 20`,
   `VOXEL_LIMIT = 2^30`: valid keys lie entirely inside `[-2^30, 2^30)` voxels on every axis.
@@ -155,6 +156,8 @@ Apply to `cp-core`, `cp-voxel`, `cp-worldgen`, `cp-universe`, `cp-physics`, `cp-
 6. Generator output for a given `(GeneratorIdentity, LodKey)` is identical on every machine.
    Macro maps are baked artefacts identified by their hash (§6).
 
+7. For fixed content and input state (including the current SOI scene), simulation ephemeris, conic and SOI queries are pure functions of the tick. Fractional time is for rendering only.
+
 Rendering and the client may be non-deterministic.
 
 ### 2.6 Errors, logging, profiling
@@ -196,7 +199,7 @@ engine/
 | `cp-voxel` | chunk storage, edit overrides, LOD pyramid, `BaseSource` trait, snapshots, queries | core |
 | `cp-mesh` | binary greedy meshing of padded chunks → packed quads | core, voxel |
 | `cp-worldgen` | `BaseSource` implementations: test generators (E1), Terrain 2.0 (E6) | core, voxel, jobs |
-| `cp-universe` | bodies, orbits, rotation, gravity potential, atmosphere, SOI table, Kepler conics, star catalogue | core |
+| `cp-universe` | bodies, orbits, rotation, gravity potential, atmosphere, SOI table, Kepler conics, star catalogue, reference frames and state conversion, galaxy placement, photometry, eclipses, insolation, `UniverseView` | core |
 | `cp-physics` | rigid bodies of voxel grids, collision, contact and joint solver, prescribed motion, forces, characters and items, stages, physics save section (`PHYSIK.md`) | core, voxel, universe, jobs |
 | `cp-stream` | LOD selection, render and simulation residency, streaming scheduler, mesh caches, upload budgets | core, voxel, mesh, jobs, save (worldgen as a dev-dependency only) |
 | `cp-render` | wgpu renderer, frame graph, all shaders | core |
@@ -331,6 +334,7 @@ pub struct BlockTables {                     // indexed by BlockStateId, immutab
   through `Registry::set_material_colors`).
 - `rotated(state, o)`: the state whose orientation is `o ∘ orientation(state)` projected onto the
   block's orientation kind (`up6` drops the turn, `axis3` keeps the axis, `none` is unchanged).
+- System files carry generator parameters, atmospheres, photometry and placement (`UNIVERSUM.md` §3.9). The resolved generator configuration and palettes enter `GeneratorIdentity.macro_hash`.
 - Block defs may carry an `[ext.<namespace>]` table that the engine stores without interpreting it.
 - **Character definitions** (v5): `player.toml` and one file per animal species with the same keys
   (`PHYSIK.md`, Characters and items) load into `CharacterDef`s, a plain `cp_core` type that
@@ -519,9 +523,23 @@ coarse cell, differing-cell fraction below a pinned threshold.
   mask change is an item rebuild, never a re-upload; their mask follows the exact rule of
   `STREAMING.md` §5.3 (a face is on iff the chunk has wall quads there and a coexisting non-opaque
   node of another level borders it). The static E2 scenes upload only the walls of their mask.
-- **G-buffer:** albedo `Rgba8UnormSrgb`, normal + roughness `Rgb10a2Unorm` (octahedral), material
-  `Rgba8Unorm` (incl. emissive strength), depth `Depth32Float`. Only moving objects write velocity
-  (`Rg16Float`); static motion is reconstructed from depth.
+- **G-buffer.** Albedo `Rgba8UnormSrgb` stores sRGB colour and E3's linear fade byte in A
+  (0 empty, 255 full, 1 + level child, 18 + level parent, levels 0–16). Shadow and obscurance
+  marches use that byte to reject samples of the opposite fading role. Normal `Rgb10a2Unorm`
+  stores octahedral XY, roughness and the two terrain/wall bits. Material `Rgba8Unorm` stores
+  metallic, encoded emissive, translucency/light slot and sky openness (0 for a foliage interior).
+  In B, bits 7–4 hold class `c` (0 other, 9 grass, 15 foliage), bits 3–0 hold `c ^ slot`.
+  Recover the UNORM byte with `b = u32(round(material.b * 255.0))`. Decode `c = b >> 4u`,
+  `slot = (b & 15u) ^ c` and translucency `f32(c * 17u) / 255.0`.
+  Slot 0 reproduces E3 exactly (L10 in `UNIVERSUM.md`). Depth is reversed `Depth32Float`.
+  H-F4 adds `Rg16Float` velocity for moving objects (should in E4, required by P2).
+- **E4 object flags.** Bits 0–3 select the light slot, bit 4 requests velocity, bits 8–12 store
+  16 minus the object fade level, bits 16–19 select the ground-map set. Reserved bits are zero.
+  The object fade intersects each item's threshold mask. Set 0 uses the frame's default maps.
+- **E4 frame extras.** `rebase` transforms the previous camera and object poses together.
+  `FrameExtras` records `after_lighting` into HDR, `sky_layer` after TAA, then `overlay_3d`
+  after composite and bounds. Active HDR alpha carries transmittance T, resolved by TAA.
+  History RGB is rescaled by the current/previous pre-exposure ratio (`UNIVERSUM.md` §§6.1–6.7).
 - **Pixel-art sampling:** one sampler, linear mag/min/mip, `Repeat`, anisotropy from the tier; the
   fragment shader snaps UVs to texel centres with an analytic one-pixel edge ramp and samples with
   `textureSampleGrad` using the gradients of the unsnapped UV.
@@ -564,6 +582,8 @@ schema 2 with paced 60 Hz frames (`--route`, `--throughput`, `--check`, `--accep
 --scene cube` settles a camera or replays a route deterministically; `cpe probe holes|pop|silhouette`
 measures cracks and silhouette steps.
 
+E4 adds `cpe universe run|shot|bench|probe` for the multi-body scene (`UNIVERSUM.md` §8).
+
 ---
 
 ## 6. Later crates *(interface level)*
@@ -590,6 +610,12 @@ measures cracks and silhouette steps.
 - **`cp-universe`** – `SystemDef`/`BodyDef` (edge, `root_level`, `grid_offset`, sea level, generator)
   from TOML; analytic ephemeris `body_frame(body, t)`; gravity potential blending cube → sphere
   (port of the prototype's `src/physics/mod.rs`); procedural star catalogue in galaxy coordinates.
+  E4 (`UNIVERSUM.md` §§3–4) adds the hybrid all-eccentricity `Conic` with analytic tick-exact radius
+  crossings and 64-byte encoding. `SoiTable` owns scenes, the 0.5 % margin, events, rails eligibility
+  and hand-over. The gravity level defines altitude and atmosphere density, with every air top inside
+  r_K. Photometry uses one distance scale per system and analytic eclipses. Placement connects the
+  frames to the catalogue. `TickUniverse` implements `UniverseView`. Optional body data includes
+  generator parameters. Canonical hashes and a key-sorted body table identify persistent state.
 - **`cp-stream`** (E3; binding specification in `STREAMING.md`) – two independent residency sets
   over any number of grids: **render** (`Streamer`: LOD selection and the chunks the renderer
   holds) and **simulation** (`SimResidency`: level-0 boxes around registered anchors: players,
@@ -650,21 +676,22 @@ measures cracks and silhouette steps.
   the same rule through exact stages; its single recorded exception is `Frozen` (undriven bodies
   outside every player bubble). Required tests: conservation across LOD changes, equality of full
   and skipping runs at sync points.
+- **`cp-app`** runs the E4 universe scene interactively or headlessly through `cpe universe run|shot|bench|probe` (§5.4).
 - **`cp-net`** (co-op milestone, after the first playable loop) – server-authoritative co-op: the
   host's cp-sim is the truth (dedicated server possible later). Clients send tick-stamped commands and
   receive what is near them (interest management per grid and distance): entity snapshots and deltas,
   voxel edits as edit receipts carrying override payloads, events. Generated terrain is never sent:
   clients regenerate the base deterministically (§2.5) and receive only overrides and stamps. Each
   client predicts its own player body and the construct it pilots and reconciles with the server. Joining requires the same
-  content hash and the same GeneratorIdentity per body. Lockstep is not used (floating-point physics
+  content hash, per-body `GeneratorIdentity`, and universe identity (catalogue version and seed, system keys and canonical hashes). Lockstep is not used (floating-point physics
   across CPUs, late joining into large worlds). Until cp-net exists, cp-app connects its client to an
   in-process server through the same command/receipt interface.
 - **`cp-save`** – a save is a directory of immutable generation-numbered files plus `manifest.toml`
   (every live file with length and hash, format version, tick, GeneratorIdentity per body, content
-  hash). Commit = write new files, fsync, atomically replace the manifest. Region files are
+  hash). The save stores the same universe identity as the join and the key-sorted body table. The ephemeris and catalogue are derived. Commit = write new files, fsync, atomically replace the manifest. Region files are
   append-only chunk logs with an index footer; one string palette per file; unknown keys load as
   `cubeplanet:missing` and keep their original key. Stored per grid: level-0 overrides, pyramid
-  levels (rebuildable), stamps. Named sections let cp-sim and cp-universe serialise themselves into
+  levels (rebuildable), stamps. Named sections carry simulation and physics state in
   the same commit. Mapped files are never truncated or replaced in place. Also provides the generic
   pack store used by the mesh cache (E3, `STREAMING.md` §7.9): records (key ≤ 64 B compared
   verbatim, value ≤ 4 MiB, FNV-1a per record) appended to pack files of 64 MiB that a sealed index
@@ -698,6 +725,10 @@ Sum 12.0 ms + 2.0 ms named reserve (UI, particles, debug, unlisted passes) + 2.6
 submit 2.0, rest 0.7). **Governors** driven by measured pass times, in this order: shadow range,
 LOD bias (τ × 1.0–1.5, also lowers cascade rates), render scale 70–100 % per axis with TAA upscaling.
 
+E4 charges `sky_layer` (≤ 0.25 ms, ≤ 0.6 ms with the map's galaxy march) and `overlay_3d`
+(≤ 0.10 ms) to the 2.0 ms reserve. Universe lighting adds ≤ 0.20 ms within lighting
+(≤ 0.35 ms on eclipse frames per `UNIVERSUM.md` §6.8). Universe frame-thread work uses ≤ 0.5 ms of the 0.7 ms rest.
+
 Formats: HDR scene colour and TAA history `Rgba16Float`; `Rg11b10Ufloat` only for attachment-only
 intermediates without alpha (bloom, half-resolution reflections). Light clipmap `Rgba8Unorm` (the
 only 8-bit format guaranteed writable from compute); noise volumes generated on the CPU and uploaded;
@@ -717,12 +748,13 @@ rest ≤ 250 MB.
 |---|---|
 | 0–300 m | exact blocks, full textures, light clipmap, detail vegetation |
 | to the horizon | levels 1 … root_level of the same octree (far cells are at most 6 px, at most 4 px on silhouette and skyline nodes); generated far surfaces tinted from macro maps, authored quads keep their material colour |
-| another body in the sky | its own octree, coarsest levels only (at least 16 cells across), own atmosphere, phases, eclipses |
-| body below 2 px | emissive point with correct brightness |
-| other stars | points from the star catalogue at their real positions |
+| another body in the sky | own octree down to 4 px edge size, complementary geometry and point weights from 4 to 2 px. Own sun direction, irradiance, eclipse visibility, planetshine and haze, then camera atmosphere |
+| body below 2 px | point with the Lambertian-cube flux of its measured per-face albedo |
+| system star | Sonne is an emissive cube with half-edge `radius_m` and the star's rotation. The post-TAA sky layer resolves its silhouette down to 1.5 px, then draws an equal-flux splat. Irradiance follows luminosity and distance at every orientation (UNIVERSUM §3.7, §6.4, L11). |
+| other stars | energy-conserving splats after TAA within 50 pc, Milky-Way panorama and galaxy volume beyond |
 
 Each body selects LOD by projected cell size, limited by core occlusion and the governor. A map
-camera zooms without a cut from block to planet, system and galaxy. Structures stay visible at a
+camera dollies logarithmically at the eye's FOV from block to planet, system and galaxy, rebasing without a cut. A full-screen telescope uses a Frustum view with its own focal length and instrument LOD focal cap. Structures stay visible at a
 distance conservatively (slightly inflated), not exactly. Far shadows do not include player
 buildings until a ray-traced tier exists.
 
@@ -735,7 +767,7 @@ buildings until a ray-traced tier exists.
 | P1 | physics core, headless, after E1 and in parallel with E2–E7 (`PHYSIK.md`): step 0 physics-facing cp-voxel API, `cp-physics`, `BlockPhysics` tables, gravity potential port, exact mass, collision caches, broad- and narrowphase, CCD, TGS-Soft, islands, sleep, free flight, passengers, determinism harness, `cpe physics-lab`, `cpe bench-physics` | physics tests 1–10; budgets B3, B4, B5; gate after two weeks: tests 1, 2, 4, 5 and B3 pass, otherwise the narrowphase switches to per-cell feature SAT under the same admissibility rule |
 | E2 | renderer core: GPU-driven voxel pipeline (paths A and B), G-buffer, simple sun/sky lighting, debug views, timings, `cpe run/shot/bench` | test world of ≥ 4,000 chunks; headless PNG; identical images via path A, path B and direct draws; calibration bench: G-buffer ≤ 2.0 ms at 1.0 M visible triangles, cull ≤ 0.1 ms, ns per indirect draw reported |
 | E3 | streaming + LOD (`STREAMING.md`) | gates A1–A20 (below the table) |
-| E4 | universe | see moon and planets from the surface, fly there without loading; zoom to galaxy; `Conic`, SOI table, atmosphere density and r_K tested |
+| E4 | universe | gates U1–U26 in `UNIVERSUM.md` §9, with the lead decisions in §14 |
 | E5 | light + atmosphere | golden images noon/dusk/night/cave/orbit; passes within §7 |
 | E6 | terrain 2.0 | repetition test and landmark spacing test pass |
 | E7 | clouds, water, volumetrics, reflections, fluid channel | golden images coast/waterfall/storm sky/planet from orbit |
@@ -894,3 +926,13 @@ VRAM < 3 GB.
   measured at contact; an absolute look that carries its frame; `CharacterDef`s in the registry and
   the content hash; all numbers in `player.toml` (`PHYSIK.md` v4). Porting `src/physics/player.rs`
   is dropped.
+- v6 2026-11-30 E4 Universe. The binding rationale and rejected alternatives are in `UNIVERSUM.md` §13.
+  - D1–D8: image-first design, post-TAA sky, integrated Gaussian splats, light slots (L10),
+    continuous own-body horizon, analytic eclipses, level-shaped atmosphere and a common altitude.
+  - D9–D16: system distance scale, one displayed view, subject-frame rebase, eye-FOV map dolly,
+    Lambert planetshine, hybrid conics, hysteretic SOIs and the continuous flight speed law.
+  - D17–D24: generator parameters as data, root-only far grids, mesh-measured albedo, far-eye
+    quantisation, secondary Primary bias, galactic tilt, universe subcommand and one hook batch.
+  - D25–D34: side-table schema, frame helpers in cp-universe, headless insolation and sky objects,
+    canonical hashes and body tables, disjoint future id bases, catalogue v1, rescaled pre-exposure,
+    telescope LOD cap, transfer gate and lazy rails poses for P4.

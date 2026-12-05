@@ -506,18 +506,17 @@ impl<M: Clone + Send + 'static> Core<M> {
         let (p, kind) = (family.parent, family.kind);
         let members = self.members(f);
         let mut missing = 0_u32;
-        let own: &[u32] = match kind {
-            FamilyKind::Split => &members[1..],
-            FamilyKind::Merge => &members[..1],
+        let (incoming, outgoing) = match kind {
+            FamilyKind::Split => (&members[1..], &members[..1]),
+            FamilyKind::Merge => (&members[..1], &members[1..]),
         };
-        let own: Vec<u32> = own.iter().copied().filter(|&m| m != NONE).collect();
-        if kind == FamilyKind::Split && own.len() != 8 {
+        if members[1..].contains(&NONE) {
             return false;
         }
         let mut inserts: Vec<u32> = Vec::new();
         let mut growth = 0_u32;
         let g = usize::from(self.tree.node(p).grid);
-        for &m in &own {
+        for &m in incoming {
             self.tree.node_mut(m).last_used = self.frame;
             self.fetch_cached(m, produce);
             if !self.tree.node(m).is_current() {
@@ -528,7 +527,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                 continue;
             }
             let node = self.tree.node(m);
-            let needs = node.is_meshed() || (node.is_dormant() && !self.mask_rule(m, f).is_empty());
+            let needs = self.needs_mesh_during_ramp(m, f);
             if needs && self.in_primary_frustum(g, node.key) {
                 // Hidden or not inserted yet: drawn once the ramp starts.
                 growth += 1;
@@ -537,24 +536,21 @@ impl<M: Clone + Send + 'static> Core<M> {
                 missing += 1;
             }
         }
-        // The children of a merge are cut leaves: each must be built, and resident if it is
-        // meshed, before the ramp starts (§7.6: "all its children are drawn Full leaves or
-        // void"). On a grid that still bootstraps a child may be unknown or uploading; a ramp
-        // that started then showed a fading member that was not resident. A child that waits
-        // for an edit group is the group's business (the merge may be what makes its room).
-        if kind == FamilyKind::Merge {
-            for &c in &members[1..] {
-                if c == NONE || self.tree.node(c).group != 0 {
-                    continue;
-                }
-                self.tree.node_mut(c).last_used = self.frame;
-                let node = self.tree.node(c);
-                if !node.is_current() {
-                    missing += 1;
-                    self.want(c);
-                } else if node.is_meshed() && !(node.sink.is_some() && node.resident) {
-                    missing += 1;
-                }
+        // The outgoing cut owns thresholds during the ramp too. A bootstrap leaf may still
+        // be uploading, including a walls-only leaf with a non-empty mask (§5.4, §7.6).
+        for &m in outgoing {
+            self.tree.node_mut(m).last_used = self.frame;
+            let node = self.tree.node(m);
+            // An edit group retains the displayed revision until its atomic swap. A merge
+            // may have to free room for that group.
+            if !node.is_current() && node.group == 0 {
+                missing += 1;
+                self.want(m);
+            } else if (!node.resident || node.removing)
+                && self.needs_mesh_during_ramp(m, f)
+                && !self.hold(m, &mut inserts, produce)
+            {
+                missing += 1;
             }
         }
         // Walls-only display-set members around the family whose mask turns on; only worth
@@ -594,6 +590,11 @@ impl<M: Clone + Send + 'static> Core<M> {
         missing == 0
     }
 
+    fn needs_mesh_during_ramp(&self, n: u32, f: u32) -> bool {
+        let node = self.tree.node(n);
+        node.is_meshed() || (node.is_dormant() && !self.mask_rule(n, f).is_empty())
+    }
+
     /// Wants node `m` held and resident: true when it is. Pushes it to `inserts` when its mesh
     /// is held, flags a build otherwise.
     pub(crate) fn hold(
@@ -606,11 +607,12 @@ impl<M: Clone + Send + 'static> Core<M> {
         self.tree.node_mut(m).keep_frame = frame;
         self.tree.node_mut(m).last_used = frame;
         if self.tree.node(m).sink.is_none() {
-            self.fetch_cached(m, produce);
+            // A cut leaf keeps its summary while an evicted wall mesh is rebuilt.
+            self.fetch_cached_with(m, produce, !self.role(m, NONE).is_in());
         }
         let node = self.tree.node(m);
         match (node.sink, node.resident) {
-            (Some(_), resident) => resident,
+            (Some(_), resident) => resident && !node.removing,
             (None, _) => {
                 if matches!(node.content, Content::Held { .. }) && node.is_current() {
                     inserts.push(m);

@@ -159,6 +159,11 @@ pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("common/noise.wgsl"),
     wgsl_file!("common/octahedral.wgsl"),
     wgsl_file!("overlay.wgsl"),
+    wgsl_file!("sky/solar_face.wgsl"),
+    wgsl_file!("universe/body_shape.wgsl"),
+    wgsl_file!("universe/eclipse.wgsl"),
+    wgsl_file!("universe/ground.wgsl"),
+    wgsl_file!("universe/light.wgsl"),
     wgsl_file!("voxel/bounds.wgsl"),
     wgsl_file!("voxel/common.wgsl"),
     wgsl_file!("voxel/composite.wgsl"),
@@ -185,6 +190,36 @@ impl ShaderLibrary {
     /// The crate's own library, [`BUILTIN_FILES`].
     pub const fn builtin() -> Self {
         Self::new(BUILTIN_FILES)
+    }
+
+    /// Fixed E2/E3 scenes use the same material shaders but bind no per-body tables.
+    pub(crate) fn legacy_voxel() -> Self {
+        const GROUND: &str = r#"
+fn ground_address(t: texture_2d_array<f32>, face: u32, flags: u32, chart: vec2f, uv: vec2f) -> vec3f {
+    return vec3f(uv, f32(face));
+}
+"#;
+        static LEGACY_LIGHT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            include_str!("wgsl/universe/light.wgsl").replace(
+                "@group(0) @binding(5) var<uniform> universe:",
+                "var<private> universe:",
+            )
+        });
+        static FILES: std::sync::LazyLock<Vec<ShaderFile>> = std::sync::LazyLock::new(|| {
+            BUILTIN_FILES
+                .iter()
+                .copied()
+                .map(|mut file| {
+                    file.source = match file.path {
+                        "universe/ground.wgsl" => GROUND,
+                        "universe/light.wgsl" => &LEGACY_LIGHT,
+                        _ => file.source,
+                    };
+                    file
+                })
+                .collect()
+        });
+        Self::new(&FILES)
     }
 
     /// Every file of the library.
@@ -339,22 +374,30 @@ mod tests {
 
     #[test]
     fn every_shader_validates_on_the_baseline_and_on_a_full_desktop_device() {
-        let library = ShaderLibrary::builtin();
         let full = full_desktop_target();
         // The engine's whitelist is a strict superset of nothing: the full target must differ.
         assert_ne!(full.features, wgpu::Features::empty());
         assert_eq!(full.max_bind_groups, 8);
-        for file in library.files() {
-            let baseline = ShaderTarget::baseline().with_features(file.required_features);
-            for (name, target) in [("baseline", baseline), ("full desktop", full)] {
-                if let Err(error) = library.validate(file.path, &target) {
-                    let detail = match &error {
-                        ShaderError::Parse(failure) | ShaderError::Validation(failure) => {
-                            failure.diagnostic.clone()
-                        }
-                        _ => String::new(),
-                    };
-                    panic!("{} on the {name} target: {error}\n{detail}", file.path);
+        // The E2/E3 renderer (`VoxelRenderer::new_legacy`) compiles its own library.
+        for (library_name, library) in [
+            ("builtin", ShaderLibrary::builtin()),
+            ("legacy voxel", ShaderLibrary::legacy_voxel()),
+        ] {
+            for file in library.files() {
+                let baseline = ShaderTarget::baseline().with_features(file.required_features);
+                for (name, target) in [("baseline", baseline), ("full desktop", full)] {
+                    if let Err(error) = library.validate(file.path, &target) {
+                        let detail = match &error {
+                            ShaderError::Parse(failure) | ShaderError::Validation(failure) => {
+                                failure.diagnostic.clone()
+                            }
+                            _ => String::new(),
+                        };
+                        panic!(
+                            "{library_name} {} on the {name} target: {error}\n{detail}",
+                            file.path
+                        );
+                    }
                 }
             }
         }

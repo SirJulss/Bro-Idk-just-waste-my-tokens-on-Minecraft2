@@ -138,6 +138,8 @@ pub(crate) struct ViewParams {
     pub frustum: Option<Frustum>,
     /// The widened frustum of a Frustum view: demand only inside it.
     pub demand: Option<Frustum>,
+    /// Maximum distance to a box at which this view contributes detail, if bounded.
+    pub detail_radius: Option<f64>,
     /// Eye-side faces of the grid's cube (bit `Face::index`), 0 without a cube frame.
     pub eye_side: u8,
     /// Eye altitude above the cube's reference surface (`‖e − c‖∞ − R`), +∞ without a cube.
@@ -204,6 +206,11 @@ impl ViewParams {
             weight: desc.priority_weight,
             frustum,
             demand,
+            detail_radius: if desc.kind == ViewKind::Omni {
+                config.omni_detail_radius_m
+            } else {
+                None
+            },
             eye_side,
             altitude,
         }

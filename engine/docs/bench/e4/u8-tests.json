@@ -1,0 +1,11 @@
+[
+  {
+    "command": "cargo test --offline -p cp-render --release --test universe_sky -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 12,
+    "status": "pass",
+    "output": [
+      "test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.39s"
+    ]
+  }
+]

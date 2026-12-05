@@ -16,6 +16,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use cp_core::face::Face;
+use cp_core::frames::RelativeTransform;
 use cp_core::math::{IAabb, IVec3};
 use cp_core::quad::{PackedQuad, QuadError};
 use thiserror::Error;
@@ -369,6 +370,14 @@ pub struct FlushCost {
 /// also drops a replacement queued earlier for the chunk.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum VoxelError {
+    /// An object flag field was outside its documented range.
+    #[error("invalid object {field}: {value}")]
+    InvalidObjectField {
+        /// Name of the field.
+        field: &'static str,
+        /// Rejected value.
+        value: u8,
+    },
     /// The object id does not name a live object.
     #[error("object {object} does not exist")]
     UnknownObject {
@@ -519,6 +528,8 @@ pub enum VoxelError {
 /// [`VoxelRenderer`](super::VoxelRenderer), which binds the buffers once.
 #[derive(Debug)]
 pub struct VoxelScene {
+    /// H-F2 enables the stored light slots when a universe lighting table is bound.
+    pub(super) universe_lighting: bool,
     state: SceneState,
     pool: wgpu::Buffer,
     items: wgpu::Buffer,
@@ -566,6 +577,7 @@ impl VoxelScene {
             items,
             objects,
             objects_cpu: Vec::new(),
+            universe_lighting: false,
             upload_budget,
             writes: Vec::new(),
             cost: FlushCost::default(),
@@ -606,6 +618,36 @@ impl VoxelScene {
     /// [`VoxelError::UnknownObject`].
     pub fn object(&self, id: ObjectId) -> Result<ObjectDesc, VoxelError> {
         Ok(self.state.object(id)?.desc)
+    }
+
+    /// Selects a universe light slot (0–15). Inactive lighting uses slot zero.
+    pub fn set_object_light(&mut self, object: ObjectId, slot: u8) -> Result<(), VoxelError> {
+        self.state.set_object_light(object, slot)
+    }
+
+    /// Keeps the first `level` of the 16 Bayer thresholds, intersected with each item's fade.
+    pub fn set_object_fade(&mut self, object: ObjectId, level: u8) -> Result<(), VoxelError> {
+        self.state.set_object_fade(object, level)
+    }
+
+    /// Marks a grid whose previous pose must contribute to temporal reprojection.
+    pub fn set_object_moving(&mut self, object: ObjectId, moving: bool) -> Result<(), VoxelError> {
+        let entry = self.state.object_mut(object)?;
+        entry.flags = (entry.flags & !(1 << 4)) | (u32::from(moving) << 4);
+        Ok(())
+    }
+
+    /// Selects the grid's set of six face ground maps (0–15). Set zero is the frame default.
+    pub fn set_object_ground_maps(&mut self, object: ObjectId, set: u8) -> Result<(), VoxelError> {
+        let entry = self.state.object_mut(object)?;
+        if set >= 16 {
+            return Err(VoxelError::InvalidObjectField {
+                field: "ground map set",
+                value: set,
+            });
+        }
+        entry.flags = (entry.flags & !(15 << 16)) | (u32::from(set) << 16);
+        Ok(())
     }
 
     /// Sets the lattice centre `o` of a grid (level-0 voxels, the same on every axis; a body's
@@ -870,6 +912,11 @@ impl VoxelScene {
         for slot in self.state.object_slots() {
             self.objects_cpu.push(match slot {
                 Some(entry) => GpuObject {
+                    flags: if self.universe_lighting {
+                        entry.flags
+                    } else {
+                        entry.flags & !15
+                    },
                     // The bits of the i32 (docs/STREAMING.md §6.2).
                     reserved: entry.lattice_centre as u32,
                     ..compose_object(
@@ -887,6 +934,10 @@ impl VoxelScene {
             gpu.queue
                 .write_buffer(&self.objects, 0, bytemuck::cast_slice(&self.objects_cpu));
         }
+    }
+
+    pub(super) fn rebase_previous_poses(&mut self, change: &RelativeTransform) {
+        self.state.rebase_previous_poses(change);
     }
 
     /// Makes the current object poses the previous ones.

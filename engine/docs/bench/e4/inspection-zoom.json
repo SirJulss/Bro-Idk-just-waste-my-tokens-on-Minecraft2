@@ -1,0 +1,256 @@
+{
+  "catalogue": [
+    {
+      "distance_pc": 1000,
+      "marker_count": 1,
+      "submitted_error_px": 0,
+      "projection_error_px": 0.013706630091679491
+    },
+    {
+      "distance_pc": 30000,
+      "marker_count": 1,
+      "submitted_error_px": 0,
+      "projection_error_px": 0.01881927187167065
+    }
+  ],
+  "nonfinite_pixels": 0,
+  "distance_min_m": 2,
+  "distance_max_m": 1999999999999996600000,
+  "distance_end_m": 2,
+  "max_changed_share": 0.2504451195987654,
+  "over_limit_share": 0.33940015380671623,
+  "distance_bins": [
+    {
+      "from_m": 2,
+      "frames": 172,
+      "over_limit": 170,
+      "max_changed_share": 0.2504451195987654
+    },
+    {
+      "from_m": 20,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.06719810956790123
+    },
+    {
+      "from_m": 200,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.0517578125
+    },
+    {
+      "from_m": 2000,
+      "frames": 170,
+      "over_limit": 170,
+      "max_changed_share": 0.13556037808641974
+    },
+    {
+      "from_m": 20000,
+      "frames": 172,
+      "over_limit": 166,
+      "max_changed_share": 0.13175009645061728
+    },
+    {
+      "from_m": 200000,
+      "frames": 172,
+      "over_limit": 22,
+      "max_changed_share": 0.01236400462962963
+    },
+    {
+      "from_m": 2000000,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.02427420910493827
+    },
+    {
+      "from_m": 20000000,
+      "frames": 170,
+      "over_limit": 81,
+      "max_changed_share": 0.024107349537037037
+    },
+    {
+      "from_m": 200000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0022940779320987656
+    },
+    {
+      "from_m": 2000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.00014515817901234569
+    },
+    {
+      "from_m": 20000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.0001470871913580247
+    },
+    {
+      "from_m": 200000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0001461226851851852
+    },
+    {
+      "from_m": 2000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0002406442901234568
+    },
+    {
+      "from_m": 20000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0001480516975308642
+    },
+    {
+      "from_m": 200000000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.0002425733024691358
+    },
+    {
+      "from_m": 2000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0002888695987654321
+    },
+    {
+      "from_m": 20000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.006205150462962963
+    },
+    {
+      "from_m": 200000000000000000,
+      "frames": 170,
+      "over_limit": 110,
+      "max_changed_share": 0.019185956790123457
+    },
+    {
+      "from_m": 2000000000000000000,
+      "frames": 172,
+      "over_limit": 89,
+      "max_changed_share": 0.02240596064814815
+    },
+    {
+      "from_m": 20000000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.00016493055555555556
+    },
+    {
+      "from_m": 200000000000000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.00030574845679012347
+    },
+    {
+      "from_m": 2000000000000000000000,
+      "frames": 301,
+      "over_limit": 0,
+      "max_changed_share": 0.00020736882716049384
+    }
+  ],
+  "checkpoints": [
+    {
+      "distance_m": 2,
+      "drawn_grids": 5,
+      "points": 4,
+      "stars": 4527,
+      "markers": 0,
+      "lines": 14,
+      "label_instances": 6,
+      "volume_weight": 0,
+      "representation_present": true,
+      "orbit_samples": 755,
+      "orbit_error_px": 0.01188539268603294,
+      "frame": 0
+    },
+    {
+      "distance_m": 19999999.99999994,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 5440,
+      "markers": 8,
+      "lines": 15,
+      "label_instances": 45,
+      "volume_weight": 0,
+      "representation_present": true,
+      "orbit_samples": 7943,
+      "orbit_error_px": 0.09151050116074858,
+      "frame": 600
+    },
+    {
+      "distance_m": 19923394250.29881,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 5440,
+      "markers": 8,
+      "lines": 1,
+      "label_instances": 20,
+      "volume_weight": 0,
+      "representation_present": true,
+      "orbit_samples": 0,
+      "orbit_error_px": null,
+      "frame": 857
+    },
+    {
+      "distance_m": 19847081922642.04,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 5441,
+      "markers": 1,
+      "lines": 0,
+      "label_instances": 29,
+      "volume_weight": 0,
+      "representation_present": true,
+      "orbit_samples": 0,
+      "orbit_error_px": null,
+      "frame": 1114
+    },
+    {
+      "distance_m": 31214999261842130,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 15249,
+      "markers": 1,
+      "lines": 0,
+      "label_instances": 32,
+      "volume_weight": 0,
+      "representation_present": true,
+      "orbit_samples": 0,
+      "orbit_error_px": null,
+      "frame": 1388
+    },
+    {
+      "distance_m": 3085768412000816600,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 75334,
+      "markers": 1,
+      "lines": 0,
+      "label_instances": 20,
+      "volume_weight": 0.16680623590946198,
+      "representation_present": true,
+      "orbit_samples": 0,
+      "orbit_error_px": null,
+      "frame": 1559
+    },
+    {
+      "distance_m": 917691401118593600000,
+      "drawn_grids": 5,
+      "points": 8,
+      "stars": 0,
+      "markers": 1,
+      "lines": 0,
+      "label_instances": 21,
+      "volume_weight": 1,
+      "representation_present": true,
+      "orbit_samples": 0,
+      "orbit_error_px": null,
+      "frame": 1771
+    }
+  ]
+}

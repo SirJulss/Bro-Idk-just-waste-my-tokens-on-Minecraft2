@@ -1,0 +1,655 @@
+use super::{Json, Records};
+use std::collections::BTreeMap;
+const CONTRACT: &str = include_str!("../../../../../../docs/UNIVERSUM.md");
+mod legacy;
+
+#[derive(Default)]
+struct Gate {
+    checks: Vec<Json>,
+    /// Values reported for the lead next to the gate; they never change its status.
+    diagnostics: Vec<Json>,
+    failed: bool,
+    missing: bool,
+}
+impl Gate {
+    fn diagnostic(&mut self, label: &str, j: &Json, path: &str, note: &str) {
+        self.diagnostics.push(
+            Json::object()
+                .with("metric", format!("{label}.{path}"))
+                .with("value", j.at(path).cloned().unwrap_or(Json::Null))
+                .with("note", note),
+        );
+    }
+    fn check(&mut self, label: &str, value: Json, limit: &str, pass: Option<bool>) {
+        self.failed |= pass == Some(false);
+        self.missing |= pass.is_none();
+        self.checks.push(
+            Json::object()
+                .with("metric", label)
+                .with("value", value)
+                .with("threshold", limit)
+                .with("pass", pass),
+        );
+    }
+    fn missing(&mut self, why: &str) {
+        self.check(why, Json::Null, "evidence required", None);
+    }
+    fn flag(&mut self, label: &str, ok: Option<bool>) {
+        self.check(label, ok.into(), "true", ok);
+    }
+    fn upper(&mut self, label: &str, j: &Json, path: &str, max: f64) {
+        let v = j.at(path).and_then(Json::as_f64).filter(|v| v.is_finite());
+        self.check(
+            &format!("{label}.{path}"),
+            v.into(),
+            &format!("<= {max}"),
+            v.map(|v| v <= max),
+        );
+    }
+    fn time(&mut self, label: &str, j: &Json) {
+        let v = j.at("frames.frame_ms.p99").and_then(Json::as_f64);
+        self.check(
+            &format!("{label}.frame_ms.p99"),
+            v.into(),
+            "< 16.6 ms",
+            v.map(|x| x < 16.6),
+        );
+        self.upper(label, j, "frames.frame_ms.max", 20.0);
+    }
+    fn suite(&mut self, j: &Json) {
+        let rows = array(j, "");
+        if rows.is_empty() {
+            self.missing("test runner output");
+        }
+        for row in rows {
+            let status = row.get("status").and_then(Json::as_str);
+            self.check(
+                row.get("command")
+                    .or_else(|| row.get("reason"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("suite"),
+                row.clone(),
+                "all assertions pass",
+                match status {
+                    Some("pass")
+                        if row.get("exit_code").and_then(Json::as_i64) == Some(0)
+                            && (row
+                                .get("tests")
+                                .and_then(Json::as_i64)
+                                .is_some_and(|n| n > 0)
+                                || row.get("command").and_then(Json::as_str)
+                                    == Some("check.ps1")) =>
+                    {
+                        Some(true)
+                    }
+                    Some("fail") => Some(false),
+                    _ => None,
+                },
+            );
+        }
+    }
+    fn test_gate(&mut self, records: &Records, n: usize) {
+        let report = get(records, &format!("u{n}-tests"));
+        let expected = match n {
+            1 | 6 | 23 => 3,
+            2..=5 | 14 => 2,
+            7 => 5,
+            _ => 1,
+        };
+        if array(report, "").len() != expected {
+            self.missing(&format!("U{n} requires {expected} test runner results"));
+        }
+        self.suite(report);
+    }
+    fn status(&self) -> &'static str {
+        if self.failed {
+            "fail"
+        } else if self.missing || self.checks.is_empty() {
+            "not_measurable"
+        } else {
+            "pass"
+        }
+    }
+}
+fn array<'a>(j: &'a Json, p: &str) -> &'a [Json] {
+    j.at(p).and_then(Json::as_array).unwrap_or_default()
+}
+fn get<'a>(r: &'a Records, k: &str) -> &'a Json {
+    r.get(k).unwrap_or(&Json::Null)
+}
+fn route<'a>(g: &mut Gate, r: &'a Records, name: &str, check: bool) -> &'a Json {
+    let key = format!("e4-{name}{}", if check { "-check" } else { "" });
+    let j = get(r, &key);
+    let valid = j.at("schema").and_then(Json::as_i64) == Some(3)
+        && j.at("mode").and_then(Json::as_str) == Some(if check { "check" } else { "route" })
+        && j.at("route").and_then(Json::as_str) == Some(name)
+        && j.at("complete_route").and_then(Json::as_bool) == Some(true);
+    if !valid {
+        g.missing(&format!("complete schema-3 report for {key}"));
+        return &Json::Null;
+    }
+    j
+}
+fn seamless(g: &mut Gate, r: &Records, name: &str) {
+    let j = route(g, r, name, false);
+    g.time(name, j);
+    between(g, j, "settle_count", 1., 1.);
+    for (p, n) in [
+        ("stream.resident.max", 5500.),
+        ("stream.in_frustum.max", 1400.),
+        ("stream.budget_limited_share", 0.02),
+        ("stream.refusals.sink_total", 0.),
+        ("stream.lag.share_p99", 0.01),
+        ("stream.lag.share_max", 0.03),
+        ("stream.lag.e_eye_max", 1.5),
+        ("stream.lag.refine_ms_lagging_p99", 250.),
+        ("stream.lag.refine_ms_max", 500.),
+        ("universe.undeclared_cuts", 0.),
+        ("stream.instant_switches", 0.),
+    ] {
+        g.upper(name, j, p, n);
+    }
+    let j = route(g, r, name, true);
+    for p in [
+        "checks.invalid_frames",
+        "checks.stream_invariant_failures",
+        "checks.walk_mismatches",
+        "checks.magenta_pixels",
+        "checks.enclosed_pixels",
+    ] {
+        g.upper(name, j, p, 0.);
+    }
+    let validated = j.at("checks.validated_frames").and_then(Json::as_i64);
+    g.flag(
+        "validated every frame",
+        validated.map(|n| Some(n) == j.at("frames.count").and_then(Json::as_i64) && n > 0),
+    );
+    g.flag(
+        "depth readbacks",
+        j.at("checks.depth_frames")
+            .and_then(Json::as_i64)
+            .map(|n| Some(n) == validated.map(|v| (v + 29) / 30)),
+    );
+}
+fn between(g: &mut Gate, j: &Json, path: &str, min: f64, max: f64) {
+    let x = j.at(path).and_then(Json::as_f64);
+    g.check(
+        path,
+        x.into(),
+        &format!("[{min}, {max}]"),
+        x.map(|v| (min..=max).contains(&v)),
+    );
+}
+fn probe<'a>(r: &'a Records, key: &str) -> &'a Json {
+    get(r, &format!("probe-{key}"))
+        .get("data")
+        .unwrap_or(&Json::Null)
+}
+fn e3_images(g: &mut Gate, r: &Records) {
+    let suite = get(r, "u11-tests");
+    for (scene, count) in [("hills", 8), ("structures", 3)] {
+        for i in 0..count {
+            let prefix = format!("{scene}-{i}: ");
+            let pixels = array(suite, "0.output")
+                .iter()
+                .filter_map(Json::as_str)
+                .find_map(|line| line.strip_prefix(&prefix))
+                .and_then(|line| line.split_once(' '))
+                .and_then(|(fraction, _)| fraction.split_once('/'))
+                .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)))
+                .filter(|&(_, total)| total > 0);
+            let share = pixels.map(|(a, b)| a as f64 / b as f64);
+            g.check(
+                &format!("A18 {scene}-{i} differing fraction"),
+                share.into(),
+                "<= 0.0005",
+                share.map(|v| v <= 0.0005),
+            );
+        }
+    }
+}
+fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
+    let mut g = Gate::default();
+    match n {
+        1..=10 | 24 | 26 => {
+            g.test_gate(r, n);
+            if n == 6 {
+                let count = get(r, "naked-eye-catalogue")
+                    .at("count")
+                    .and_then(Json::as_i64);
+                g.check(
+                    "catalogue stars at magnitude <= 6.5",
+                    count.into(),
+                    "count reported",
+                    count.map(|n| n >= 0),
+                );
+            }
+        }
+        11 => {
+            g.test_gate(r, 11);
+            e3_images(&mut g, r);
+            legacy::check(&mut g, r);
+        }
+        12 => {
+            let rows = array(probe(r, "positions"), "poses");
+            if rows.len() != 8 {
+                g.missing("six Heimat and two Kiesel poses");
+            }
+            for (i, p) in rows.iter().enumerate() {
+                g.upper(&i.to_string(), p, "area_relative_error", 0.1);
+                g.upper(&i.to_string(), p, "centroid_error_px", 1.0);
+            }
+            let points = array(probe(r, "positions"), "points");
+            if points.is_empty() {
+                g.missing("planetary point projections");
+            }
+            for p in points {
+                g.flag("point detected", p.get("detected").and_then(Json::as_bool));
+                g.upper("point", p, "brightest_error_px", 0.75);
+            }
+            // These GPU suites exercise the eight-corner hull, cropped edges and depth ordering.
+            g.test_gate(r, 12);
+        }
+        13 => {
+            let j = probe(r, "phases");
+            if array(j, "kiesel").len() != 8 {
+                g.missing("eight phase angles");
+            }
+            let mut ratios = 0;
+            for (i, p) in array(j, "kiesel").iter().enumerate() {
+                g.upper(&i.to_string(), p, "lit_fraction_error", 0.05);
+                for ratio in array(p, "face_ratios") {
+                    g.upper("illuminated face ratio", ratio, "relative_error", 0.10);
+                    ratios += 1;
+                }
+            }
+            between(&mut g, j, "thalassa.lit_fraction", 0.42, 0.58);
+            if ratios == 0 {
+                g.missing("no jointly visible illuminated face pair");
+            }
+        }
+        14 => {
+            let j = probe(r, "eclipse");
+            g.upper("orbit", j, "area_relative_error", 0.15);
+            g.upper("orbit", j, "centroid_width_error", 0.03);
+            g.upper("ground", j, "ground_direct_ratio", 0.05);
+            g.upper("ground", j, "ground_sky_sun_max", 1. / 255.);
+            g.upper("lunar", j, "lunar_luminance_ratio", 0.10);
+            // Fixed-exposure sky-layer and lunar body-light readbacks at the first two eclipses.
+            g.test_gate(r, 14);
+        }
+        15 => {
+            let j = probe(r, "handover");
+            g.check(
+                "receding bodies",
+                array(j, "bodies").len().into(),
+                "3 x 300 frames",
+                j.get("bodies").map(|_| {
+                    array(j, "bodies").len() == 3
+                        && array(j, "bodies")
+                            .iter()
+                            .all(|b| array(b, "samples").len() == 300)
+                }),
+            );
+            for b in array(j, "bodies") {
+                g.upper("flux", b, "zero_to_nonzero_steps", 0.);
+                g.upper("flux", b, "relative_flux_error_max", 0.15);
+                g.upper("flux", b, "relative_step_max", 0.03);
+            }
+        }
+        16 => {
+            let j = probe(r, "shimmer");
+            g.upper("night", j, "still_std_max", 1.0 / 255.0);
+            // §9 measures the per-star 5 x 5 sum in the shot. Measuring isolated
+            // linear star renders instead is an open lead decision (proposed L25).
+            g.upper("pan", j, "pan_display_relative_std_max", 0.02);
+            g.diagnostic(
+                "pan",
+                j,
+                "pan_relative_std_max",
+                "isolated linear star renders, not the shot; not gated (proposed L25)",
+            );
+            g.upper("noon", j, "noon_detections", 0.0);
+            between(&mut g, j, "night_detections", 300., f64::from(1920 * 1080));
+            g.upper("night", j, "zenith_radiance", 1e-8);
+            g.diagnostic(
+                "night",
+                j,
+                "planet_free_zenith_radiance",
+                "first -20° crossing with every reflecting body down; not gated (proposed L25)",
+            );
+            if array(j, "planetary_points").is_empty() {
+                g.missing("no planetary point observations");
+            }
+            for p in array(j, "planetary_points") {
+                g.flag(
+                    "planetary point detected",
+                    p.at("source_contrast_codes")
+                        .and_then(Json::as_i64)
+                        .map(|v| v > 0),
+                );
+                g.upper("point", p, "still_std", 1. / 255.);
+                g.upper("point", p, "pan_relative_std", 0.02);
+            }
+        }
+        17 => {
+            for name in ["kiesel", "thalassa"] {
+                seamless(&mut g, r, name);
+            }
+        }
+        18 => {
+            seamless(&mut g, r, "transfer");
+            let j = get(r, "inspection-transfer");
+            between(&mut g, j, "capture_periapsis_m", 7500., 10000.);
+            g.upper("transfer", j, "landing_error_m", 1e-6);
+            let replay = get(r, "e4-transfer-check");
+            let h = array(replay, "universe.hand_over");
+            g.flag(
+                "single hand-over",
+                replay.at("universe.hand_over").map(|_| h.len() == 1),
+            );
+            if let Some(h) = h.first() {
+                g.upper("handover", h, "position_jump_m", 1e-6);
+                g.upper("handover", h, "velocity_jump_m_s", 1e-9);
+                g.flag(
+                    "next_event tick",
+                    h.get("tick")
+                        .and_then(Json::as_i64)
+                        .zip(j.get("expected_tick").and_then(Json::as_i64))
+                        .map(|(a, b)| a == b),
+                );
+            }
+        }
+        19 => {
+            let j = route(&mut g, r, "zoom", false);
+            g.time("zoom", j);
+            for k in [
+                "universe.declared_cuts",
+                "universe.undeclared_cuts",
+                "stream.instant_switches",
+            ] {
+                g.upper("zoom", j, k, 0.);
+            }
+            g.flag(
+                "every frame change rebased",
+                j.at("universe.rebases")
+                    .and_then(Json::as_i64)
+                    .zip(j.at("universe.frame_changes").and_then(Json::as_i64))
+                    .map(|(a, b)| a == b),
+            );
+            let j = get(r, "inspection-zoom");
+            g.upper("zoom", j, "over_limit_share", 0.01);
+            between(&mut g, j, "distance_min_m", 2., 2.);
+            between(&mut g, j, "distance_end_m", 2., 2.);
+            between(
+                &mut g,
+                j,
+                "distance_max_m",
+                2e21 * (1. - 1e-12),
+                2e21 * (1. + 1e-12),
+            );
+            g.upper("zoom", j, "nonfinite_pixels", 0.);
+            let checkpoints = array(j, "checkpoints");
+            if checkpoints.len() != 7 {
+                g.missing("seven representation checkpoints");
+            }
+            let mut measured = false;
+            for p in checkpoints {
+                g.flag(
+                    "representation band",
+                    p.get("representation_present").and_then(Json::as_bool),
+                );
+                if p.get("orbit_samples")
+                    .and_then(Json::as_i64)
+                    .is_some_and(|n| n > 0)
+                {
+                    measured = true;
+                    g.upper("orbit line", p, "orbit_error_px", 1.);
+                }
+            }
+            if !measured {
+                g.missing("visible orbit segments");
+            }
+            let projections = array(j, "catalogue");
+            if projections.len() != 2 {
+                g.missing("catalogue projections at 1 and 30 kpc");
+            }
+            for p in projections {
+                g.upper("home marker", p, "projection_error_px", 1.);
+            }
+        }
+        20 => {
+            let j = route(&mut g, r, "telescope", false);
+            g.time("telescope", j);
+            for (p, v) in [
+                ("stream.lag.e_eye_max", 1.5),
+                ("stream.resident.max", 5500.),
+                ("stream.in_frustum.max", 1400.),
+            ] {
+                g.upper("telescope", j, p, v);
+            }
+            let j = get(r, "inspection-telescope");
+            g.upper("closing", j, "primary_lag_after_close", 0.01);
+            between(&mut g, j, "primary_retained_share", 0.9, 1.);
+            g.upper("tracking", j, "kiesel_pixel_std_max", 2. / 255.);
+            for (i, n) in [5., 4., 1.].into_iter().enumerate() {
+                g.upper("telescope", j, &format!("levels.{i}.centre_level"), n);
+            }
+            between(&mut g, j, "tracking.observed_frames", 1801., 1801.);
+            g.upper("tracking", j, "tracking.max_error_px", 5.);
+        }
+        21 => {
+            let j = probe(r, "switch");
+            for name in ["Kiesel", "Thalassa"] {
+                let Some(row) = array(j, "routes")
+                    .iter()
+                    .find(|row| row.at("route").and_then(Json::as_str) == Some(name))
+                else {
+                    g.missing(&format!("frame-switch replay for {name}"));
+                    continue;
+                };
+                g.flag(
+                    "observed non-subject bodies",
+                    row.at("non_subject_samples")
+                        .and_then(Json::as_i64)
+                        .map(|n| n > 0),
+                );
+                if array(row, "events").is_empty() {
+                    g.missing(&format!("observed frame changes for {name}"));
+                }
+                g.upper("switch", row, "non_subject_max_px", 0.05);
+                for e in array(row, "events") {
+                    g.flag(
+                        "no cut at switch",
+                        e.get("taa_cut").and_then(Json::as_bool).map(|x| !x),
+                    );
+                    g.flag(
+                        "image step within 2 x median",
+                        e.get("image_pass").and_then(Json::as_bool),
+                    );
+                    g.upper("switch", e, "instant_switches", 0.);
+                }
+            }
+        }
+        22 => {
+            for name in [
+                "kiesel",
+                "thalassa",
+                "transfer",
+                "zoom",
+                "night",
+                "eclipse",
+                "telescope",
+                "observer",
+            ] {
+                let j = route(&mut g, r, name, false);
+                for (p, v) in [
+                    ("universe.cpu_us.total.p99", 500.),
+                    ("cpu.select_us.p99", 500.),
+                    ("universe.startup_ms", 3000.),
+                    ("universe.gpu_ms.overlay_3d.p99_all", 0.1),
+                    ("vram.total", 3e9 - 1.),
+                ] {
+                    g.upper(name, j, p, v);
+                }
+                if name == "night" || name == "zoom" {
+                    g.upper(
+                        name,
+                        j,
+                        if name == "zoom" {
+                            "universe.gpu_ms.galaxy_volume.p99_all"
+                        } else {
+                            "universe.gpu_ms.sky_layer.p99_all"
+                        },
+                        if name == "zoom" { 0.6 } else { 0.25 },
+                    );
+                }
+                let delta = j
+                    .at("universe.gpu_ms.lighting_delta")
+                    .unwrap_or(&Json::Null);
+                let mut measured = 0;
+                for (group, limit) in [("unocculted", 0.20), ("eclipse", 0.35)] {
+                    if let Some(n) = delta
+                        .at(&format!("{group}.frames_requested"))
+                        .and_then(Json::as_i64)
+                        && n > 0
+                    {
+                        g.upper(name, delta, &format!("{group}.p99_all"), limit);
+                        measured += n;
+                    }
+                }
+                g.flag(
+                    &format!("{name} lighting samples classified"),
+                    j.at("frames.count")
+                        .and_then(Json::as_i64)
+                        .map(|total| total > 0 && measured == total),
+                );
+            }
+            let j = get(r, "inspection-resources");
+            g.upper("U22", j, "e4_extra_allocated_bytes", 96e6);
+            g.upper("U22", j, "live_pipelines", 63.);
+            let edges = array(j, "body_edges_m");
+            let budgets = array(j, "base_cache_per_body_bytes");
+            if edges.len() != 8 || budgets.len() != edges.len() {
+                g.missing("eight configured base caches and body edges");
+            }
+            let mut total = 0i64;
+            for (i, (edge, budget)) in edges.iter().zip(budgets).enumerate() {
+                // 128 MiB / (40960 m)² = 2/25 bytes/m². The quoted 443.5 MiB
+                // is the rounded sum of the eight individually configured caches.
+                let expected = edge
+                    .as_i64()
+                    .filter(|n| *n > 0)
+                    .and_then(|n| n.checked_mul(n)?.checked_mul(2))
+                    .map(|square| (square / 25).max(32 * 1048576));
+                let actual = budget.as_i64();
+                g.check(
+                    &format!("base cache {i} bytes"),
+                    actual.into(),
+                    &expected.map_or_else(|| "configured size".into(), |n| n.to_string()),
+                    actual.zip(expected).map(|(a, b)| a == b),
+                );
+                total = total.saturating_add(actual.unwrap_or_default());
+            }
+            g.flag(
+                "base cache total equals per-body sum",
+                j.at("base_cache_bytes")
+                    .and_then(Json::as_i64)
+                    .map(|n| n == total),
+            );
+        }
+        23 => {
+            g.test_gate(r, 23);
+            let j = get(r, "inspection-observer");
+            g.flag(
+                "occupied observer neighbourhood",
+                j.get("observer_leaves")
+                    .and_then(Json::as_i64)
+                    .map(|n| n > 0),
+            );
+            g.upper("observer", j, "observer_max_level", 0.);
+            g.upper("observer", j, "primary_lag_share_max", 0.01);
+        }
+        25 => {
+            let judges = array(get(r, "beauty-scores"), "judges");
+            g.flag(
+                "three independent reviews",
+                (!judges.is_empty()).then_some(judges.len() == 3),
+            );
+            for j in judges {
+                let scores: Vec<_> = array(j, "scores").iter().filter_map(Json::as_f64).collect();
+                g.flag(
+                    "14 scores in range",
+                    Some(scores.len() == 14 && scores.iter().all(|s| (1.0..=10.0).contains(s))),
+                );
+                if scores.len() == 14 {
+                    let avg = scores.iter().sum::<f64>() / 14.;
+                    let min = scores.into_iter().fold(10., f64::min);
+                    g.check("average", avg.into(), ">= 8.0", Some(avg >= 8.));
+                    g.check("minimum", min.into(), ">= 7.0", Some(min >= 7.));
+                }
+            }
+            g.flag(
+                "U1-U24 pass",
+                Some(
+                    prior.len() == 24
+                        && prior
+                            .iter()
+                            .all(|j| j.get("status").and_then(Json::as_str) == Some("pass")),
+                ),
+            );
+        }
+        _ => unreachable!(),
+    }
+    g
+}
+/// Evaluates a set of recorded route, probe and suite reports without accessing the GPU.
+pub fn evaluate(r: &BTreeMap<String, Json>) -> Json {
+    let mut rows = Vec::new();
+    for line in CONTRACT.lines().filter(|l| l.starts_with("| U")) {
+        let cells = line
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect::<Vec<_>>();
+        let Some(n) = cells
+            .first()
+            .and_then(|s| s.strip_prefix('U'))
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if cells.len() != 4 || !(1..=26).contains(&n) {
+            continue;
+        }
+        let g = gate(n, r, &rows);
+        let mut row = Json::object()
+            .with("id", cells[0])
+            .with("name", cells[1])
+            .with("threshold", cells[3])
+            .with("status", g.status())
+            .with("checks", g.checks);
+        if !g.diagnostics.is_empty() {
+            row = row.with("diagnostics", g.diagnostics);
+        }
+        rows.push(row);
+    }
+    let passed = rows
+        .iter()
+        .filter(|r| r.at("status").and_then(Json::as_str) == Some("pass"))
+        .count();
+    let mut errors = Json::object();
+    for (name, value) in r {
+        if let Some(error) = value.get("error") {
+            errors = errors.with(name, error.clone());
+        }
+    }
+    Json::object()
+        .with("schema", crate::universe::measure::REPORT_SCHEMA)
+        .with("tool", "cpe universe bench --acceptance")
+        .with("timings_provisional", true)
+        .with("all_pass", passed == 26 && rows.len() == 26)
+        .with("gates", rows)
+        .with("measurement_errors", errors)
+        .with("e3_baseline_commit", super::E3_BASELINE)
+}

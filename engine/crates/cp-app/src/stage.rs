@@ -92,9 +92,32 @@ pub fn make_renderer(
     assets: &Assets,
     config: &VoxelRendererConfig,
 ) -> Result<VoxelRenderer, Failure> {
+    make_renderer_for(gpu, assets, config, true)
+}
+
+/// Renderer used by the fixed E2 and E3 scenes, which never activate the universe.
+pub(crate) fn make_legacy_renderer(
+    gpu: &GpuContext,
+    assets: &Assets,
+    config: &VoxelRendererConfig,
+) -> Result<VoxelRenderer, Failure> {
+    make_renderer_for(gpu, assets, config, false)
+}
+
+fn make_renderer_for(
+    gpu: &GpuContext,
+    assets: &Assets,
+    config: &VoxelRendererConfig,
+    universe: bool,
+) -> Result<VoxelRenderer, Failure> {
     let materials = assets.material_table(gpu)?;
     let albedo = assets.albedo_array(gpu)?;
-    let renderer = VoxelRenderer::new(gpu, config, materials, albedo)
+    let create = if universe {
+        VoxelRenderer::new
+    } else {
+        VoxelRenderer::new_legacy
+    };
+    let renderer = create(gpu, config, materials, albedo)
         .map_err(|error| Failure::new(format!("cannot create the voxel renderer: {error}")))?;
     log::info!(
         "renderer: {} pipelines in {:.1} ms, draw path {} (available: {})",

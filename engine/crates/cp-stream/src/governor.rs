@@ -1,8 +1,8 @@
 //! The LOD-bias governor (STREAMING.md §3.7; prototype rule `src/render/lod.rs:581-587`).
 //!
 //! cp-app feeds the GPU frame time of the latest timed frame and writes the returned bias into
-//! the Primary view's `lod_bias`. It is off in Deterministic mode (bias 1.0): cp-app does not
-//! call it there, and the streamer ignores view biases in that mode anyway.
+//! the displayed view's `lod_bias`. In Deterministic mode cp-app supplies fixed view biases:
+//! 1.0 for E3, and 1.5 for the background Primary while the E4 telescope or map is displayed.
 
 use cp_core::det;
 

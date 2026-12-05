@@ -21,15 +21,19 @@
 //! Everything that can fail on the device returns [`RenderError`]; pure checks have error
 //! types of their own that convert into it.
 
+pub mod bodies;
 pub mod debug_view;
 pub mod error;
+pub mod extension;
 pub mod frame_graph;
 pub mod gpu;
 pub mod headless;
+pub mod map;
 pub mod material;
 pub mod overlay;
 pub mod scope;
 pub mod shader;
+pub mod sky;
 pub mod texture;
 pub mod voxel;
 

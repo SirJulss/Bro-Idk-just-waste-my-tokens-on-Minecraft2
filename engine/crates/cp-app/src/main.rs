@@ -1,7 +1,7 @@
 //! `cpe`: the command-line tools of the Cubeplanet engine (contract 4.5, 5.4).
 //!
-//! `caps`, `proctex-sheet` and `content-check` (E0); `run`, `shot` and `bench` (E2).
-//! `cpe --help` lists them.
+//! `caps`, `proctex-sheet` and `content-check` (E0); `run`, `shot` and `bench` (E2); `probe`
+//! and `record` (E3). `cpe --help` lists them.
 //! Results go to stdout, log records and errors to stderr. Exit codes:
 //! 0 success, [`cp_app::EXIT_FAILURE`] when a command fails, [`cp_app::EXIT_USAGE`] for a
 //! command line that cannot be run.

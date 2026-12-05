@@ -1,0 +1,212 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "check",
+  "route": "descent",
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 5500,
+    "max_in_frustum": 1400,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "fresh target\\repair-tmp\\cpe-mesh-cache-8028-1796162753360092500"
+  },
+  "method": "untimed replay in Deterministic mode (results of frame n applied at n + 4, clock floor(n * 1000 / 60) ms) after a deterministic settle at the route's start, without temporal anti-aliasing; cp-stream validates its invariants after every update of the settle and of the replay (invariant_failures counts both, first_error names the first with its stream frame) and compares the incremental walk with a full walk every 64th frame; every 30th frame is rendered and its full depth read back: background pixels not connected to the image border through background pixels (4-neighbourhood) are enclosed. While a family fades the frame is rendered once per dither threshold, all pixels using that threshold, and a pixel counts once when it is a hole in at least one of the sixteen images. An enclosed pixel is a hole unless its line of sight passed through cutout (leaf) geometry (STREAMING.md 14 K3): the same frame and threshold rendered in the Overdraw view, which counts every front face without the alpha test, covers it (a depth-0 pixel has no opaque front face, so what covers it there is an alpha-tested cutout fragment); those are reported as enclosed_cutout_pixels",
+  "settle": {
+    "deterministic_updates": 17,
+    "settled": true,
+    "seconds": 0.8261566,
+    "resident": 2669
+  },
+  "wall_seconds": 65.9722107,
+  "frames": {
+    "count": 9646
+  },
+  "validation": {
+    "frames_validated": 9646,
+    "settle_updates_validated": 17,
+    "invariant_failures": 0,
+    "settle_invariant_failures": 0,
+    "replay_invariant_failures": 0,
+    "walk_checks": 151,
+    "walk_mismatches": 0,
+    "removed_while_drawn": 0,
+    "first_error": null
+  },
+  "background": {
+    "frames_checked": 322,
+    "enclosed_pixels": 301,
+    "enclosed_cutout_pixels": 0,
+    "frames_with_holes": 102,
+    "worst_frame": 7620,
+    "worst_t": 127,
+    "worst_pixels": 9,
+    "sight": {
+      "method": "the ray through the centre of each hole pixel (at most 64 a checked frame) followed through the cut, cell by cell of the finest chunk at each point, until it leaves the root box: solid = a cube, fluid or level >= 2 leaf cell of a shown chunk first (the pixel should show it: a crack in a drawn surface), unsealed = matter of a cut leaf that is not shown (an Opaque leaf, or a cell that is not air of a Mixed one: nothing seals it, a crack of residency or walls), cutout = a level 0-1 leaf cell first, clear = no matter (the sky through a gap); of the clear ones, clear_near_leaf = the ray passed a leaf cell (a face neighbour of a cell it crossed), clear_under_leaf = it passed under a leaf cell (the upper neighbour, along the up of the cube face, of a cell it crossed: sky under or through crowns), clear_under_other = under other matter only (an overhang or arch), clear_no_lid = under no matter (a notch whose sides lie at different depths, enclosed only in the image); a diagnosis, the gate counts every hole",
+      "traced": 301,
+      "solid": 0,
+      "unsealed": 0,
+      "cutout": 0,
+      "clear": 301,
+      "clear_near_leaf": 59,
+      "clear_other": 242,
+      "clear_under_leaf": 0,
+      "clear_under_other": 0,
+      "clear_no_lid": 301,
+      "solid_examples": [],
+      "unsealed_examples": [],
+      "clear_examples": [
+        {
+          "frame": 5580,
+          "pixel": [
+            1527,
+            1
+          ],
+          "near_leaf": true,
+          "lid": "none"
+        },
+        {
+          "frame": 5580,
+          "pixel": [
+            1526,
+            2
+          ],
+          "near_leaf": true,
+          "lid": "none"
+        },
+        {
+          "frame": 5580,
+          "pixel": [
+            1527,
+            2
+          ],
+          "near_leaf": true,
+          "lid": "none"
+        },
+        {
+          "frame": 5580,
+          "pixel": [
+            1526,
+            3
+          ],
+          "near_leaf": true,
+          "lid": "none"
+        },
+        {
+          "frame": 5580,
+          "pixel": [
+            1527,
+            3
+          ],
+          "near_leaf": true,
+          "lid": "none"
+        },
+        {
+          "frame": 5670,
+          "pixel": [
+            31,
+            16
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 5670,
+          "pixel": [
+            32,
+            17
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 5670,
+          "pixel": [
+            32,
+            18
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 5760,
+          "pixel": [
+            45,
+            48
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 5760,
+          "pixel": [
+            45,
+            49
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 6030,
+          "pixel": [
+            76,
+            128
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        },
+        {
+          "frame": 6030,
+          "pixel": [
+            76,
+            129
+          ],
+          "near_leaf": false,
+          "lid": "none"
+        }
+      ]
+    }
+  },
+  "stream": {
+    "resident_max": 2700,
+    "in_frustum_max": 783,
+    "completed": 15826,
+    "non_empty": 10532,
+    "failed": 0,
+    "refusals": 0,
+    "receipts": 0,
+    "groups_applied": 0,
+    "group_frames_max": 0
+  }
+}

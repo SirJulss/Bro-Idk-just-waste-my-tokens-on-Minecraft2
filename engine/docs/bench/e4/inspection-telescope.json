@@ -1,0 +1,63 @@
+{
+  "tracking": {
+    "frames": 1801,
+    "observed_frames": 1801,
+    "max_error_px": 0.5762988883357684
+  },
+  "levels": [
+    {
+      "eyepiece_deg": 3.5,
+      "centre_level": 5,
+      "body_centre_level": 5,
+      "axis_to_body_centre_deg": 0
+    },
+    {
+      "eyepiece_deg": 2,
+      "centre_level": 4,
+      "body_centre_level": 4,
+      "axis_to_body_centre_deg": 0
+    },
+    {
+      "eyepiece_deg": 0.25,
+      "centre_level": 1,
+      "body_centre_level": 5,
+      "axis_to_body_centre_deg": 1.2581892514859163
+    }
+  ],
+  "primary_retained_share": 0.9776493256262042,
+  "primary_lag_after_close": 0,
+  "kiesel_pixels_32_frames": 1995616,
+  "kiesel_pixel_std_max": 0.0015439215686051345,
+  "depth_centroid_offsets_px": [
+    7.507180807060248,
+    7.464062861630447,
+    7.427871463191579,
+    7.534379565104226,
+    7.499344578653168,
+    7.45518205501171,
+    7.418401391789309,
+    7.525874445075316,
+    7.490014805546062,
+    7.445370267932543,
+    7.40938803409809,
+    7.516901729080273,
+    7.48088831833505,
+    7.437159766624481,
+    7.399998687117056,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+}

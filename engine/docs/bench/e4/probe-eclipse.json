@@ -1,0 +1,26 @@
+{
+  "schema": 3,
+  "probe": "eclipse",
+  "data": {
+    "orbit_tick": 61680,
+    "stride_px": 4,
+    "predicted_umbra_samples": 222,
+    "actual_umbra_samples": 231,
+    "centroid_width_error": 0.0021857620809139205,
+    "area_relative_error": 0.04054054054054057,
+    "ground_tick": 61680,
+    "ground_analytic_visibility": 0,
+    "ground_depth_observed": true,
+    "ground_direct_ratio": 0,
+    "ground_sky_sun_max": 0,
+    "lunar_tick": 180300,
+    "lunar_luminance": 0.00014675904735123477,
+    "uneclipsed_luminance": 0.07331363329722626,
+    "lunar_luminance_ratio": 0.002001797493192678,
+    "ground_composite_sun_centre_rgb": [
+      191,
+      205,
+      225
+    ]
+  }
+}

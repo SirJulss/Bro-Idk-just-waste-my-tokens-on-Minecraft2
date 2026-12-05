@@ -19,6 +19,7 @@
 @group(0) @binding(3) var normal_texture: texture_2d<f32>;
 @group(0) @binding(4) var depth_texture: texture_depth_2d;
 @group(0) @binding(5) var overdraw_texture: texture_2d<f32>;
+@group(1) @binding(0) var sky_texture: texture_2d<f32>;
 
 @vertex
 fn vs_fullscreen(@builtin(vertex_index) vertex: u32) -> FullscreenVertex {
@@ -62,6 +63,15 @@ fn output_dither(pixel: vec2<i32>) -> f32 {
 
 @fragment
 fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
+    return composite(v, vec3<f32>(0.0));
+}
+
+@fragment
+fn fs_composite_sky(v: FullscreenVertex) -> @location(0) vec4<f32> {
+    return composite(v, textureLoad(sky_texture, vec2<i32>(v.position.xy), 0).rgb);
+}
+
+fn composite(v: FullscreenVertex, sky: vec3<f32>) -> vec4<f32> {
     let pixel = vec2<i32>(v.position.xy);
     var color = vec3<f32>(0.0);
     var encoded = false;
@@ -101,7 +111,7 @@ fn fs_composite(v: FullscreenVertex) -> @location(0) vec4<f32> {
             // above the horizon, gone a few degrees below it).
             let height = dot(frame.sun_direction.xyz, frame.up.xyz);
             let warmth = (1.0 - smoothstep(0.08, 0.3, height)) * smoothstep(-0.1, 0.0, height);
-            color = agx_tonemap(textureLoad(hdr_texture, pixel, 0).rgb * frame.light.x, warmth);
+            color = agx_tonemap(textureLoad(hdr_texture, pixel, 0).rgb * frame.light.x + sky, warmth);
             lit = frame.mode.x == DEBUG_VIEW_OFF;
         }
     }

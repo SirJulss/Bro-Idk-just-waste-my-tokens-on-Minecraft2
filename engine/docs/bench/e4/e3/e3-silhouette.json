@@ -1,0 +1,412 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "probe-silhouette",
+  "route": null,
+  "build": "release",
+  "generator": "cubeplanet:cube_hills",
+  "adapter": {
+    "name": "NVIDIA GeForce GTX 1080",
+    "backend": "vulkan",
+    "device_type": "DiscreteGpu",
+    "driver": "NVIDIA",
+    "driver_info": "582.53"
+  },
+  "machine": {
+    "threads": 12,
+    "workers": 9,
+    "bulk_limit": 5,
+    "os": "windows",
+    "arch": "x86_64",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  },
+  "quality_tier": "high",
+  "draw_path": "a",
+  "hiz_enabled": false,
+  "temporal_aa": false,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "config": {
+    "tau_px": 6,
+    "max_resident": 22000,
+    "max_in_frustum": 22000,
+    "fade_ms": 250,
+    "fast_fade_ms": 66,
+    "lookahead_s": 0.5,
+    "upload_bytes_per_frame": 4194304,
+    "warm_up_frames": 60,
+    "frame_hz": 60,
+    "max_in_flight": 2,
+    "disk_cache": "off"
+  },
+  "method": "12 fixed cameras, each settled in Inline mode (reproducible, the view's bias kept) from a cut of the roots at LOD bias 1.15 and then at 1.00 (the nodes of the hysteresis band switch), rendered without temporal anti-aliasing; the probe's streamer has the hard caps lifted to 22,000 resident and in-frustum chunks, so that neither admission nor the pressure levers act; per image column the distance between the skylines of the two depth images as curves in the image (columns with geometry in both; max_rows_px is the largest row difference of one column, which counts a sideways step of a steep silhouette as its whole height); a camera passes only with both cuts settled at the effective biases 1.15 and 1.00, no refused split and every fill below 0.95 (compares_the_biases)",
+  "probe": "silhouette",
+  "biases": [
+    1.15,
+    1
+  ],
+  "caps": 22000,
+  "cameras": [
+    {
+      "name": "eye +u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 904,
+      "resident": [
+        2027,
+        2559
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        64,
+        24
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.153465909,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "eye -u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 3.5,
+      "max_rows_px": 7,
+      "sky_changes": 201,
+      "resident": [
+        2025,
+        2562
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        64,
+        24
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.164318182,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "eye +v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3,
+      "max_px": 4,
+      "max_rows_px": 6,
+      "sky_changes": 806,
+      "resident": [
+        2027,
+        2562
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        64,
+        24
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.164545455,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "eye -v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 4,
+      "max_rows_px": 5,
+      "sky_changes": 491,
+      "resident": [
+        2025,
+        2565
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        64,
+        16
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.164545455,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "500 m",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 3.041381265,
+      "max_rows_px": 6,
+      "sky_changes": 138,
+      "resident": [
+        1531,
+        2000
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        40,
+        24
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.164772727,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "2 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 3,
+      "max_rows_px": 3,
+      "sky_changes": 190,
+      "resident": [
+        1019,
+        1294
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        32,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.124431818,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "8 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 459,
+      "resident": [
+        563,
+        678
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        16,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.081534091,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "15 km",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3,
+      "max_px": 4,
+      "max_rows_px": 4,
+      "sky_changes": 705,
+      "resident": [
+        445,
+        520
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        16,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.044772727,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "across +u edge",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 2,
+      "max_px": 3,
+      "max_rows_px": 5,
+      "sky_changes": 833,
+      "resident": [
+        2477,
+        3099
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        56,
+        24
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.185681818,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "across +v edge",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 0,
+      "max_px": 1,
+      "max_rows_px": 1,
+      "sky_changes": 34,
+      "resident": [
+        1803,
+        2436
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        48,
+        16
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.202727273,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "limb +u",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3,
+      "max_px": 3,
+      "max_rows_px": 4,
+      "sky_changes": 1597,
+      "resident": [
+        331,
+        433
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        16,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.146818182,
+      "compares_the_biases": true,
+      "passes": true
+    },
+    {
+      "name": "limb +v",
+      "columns": 1920,
+      "p50_px": 0,
+      "p95_px": 3.905124838,
+      "max_px": 4.609772229,
+      "max_rows_px": 7,
+      "sky_changes": 2039,
+      "resident": [
+        331,
+        433
+      ],
+      "settled": [
+        true,
+        true
+      ],
+      "updates": [
+        16,
+        8
+      ],
+      "effective_bias": [
+        1.15,
+        1
+      ],
+      "budget_limited_updates": 0,
+      "fill_bound": 0.028409091,
+      "compares_the_biases": true,
+      "passes": true
+    }
+  ],
+  "summary": {
+    "cameras": 12,
+    "cameras_comparing_the_biases": 12,
+    "cameras_passing": 12,
+    "p95_px": 2.5,
+    "max_px": 4.609772229,
+    "p95_limit_px": 6,
+    "max_limit_px": 12
+  },
+  "wall_seconds": 24.0019652
+}

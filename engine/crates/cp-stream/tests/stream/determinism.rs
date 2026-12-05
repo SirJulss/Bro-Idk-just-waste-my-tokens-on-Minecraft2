@@ -116,3 +116,17 @@ fn deterministic_mode_validates_every_frame_and_matches_full_walks() {
     let (again, _) = low_pass(StreamMode::DETERMINISTIC);
     assert_eq!(h.sink.log, again.sink.log, "Deterministic runs differ");
 }
+
+#[test]
+fn deterministic_mode_uses_the_requested_primary_bias() {
+    let eye = WorldSpec::small().above(0.0, 0.0, 2.0);
+    let settled_size = |bias| {
+        let mut h = Harness::single(StreamMode::DETERMINISTIC, Setup::default());
+        h.views[0].lod_bias = bias;
+        h.camera(eye, DVec3::X, DVec3::ZERO);
+        h.settle(3000);
+        assert_eq!(h.step().bias, bias);
+        h.streamer.cut(GRID).len()
+    };
+    assert!(settled_size(1.5) < settled_size(1.0));
+}

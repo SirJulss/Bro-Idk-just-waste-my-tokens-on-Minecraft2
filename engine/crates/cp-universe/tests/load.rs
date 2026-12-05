@@ -117,3 +117,160 @@ fn errors_name_the_real_file() {
     let empty = TempDir::new("empty");
     assert!(load_systems(&empty.path).unwrap().is_empty());
 }
+
+#[test]
+fn u7_loads_c1_and_an_additional_moon_from_disk() {
+    let source = include_str!("../../../content/base/systems/home.toml");
+    // Lay the C1 fields over the legacy data even after the content owner lands C1.
+    let mut base = String::new();
+    let mut skip = false;
+    for line in source.lines() {
+        let s = line.trim();
+        if s.starts_with('[') {
+            skip = s == "[body.atmosphere]" || s == "[body.generator_params]";
+        }
+        let key = s.split_once('=').map(|(k, _)| k.trim());
+        if !skip
+            && !matches!(
+                key,
+                Some(
+                    "distance_scale"
+                        | "galactic_tilt_deg"
+                        | "galactic_node_deg"
+                        | "temperature_k"
+                        | "luminosity_solar"
+                        | "albedo"
+                        | "tint"
+                        | "atmosphere"
+                        | "generator_params"
+                )
+            )
+        {
+            base.push_str(line);
+            base.push('\n');
+        }
+    }
+    let dir = TempDir::new("e4-c1");
+    dir.write("system.toml", base.as_bytes());
+    let original = load_systems(&dir.path).unwrap().remove(0);
+    let mut config = base
+        .replace(
+            "[system]",
+            "[system]\ndistance_scale = 18_261.46\ngalactic_tilt_deg = 60.2",
+        )
+        .replace(
+            "kind = \"star\"",
+            "kind = \"star\"\ntemperature_k = 5772.0\nluminosity_solar = 1.0",
+        );
+    let values = [
+        (
+            "heimat",
+            0.30,
+            "6f8f6a",
+            Some((1.225, 2500, [0.075, 0.14, 0.30])),
+            "",
+        ),
+        (
+            "kiesel",
+            0.12,
+            "8e8a84",
+            None,
+            "relief_scale = 0.5\ntree_density = 0.0\npalette = {grass='cubeplanet:gravel',dirt='cubeplanet:gravel',sand='cubeplanet:gravel',snow='cubeplanet:gravel',stone='cubeplanet:basalt',water='cubeplanet:basalt'}",
+        ),
+        (
+            "cinder",
+            0.10,
+            "5a514b",
+            None,
+            "tree_density = 0.0\npalette = {grass='cubeplanet:gravel',dirt='cubeplanet:gravel',sand='cubeplanet:gravel',snow='cubeplanet:gravel',stone='cubeplanet:slate',water='cubeplanet:basalt'}",
+        ),
+        (
+            "ignis",
+            0.15,
+            "8a5a3c",
+            Some((2.0, 1200, [0.25, 0.30, 0.40])),
+            "tree_density = 0.05\npalette = {grass='cubeplanet:basalt',dirt='cubeplanet:gravel',water='cubeplanet:lava'}",
+        ),
+        (
+            "thalassa",
+            0.25,
+            "4f6f9a",
+            Some((1.6, 3000, [0.12, 0.20, 0.35])),
+            "continent_offset_m = 38.0",
+        ),
+        (
+            "glacia",
+            0.60,
+            "d8e4ee",
+            Some((0.6, 1500, [0.05, 0.08, 0.14])),
+            "snow_line_m = -200.0\ntree_density = 0.2\npalette = {grass='cubeplanet:snow',dirt='cubeplanet:snow',water='cubeplanet:ice'}",
+        ),
+        (
+            "zephyr",
+            0.40,
+            "a7b59a",
+            Some((1.0, 2000, [0.08, 0.14, 0.26])),
+            "tree_density = 0.5",
+        ),
+        (
+            "relikt",
+            0.15,
+            "7a6a5c",
+            Some((0.2, 800, [0.02, 0.03, 0.05])),
+            "tree_density = 0.0\npalette = {grass='cubeplanet:gravel',dirt='cubeplanet:clay',stone='cubeplanet:slate',water='cubeplanet:ice'}",
+        ),
+    ];
+    for (name, albedo, tint, air, params) in values {
+        let marker = format!("key = \"cubeplanet:{name}\"");
+        let start = config.find(&marker).unwrap() + marker.len();
+        config.insert_str(start, &format!("\nalbedo = {albedo}\ntint = \"#{tint}\""));
+        let orbit = start + config[start..].find("[body.orbit]").unwrap();
+        let mut detail = String::new();
+        if let Some((density, h, rgb)) = air {
+            detail.push_str(&format!("[body.atmosphere]\nsurface_density_kg_m3 = {density}\nscale_height_m = {h}\nextinction = {rgb:?}\n"));
+        }
+        if !params.is_empty() {
+            detail.push_str(&format!("[body.generator_params]\n{params}\n"));
+        }
+        config.insert_str(orbit, &detail);
+    }
+    dir.write("system.toml", config.as_bytes());
+    let c1 = load_systems(&dir.path).unwrap().remove(0);
+    assert_eq!(original.frames(1234.5), c1.frames(1234.5));
+    assert_eq!(c1.distance_scale(), 18261.46);
+    for (name, albedo, _, air, params) in values {
+        let id = c1.find(&format!("cubeplanet:{name}")).unwrap();
+        assert_eq!(c1.photometry(id).albedo, albedo);
+        assert!(c1.photometry(id).tint.contains(&1.0));
+        assert_eq!(
+            c1.atmosphere(id).map(|a| (
+                a.def().surface_density,
+                a.def().scale_height,
+                a.def().extinction
+            )),
+            air.map(|(d, h, rgb)| (d, f64::from(h), rgb))
+        );
+        assert_eq!(
+            c1.details(id).generator_params.iter().next().is_none(),
+            params.is_empty()
+        );
+    }
+    let moon = config
+        .split("[[body]]")
+        .find(|s| s.contains("key = \"cubeplanet:kiesel\""))
+        .unwrap();
+    let second = moon
+        .replace("cubeplanet:kiesel", "fixture:moon")
+        .replace("120_000.0", "320_000.0");
+    dir.write(
+        "system.toml",
+        format!("{config}\n[[body]]{second}").as_bytes(),
+    );
+    let extended = load_systems(&dir.path).unwrap().remove(0);
+    let child = extended.find("fixture:moon").unwrap();
+    assert_eq!(
+        extended.body(child).parent,
+        extended.find("cubeplanet:heimat")
+    );
+    assert_eq!(extended.body_count(), 10);
+}

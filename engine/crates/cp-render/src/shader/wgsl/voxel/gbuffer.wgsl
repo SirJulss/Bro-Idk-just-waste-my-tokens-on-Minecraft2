@@ -33,9 +33,11 @@
 // (cp_render::voxel::FaceGroundMaps, one layer per face): r dryness, g canopy, b alpine,
 // a weight.
 @group(1) @binding(2) var ground_map: texture_2d_array<f32>;
+#include "universe/ground.wgsl"
 @group(1) @binding(3) var ground_sampler: sampler;
 
-// What the vertex shader hands the fragments: 11 components. The far levels draw quads of a
+// The vertex shader passes 11 geometry components, the object flags and three previous-clip
+// components for moving grids. The far levels draw quads of a
 // pixel or two, whose fragments cost little but their interpolants a lot (four more components
 // made the G-buffer pass a sixth slower at 1.0 M triangles), so the per-quad values travel as
 // few components as they can without losing a bit: the integers are packed into bit fields
@@ -74,6 +76,10 @@ struct VoxelVertex {
     // word, y in bits 21-31 of the first and 0-9 of the second, z in bits 10-30 of the second.
     // Zero for legacy items.
     @location(4) @interpolate(flat) place: vec2<u32>,
+    @location(5) @interpolate(flat) object_flags: u32,
+    // Previous unjittered clip xyw. Perspective interpolation followed by division
+    // in the fragment projects the same local surface point in the previous pose.
+    @location(6) previous_clip: vec3<f32>,
 }
 
 // The packed `place` of a corner relative to the lattice centre (|each axis| < 2^20).
@@ -410,6 +416,12 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
     }
     var out: VoxelVertex;
     out.position = clip + u_clip * push.x + v_clip * push.y;
+    out.previous_clip = vec3<f32>(0.0);
+    if (object.flags & 16u) != 0u {
+        let local_corner = vec3<f32>(local) + moved
+            + vec3<f32>(axis_unit(u_axis)) * push.x + vec3<f32>(axis_unit(v_axis)) * push.y;
+        out.previous_clip = (object.prev_local_to_clip * vec4<f32>(local_corner, 1.0)).xyw;
+    }
     // And it loses every depth tie: where two seas meet on an edge of a cube body, the
     // collapsed sides of one lie in the plane of the other's top. HOLES_BACK_BIAS of the view
     // distance behind (reversed Z: a smaller depth), a back face is hidden only by a front
@@ -542,6 +554,7 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
         debug_bits = WALL_BIT;
     }
     out.normal = encoded;
+    out.object_flags = object.flags;
     // The cutout layer is drawn from both sides (see fs_cutout).
     let two_sided = item_layer(item) == LAYER_CUTOUT;
     let up_code = item_up_mode(item);
@@ -599,9 +612,10 @@ fn no_land() -> Land {
 
 // The land of the face ground map of `face` at the chart point `chart` (a = q_u, b = q_v in
 // metres relative to the cube centre, contract §2.3), docs/STREAMING.md §6.8.
-fn land_on_face(face: u32, chart: vec2<f32>) -> Land {
+fn land_on_face(face: u32, chart: vec2<f32>, flags: u32) -> Land {
     let uv = (chart + vec2<f32>(frame.ground_map.x)) * frame.ground_map.y;
-    return land_from_texel(textureSampleLevel(ground_map, ground_sampler, uv, face, 0.0));
+    let address = ground_address(ground_map, face, flags, chart, uv);
+    return land_from_texel(textureSampleLevel(ground_map, ground_sampler, address.xy, u32(address.z), 0.0));
 }
 
 // The tint of grass (class 1) and foliage (class 2) varies across the land like the biomes of
@@ -936,7 +950,7 @@ fn place_of(v: VoxelVertex, face: u32) -> Place {
             axis_component(position, (n + 1u) % 3u),
             axis_component(position, (n + 2u) % 3u),
         );
-        out.land = land_on_face(up, chart);
+        out.land = land_on_face(up, chart, v.object_flags);
     } else {
         out.land = land_at(out.plane);
     }
@@ -1074,13 +1088,15 @@ fn dither_threshold(pixel: vec2<f32>) -> u32 {
 fn fade_keeps(v: VoxelVertex, pixel: vec2<f32>) -> bool {
     let threshold = dither_threshold(pixel);
     let level = fade_level_of(v);
-    return select((threshold < level), (threshold >= level), fade_parent_of(v));
+    return threshold < object_fade_level(v.object_flags)
+        && select((threshold < level), (threshold >= level), fade_parent_of(v));
 }
 
 struct GBuffer {
     @location(0) albedo: vec4<f32>,
     @location(1) normal: vec4<f32>,
     @location(2) material: vec4<f32>,
+    @location(3) velocity: vec2<f32>,
 }
 
 // The G-buffer texels of a fragment. `inside` marks a back face of foliage: the inside of a
@@ -1097,6 +1113,17 @@ fn gbuffer(
     openness: f32,
 ) -> GBuffer {
     var out: GBuffer;
+    // Positive max-half marks static geometry; zero is a valid moving-grid velocity.
+    out.velocity = vec2<f32>(65504.0);
+    if (v.object_flags & 16u) != 0u {
+        out.velocity = vec2<f32>(-32768.0);
+        if v.previous_clip.z > 0.0 {
+            let pixel_scale = vec2<f32>(0.5,-0.5) * frame.viewport.xy;
+            let previous_pixel = 0.5 * frame.viewport.xy + (v.previous_clip.xy / v.previous_clip.z) * pixel_scale;
+            let jitter = vec2<f32>(frame.sky_zenith.w, frame.sky_horizon.w) * pixel_scale;
+            out.velocity = clamp(previous_pixel - v.position.xy + jitter, vec2<f32>(-32768.0), vec2<f32>(32768.0));
+        }
+    }
     // The albedo's alpha is the pixel's fade code for the lighting pass, in 255ths
     // (FADE_CODE_FULL and fade_code_* in voxel/common.wgsl): 255 an item that keeps every
     // threshold, 1 + level for a fading child and 18 + level for a fading parent (level
@@ -1124,7 +1151,13 @@ fn gbuffer(
     let wall = debug_colour_kind(v) == 0u && (v.bits.y & WALL_BIT) != 0u;
     let flag = select(select(1.0, 0.0, terrain), select(2.0 / 3.0, 1.0 / 3.0, terrain), wall);
     out.normal = vec4<f32>(normal, terms.x, flag);
-    out.material = vec4<f32>(terms.y, terms.z, translucency(v, m), select(openness, 0.0, inside));
+    var transmission = translucency(v, m);
+    let slot = v.object_flags & 15u;
+    if slot != 0u {
+        let c = u32(round(transmission * 15.0));
+        transmission = f32((c << 4u) | (c ^ slot)) / 255.0;
+    }
+    out.material = vec4<f32>(terms.y, terms.z, transmission, select(openness, 0.0, inside));
     return out;
 }
 

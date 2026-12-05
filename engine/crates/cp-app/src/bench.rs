@@ -47,7 +47,7 @@ use crate::scene::hills::{HillsScene, Reach};
 use crate::scene::sky::daylight;
 use crate::scene::structures::{self, StructureScene};
 use crate::shot::SHOT_FORMAT;
-use crate::stage::{Engine, Stage, make_renderer, open_headless, renderer_config};
+use crate::stage::{Engine, Stage, make_legacy_renderer, open_headless, renderer_config};
 use crate::stats::Summary;
 use crate::{Failure, write_file};
 
@@ -125,7 +125,7 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
     let engine = Engine::new()?;
     let gpu = open_headless()?;
     let config = renderer_config(&gpu, SHOT_FORMAT);
-    let mut renderer = make_renderer(&gpu, &engine.assets, &config)?;
+    let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &config)?;
     if let Some(mode) = args.path {
         renderer
             .set_draw_mode(mode)

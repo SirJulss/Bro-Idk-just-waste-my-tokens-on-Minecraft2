@@ -1,0 +1,31 @@
+[
+  {
+    "command": "cargo test --offline -p cp-universe --release --test conic_reference -- --test-threads=1 --nocapture --include-ignored",
+    "exit_code": 0,
+    "tests": 6,
+    "status": "pass",
+    "output": [
+      "e=0.8, 102.5 ns/state",
+      "e=1.2, 600.9 ns/state",
+      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --lib conic:: -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 6,
+    "status": "pass",
+    "output": [
+      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --test universe_golden pinned_sixteen -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s"
+    ]
+  }
+]

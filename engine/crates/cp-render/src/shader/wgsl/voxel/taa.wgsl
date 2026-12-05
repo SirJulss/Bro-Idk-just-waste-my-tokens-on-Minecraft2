@@ -12,7 +12,7 @@
 #include "voxel/common.wgsl"
 #include "common/fullscreen.wgsl"
 
-// The parameters of the pass (cp_render::voxel::taa::GpuTaa, 144 bytes).
+// The static resolve's 144-byte uniform and the renderer's extended 160-byte layout.
 struct Taa {
     // Clip space without this frame's jitter → render space.
     clip_to_render: mat4x4<f32>,
@@ -24,12 +24,19 @@ struct Taa {
     params: vec4<f32>,
 }
 
+struct TaaFrame {
+    base: Taa,
+    exposure: vec4<f32>,
+}
+
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<uniform> taa: Taa;
+@group(0) @binding(1) var<uniform> static_taa: Taa;
+@group(0) @binding(1) var<uniform> frame_taa: TaaFrame;
 @group(0) @binding(2) var current_texture: texture_2d<f32>;
 @group(0) @binding(3) var depth_texture: texture_depth_2d;
 @group(0) @binding(4) var history_texture: texture_2d<f32>;
 @group(0) @binding(5) var history_sampler: sampler;
+@group(0) @binding(6) var velocity_texture: texture_2d<f32>;
 
 @vertex
 fn vs_fullscreen(@builtin(vertex_index) vertex: u32) -> FullscreenVertex {
@@ -64,7 +71,7 @@ fn from_ycocg(c: vec3<f32>) -> vec3<f32> {
 // The history at `uv` with a Catmull-Rom filter in five bilinear taps (Jimenez 2016): sharper
 // than one bilinear tap, so that the image does not soften frame by frame while the camera
 // moves.
-fn sample_history(uv: vec2<f32>) -> vec3<f32> {
+fn sample_history(uv: vec2<f32>) -> vec4<f32> {
     let size = frame.viewport.xy;
     let position = uv * size;
     let center = floor(position - 0.5) + 0.5;
@@ -79,18 +86,18 @@ fn sample_history(uv: vec2<f32>) -> vec3<f32> {
     let tc12 = (center + w2 / w12) / size;
     let tc0 = (center - 1.0) / size;
     let tc3 = (center + 2.0) / size;
-    let a = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc12.x, tc0.y), 0.0).rgb;
-    let b = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc0.x, tc12.y), 0.0).rgb;
-    let c = textureSampleLevel(history_texture, history_sampler, tc12, 0.0).rgb;
-    let d = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc3.x, tc12.y), 0.0).rgb;
-    let e = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc12.x, tc3.y), 0.0).rgb;
+    let a = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc12.x, tc0.y), 0.0);
+    let b = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc0.x, tc12.y), 0.0);
+    let c = textureSampleLevel(history_texture, history_sampler, tc12, 0.0);
+    let d = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc3.x, tc12.y), 0.0);
+    let e = textureSampleLevel(history_texture, history_sampler, vec2<f32>(tc12.x, tc3.y), 0.0);
     let wa = w12.x * w0.y;
     let wb = w0.x * w12.y;
     let wc = w12.x * w12.y;
     let wd = w3.x * w12.y;
     let we = w12.x * w3.y;
     let color = (a * wa + b * wb + c * wc + d * wd + e * we) / (wa + wb + wc + wd + we);
-    return max(color, vec3<f32>(0.0));
+    return max(color, vec4<f32>(0.0));
 }
 
 // `value` moved along the line to the centre of the box [lo, hi] until it lies inside.
@@ -107,9 +114,32 @@ fn clip_to_box(value: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment
+fn fs_limit_hdr() -> @location(0) vec4<f32> {
+    return vec4<f32>(vec3<f32>(60000.0), 0.0);
+}
+
+@fragment
 fn fs_taa(v: FullscreenVertex) -> @location(0) vec4<f32> {
+    return resolve(v, static_taa, 1.0, vec2<f32>(65504.0));
+}
+
+@fragment
+fn fs_taa_frame(v: FullscreenVertex) -> @location(0) vec4<f32> {
+    var velocity = vec2<f32>(65504.0);
+    let pixel = vec2<i32>(v.position.xy);
+    if frame.anchor.w < 0.5 {
+        return textureLoad(current_texture, pixel, 0);
+    }
+    if frame_taa.exposure.y != 0.0 && textureLoad(depth_texture, pixel, 0) > 0.0 {
+        velocity = textureLoad(velocity_texture, pixel, 0).rg;
+    }
+    return resolve(v, frame_taa.base, frame_taa.exposure.x, velocity);
+}
+
+fn resolve(v: FullscreenVertex, taa: Taa, exposure_ratio: f32, velocity: vec2<f32>) -> vec4<f32> {
     let pixel = vec2<i32>(v.position.xy);
     let last = vec2<i32>(frame.viewport.xy) - vec2<i32>(1);
+    let current_rgba = textureLoad(current_texture, pixel, 0);
     // The neighbourhood of this frame: its mean and spread, and the nearest depth (reversed Z:
     // the largest), whose motion is the pixel's, so that moving edges keep their foreground.
     var sum = vec3<f32>(0.0);
@@ -118,10 +148,15 @@ fn fs_taa(v: FullscreenVertex) -> @location(0) vec4<f32> {
     var nearest = 0.0;
     var luma_min = 1e9;
     var luma_max = -1e9;
+    var alpha_min = current_rgba.a;
+    var alpha_max = current_rgba.a;
     for (var dy = -1; dy <= 1; dy += 1) {
         for (var dx = -1; dx <= 1; dx += 1) {
             let p = clamp(pixel + vec2<i32>(dx, dy), vec2<i32>(0), last);
-            let c = to_ycocg(compress(textureLoad(current_texture, p, 0).rgb));
+            let sample = textureLoad(current_texture, p, 0);
+            let c = to_ycocg(compress(sample.rgb));
+            alpha_min = min(alpha_min, sample.a);
+            alpha_max = max(alpha_max, sample.a);
             sum += c;
             squares += c * c;
             luma_min = min(luma_min, c.x);
@@ -134,9 +169,9 @@ fn fs_taa(v: FullscreenVertex) -> @location(0) vec4<f32> {
     }
     let mean = sum / 9.0;
     let sigma = sqrt(max(squares / 9.0 - mean * mean, vec3<f32>(0.0)));
-    let current = expand(from_ycocg(center));
+    let current = min(expand(from_ycocg(center)), vec3<f32>(60000.0));
     if taa.params.y < 0.5 {
-        return vec4<f32>(current, 1.0);
+        return vec4<f32>(current, current_rgba.a);
     }
     // Where the surface of this pixel was in the last frame. The sky (depth 0) is a direction:
     // a point very far away moves with the rotation of the camera only.
@@ -147,11 +182,17 @@ fn fs_taa(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let point = taa.clip_to_render * vec4<f32>(ndc, max(nearest, 1e-7), 1.0);
     let prev = taa.render_to_prev_clip * vec4<f32>(point.xyz / point.w, 1.0);
     let prev_ndc = prev.xy / prev.w;
-    let uv = prev_ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-    if prev.w <= 0.0 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
-        return vec4<f32>(current, 1.0);
+    var uv = prev_ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    var in_front = prev.w > 0.0;
+    if velocity.x != 65504.0 {
+        uv = (v.position.xy + velocity) * frame.viewport.zw;
+        in_front = true;
     }
-    let history = to_ycocg(compress(sample_history(uv)));
+    if !in_front || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+        return vec4<f32>(current, current_rgba.a);
+    }
+    let previous = sample_history(uv);
+    let history = to_ycocg(compress(min(previous.rgb * exposure_ratio, vec3<f32>(60000.0))));
     // Motion of the pixel since the last frame, in pixels.
     let motion = length((uv - (v.position.xy * frame.viewport.zw)) * frame.viewport.xy);
     // The box is wider where the pixel stands still or creeps (GAMMA_STILL sigmas: sub-pixel
@@ -173,7 +214,8 @@ fn fs_taa(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let flicker = abs(clipped.x - center.x) / max(luma_max - luma_min, 0.02);
     weight = max(weight / (1.0 + 4.0 * flicker), min(least, 0.05));
     let blended = mix(clipped, center, weight);
-    return vec4<f32>(expand(from_ycocg(blended)), 1.0);
+    let alpha = mix(clamp(previous.a, alpha_min, alpha_max), current_rgba.a, weight);
+    return vec4<f32>(min(expand(from_ycocg(blended)), vec3<f32>(60000.0)), alpha);
 }
 
 // Width of the clipping box in standard deviations of the neighbourhood: for a pixel that

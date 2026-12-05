@@ -1,0 +1,30 @@
+[
+  {
+    "command": "cargo test --offline -p cp-universe --release --test e4_home u6_ -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 4,
+    "status": "pass",
+    "output": [
+      "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 100.51s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --lib u6_ -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 4,
+    "status": "pass",
+    "output": [
+      "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 1.27s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --lib catalogue:: -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 10,
+    "status": "pass",
+    "output": [
+      "thread 'catalogue::tests::stars_within_rejects_huge_radii' (7856) panicked at crates\\cp-universe\\src\\catalogue.rs:447:9:",
+      "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.01s"
+    ]
+  }
+]

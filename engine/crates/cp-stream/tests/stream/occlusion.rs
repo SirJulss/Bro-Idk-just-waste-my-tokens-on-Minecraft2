@@ -6,10 +6,10 @@
 
 use cp_core::coords::LodKey;
 use cp_core::math::{DVec3, IVec3};
-use cp_stream::StreamMode;
+use cp_stream::{StreamConfig, StreamMode, ViewDesc, ViewId, ViewKind};
 use cp_voxel::CellEdit;
 
-use crate::mock::{GRID, Harness, Setup, WorldSpec, test_config};
+use crate::mock::{GRID, Harness, Setup, WorldSpec, grid_view, primary_desc, test_config};
 
 /// The four roots of the far (−Z) half of the root set.
 fn far_roots(spec: &WorldSpec) -> Vec<LodKey> {
@@ -84,6 +84,41 @@ fn occlusion_is_off_with_the_eye_inside_the_occluder() {
         0,
         "an eye inside the occluder must see the far side refined"
     );
+}
+
+#[test]
+fn frustum_core_occlusion_requires_the_hook_and_an_exterior_eye() {
+    let spec = WorldSpec::small();
+    let far = far_roots(&spec);
+    for (enabled, height, expected) in [(false, 2.0, 0), (true, 2.0, 4), (true, -100.0, 0)] {
+        let config = StreamConfig {
+            frustum_core_occlusion: enabled,
+            ..test_config(StreamMode::Settle)
+        };
+        let mut h = Harness::new(config, &[(GRID, spec)], Setup::default());
+        let eye = spec.above(0.0, 0.0, height);
+        h.camera(eye, DVec3::NEG_Z, DVec3::ZERO);
+        h.grids[0].views[0].draw = false;
+        let telescope = ViewDesc {
+            id: ViewId(1),
+            kind: ViewKind::Frustum,
+            ..primary_desc()
+        };
+        h.views.push(telescope);
+        h.grids[0].views.push(grid_view(
+            telescope.id,
+            eye,
+            DVec3::NEG_Z,
+            DVec3::ZERO,
+            DVec3::Y,
+        ));
+        h.settle(3000);
+        assert_eq!(
+            leaves_among(&h, &far),
+            expected,
+            "hook {enabled}, height {height}"
+        );
+    }
 }
 
 #[test]
