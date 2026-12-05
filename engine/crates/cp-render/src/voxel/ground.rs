@@ -15,6 +15,7 @@
 //! cp-render knows no generator: the map is plain data, four channels per texel and layer.
 
 use cp_core::det;
+use wgpu::util::DeviceExt;
 
 use super::scene::VoxelError;
 
@@ -219,6 +220,7 @@ impl FaceGroundMaps {
 /// [`GroundMap::NO_RELIEF`] without relief) and their array views.
 #[derive(Debug)]
 pub(crate) struct GroundTexture {
+    pub(crate) sets: Option<wgpu::Buffer>,
     pub(crate) view: wgpu::TextureView,
     pub(crate) relief_view: wgpu::TextureView,
     pub(crate) uniform: [f32; 4],
@@ -242,17 +244,42 @@ fn upload(
     queue: &wgpu::Queue,
     label: &str,
     size: u32,
-    layers: &[&[[u8; 4]]],
+    layers: &[(u32, &[[u8; 4]])],
 ) -> (wgpu::TextureView, u64) {
-    // At most six layers.
-    let count = layers.len() as u32;
+    let extent = wgpu::Extent3d {
+        width: size,
+        height: size,
+        depth_or_array_layers: layers.len() as u32,
+    };
+    upload_regions(
+        device,
+        queue,
+        label,
+        extent,
+        layers.iter().enumerate().map(|(z, &(side, pixels))| {
+            (
+                wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: z as u32,
+                },
+                side,
+                pixels,
+            )
+        }),
+    )
+}
+
+fn upload_regions<'a>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    extent: wgpu::Extent3d,
+    regions: impl Iterator<Item = (wgpu::Origin3d, u32, &'a [[u8; 4]])>,
+) -> (wgpu::TextureView, u64) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: count,
-        },
+        size: extent,
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -260,27 +287,23 @@ fn upload(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    for (layer, texels) in (0..).zip(layers) {
+    for (origin, side, texels) in regions {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: 0,
-                    y: 0,
-                    z: layer,
-                },
+                origin,
                 aspect: wgpu::TextureAspect::All,
             },
             texels.as_flattened(),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(4 * size),
-                rows_per_image: Some(size),
+                bytes_per_row: Some(4 * side),
+                rows_per_image: Some(side),
             },
             wgpu::Extent3d {
-                width: size,
-                height: size,
+                width: side,
+                height: side,
                 depth_or_array_layers: 1,
             },
         );
@@ -291,15 +314,92 @@ fn upload(
     });
     (
         view,
-        u64::from(size) * u64::from(size) * 4 * u64::from(count),
+        u64::from(extent.width)
+            * u64::from(extent.height)
+            * 4
+            * u64::from(extent.depth_or_array_layers),
+    )
+}
+
+/// First-fit decreasing shelves. Six parallel layers store the same rectangle
+/// for all faces. A new group of six starts at the device's height limit.
+fn atlas_layout(maps: &[FaceGroundMaps], max_height: u32) -> (wgpu::Extent3d, Vec<wgpu::Origin3d>) {
+    let mut order: Vec<_> = (0..maps.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(maps[i].size));
+    let width = maps[order[0]].size;
+    let mut shelves: Vec<(wgpu::Origin3d, u32)> = Vec::new();
+    let mut origins = vec![wgpu::Origin3d::ZERO; maps.len()];
+    let (mut bottom, mut height, mut layer) = (0, 0, 0);
+    for i in order {
+        let side = maps[i].size;
+        let origin = if let Some((next, _)) = shelves
+            .iter_mut()
+            .find(|(next, h)| *h >= side && next.x + side <= width)
+        {
+            let at = *next;
+            next.x += side;
+            at
+        } else {
+            if bottom + side > max_height {
+                bottom = 0;
+                layer += 6;
+            }
+            let at = wgpu::Origin3d {
+                x: 0,
+                y: bottom,
+                z: layer,
+            };
+            shelves.push((wgpu::Origin3d { x: side, ..at }, side));
+            bottom += side;
+            height = height.max(bottom);
+            at
+        };
+        origins[i] = origin;
+    }
+    (
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layer + 6,
+        },
+        origins,
     )
 }
 
 impl GroundTexture {
+    fn set_uniforms(
+        device: &wgpu::Device,
+        maps: &[FaceGroundMaps],
+        origins: &[wgpu::Origin3d],
+    ) -> wgpu::Buffer {
+        let mut sets = [[[0f32; 4]; 2]; 16];
+        for ((row, map), at) in sets.iter_mut().zip(maps).zip(origins) {
+            *row = [
+                map.uniform(),
+                [at.x as f32, at.y as f32, at.z as f32, maps.len() as f32],
+            ];
+        }
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("body ground map extents"),
+            contents: bytemuck::bytes_of(&sets),
+            usage: wgpu::BufferUsages::UNIFORM,
+        })
+    }
+
     /// Creates the textures of `map` (already validated) and uploads them.
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, map: &GroundMap) -> Self {
-        let (view, land_bytes) =
-            upload(device, queue, "voxel ground map", map.size, &[&map.texels]);
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &GroundMap,
+        universe: bool,
+    ) -> Self {
+        let (view, land_bytes) = upload(
+            device,
+            queue,
+            "voxel ground map",
+            map.size,
+            &[(map.size, &map.texels)],
+        );
         let relief = !map.relief.is_empty();
         let (relief_view, relief_bytes) = if relief {
             upload(
@@ -307,7 +407,7 @@ impl GroundTexture {
                 queue,
                 "voxel ground relief",
                 map.size,
-                &[&map.relief],
+                &[(map.size, &map.relief)],
             )
         } else {
             no_relief(device, queue)
@@ -316,6 +416,7 @@ impl GroundTexture {
             view,
             relief_view,
             uniform: map.uniform(),
+            sets: universe.then(|| Self::set_uniforms(device, &[], &[])),
             origin: map.origin,
             relief,
             mode: 0,
@@ -324,15 +425,33 @@ impl GroundTexture {
     }
 
     /// Creates the textures of the face maps `maps` (already validated) and uploads them.
-    pub(crate) fn faces(device: &wgpu::Device, queue: &wgpu::Queue, maps: &FaceGroundMaps) -> Self {
-        let layers: Vec<&[[u8; 4]]> = maps.texels.iter().map(Vec::as_slice).collect();
+    pub(crate) fn faces(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        maps: &[FaceGroundMaps],
+        universe: bool,
+    ) -> Self {
+        let (extent, origins) = atlas_layout(maps, device.limits().max_texture_dimension_2d);
+        let regions = maps.iter().zip(&origins).flat_map(|(map, &origin)| {
+            map.texels.iter().enumerate().map(move |(face, pixels)| {
+                (
+                    wgpu::Origin3d {
+                        z: origin.z + face as u32,
+                        ..origin
+                    },
+                    map.size,
+                    pixels.as_slice(),
+                )
+            })
+        });
         let (view, land_bytes) =
-            upload(device, queue, "voxel face ground maps", maps.size, &layers);
+            upload_regions(device, queue, "voxel face ground maps", extent, regions);
         let (relief_view, relief_bytes) = no_relief(device, queue);
         Self {
             view,
             relief_view,
-            uniform: maps.uniform(),
+            uniform: maps[0].uniform(),
+            sets: universe.then(|| Self::set_uniforms(device, maps, &origins)),
             origin: [0.0, 0.0],
             relief: false,
             mode: 1,
@@ -360,7 +479,7 @@ fn no_relief(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, 
         queue,
         "voxel ground relief",
         1,
-        &[&[GroundMap::NO_RELIEF]],
+        &[(1, &[GroundMap::NO_RELIEF])],
     )
 }
 

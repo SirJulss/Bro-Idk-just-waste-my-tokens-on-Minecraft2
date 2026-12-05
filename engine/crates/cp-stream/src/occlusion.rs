@@ -15,6 +15,8 @@ use cp_core::face::Face;
 use cp_core::math::{DAabb, DVec3};
 use cp_voxel::{SourceShape, VoxelSnapshot};
 
+use crate::view::ViewParams;
+
 /// A grid's core occluder.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Occluder {
@@ -119,6 +121,17 @@ impl Occluder {
     /// True when `point` lies inside the (closed) occluder: occlusion is off for such an eye.
     pub(crate) fn contains(&self, point: DVec3) -> bool {
         self.current.is_some_and(|c| c.contains(point))
+    }
+
+    /// Views eligible for this grid's core test (bits match the node's occlusion memo).
+    pub(crate) fn view_mask(&self, views: &[ViewParams], frustum_core_occlusion: bool) -> u32 {
+        let mut mask = 0;
+        for (i, view) in views.iter().enumerate().take(u32::BITS as usize) {
+            if (view.is_omni() || frustum_core_occlusion) && !self.contains(view.eye) {
+                mask |= 1 << i;
+            }
+        }
+        mask
     }
 
     /// How far `eye` may move (m) before the occluder can hide `target` from it, 0 when that

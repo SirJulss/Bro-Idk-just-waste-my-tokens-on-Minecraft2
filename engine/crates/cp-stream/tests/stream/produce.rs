@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use cp_core::coords::{ChunkKey, LodKey};
 use cp_core::ids::{BlockStateId, GridId};
@@ -188,14 +189,22 @@ impl<B: MeshBackend<Mesh = MockMesh>> Drive<B> {
     }
 
     /// Steps until settled; the frames it took.
-    pub fn settle(&mut self, max_frames: u32) -> u32 {
-        for i in 0..max_frames {
+    pub fn settle(&mut self) -> u64 {
+        let start = Instant::now();
+        let first = self.frame;
+        loop {
             let report = self.step();
-            if report.settled && i > 2 {
-                return i + 1;
+            let frames = self.frame - first;
+            if report.settled && frames >= 4 {
+                return frames;
             }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "not settled after 60 s ({frames} frames): {:?}",
+                self.streamer.settle_blockers()
+            );
+            std::thread::sleep(Duration::from_millis(1));
         }
-        panic!("not settled within {max_frames} frames");
     }
 
     /// The sink's items of `grid`: key → (display, regular quads).
@@ -418,7 +427,7 @@ fn realtime_flight_validates_and_holds_the_predicted_meshes() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     drive.streamer.set_mode(StreamMode::Settle);
-    let frames = drive.settle(20_000);
+    let frames = drive.settle();
     let spec = WorldSpec::small();
     let snapshot = Arc::clone(&drive.grids[0].snapshot);
     let held = drive.held(GRID);
@@ -490,7 +499,9 @@ fn flaky_roots(frames: u32) -> (u64, Vec<LodKey>, Held) {
         panic: meshed[1],
     });
     let streamer = Streamer::new(
-        test_config(StreamMode::Realtime),
+        // Results are due at a fixed frame even if no worker got CPU time. The frame clock
+        // can then exercise the same back-off windows on every run.
+        test_config(StreamMode::DETERMINISTIC),
         jobs.spawner(),
         backend,
         stream_tables(),
@@ -506,7 +517,6 @@ fn flaky_roots(frames: u32) -> (u64, Vec<LodKey>, Held) {
     );
     for _ in 0..frames {
         drive.step();
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let failed = drive.streamer.stats().failed;
     let held = drive.held(GRID);
@@ -526,7 +536,7 @@ fn failing_and_panicking_builds_are_contained() {
     );
     assert_eq!(failed, 2, "one refused and one panicking build");
     assert!(!held.contains_key(&meshed[0]) && !held.contains_key(&meshed[1]));
-    // The other meshed roots were built by the same pumps.
+    // The same producer still built the other meshed roots.
     for key in &meshed[2..] {
         assert!(held.contains_key(key), "{key:?} is not held");
     }
@@ -570,7 +580,7 @@ fn a_regrown_grid_id_is_served_nothing_of_the_removed_world() {
     let forward = DVec3::new(1.0, 0.3, -0.5);
     for height in [40.0, 300.0, 900.0, 2500.0] {
         drive.camera(old.above(50.0, 20.0, height), forward, DVec3::ZERO);
-        drive.settle(20_000);
+        drive.settle();
     }
     drive.streamer.remove_grid(GRID, &mut drive.sink);
     drive.grids.retain(|g| g.grid != GRID);
@@ -578,7 +588,7 @@ fn a_regrown_grid_id_is_served_nothing_of_the_removed_world() {
     drive.add(GRID, new, new.desc(GRID));
     for height in [2500.0, 900.0, 300.0, 40.0] {
         drive.camera(new.above(50.0, 20.0, height), forward, DVec3::ZERO);
-        drive.settle(20_000);
+        drive.settle();
     }
     let snapshot = Arc::clone(&drive.grids[0].snapshot);
     let held = drive.held(GRID);

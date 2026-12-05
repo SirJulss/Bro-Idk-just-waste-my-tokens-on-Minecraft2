@@ -1,18 +1,18 @@
 //! Shots of the cube scene (docs/STREAMING.md §8.6).
 //!
 //! - **Showcase** (`--camera n`, [`showcase`]): the stream settles at shot `n` of
-//!   [`SHOWCASE`](crate::scene::cube::SHOWCASE) (Settle mode until the wanted cut is drawn),
+//!   [`SHOWCASE`](crate::scene::cube::SHOWCASE) until the wanted cut is drawn,
 //!   then [`SHOWCASE_FRAMES`] frames of temporal anti-aliasing are rendered; the last is saved.
 //! - **Route** (`--route r --time t`, [`route_shot`]): the scripted edits up to `t − 8 s` are
 //!   applied, the stream settles at the route's camera of `t − 8 s` (or of 0 for earlier times),
 //!   then Deterministic mode runs the route at 60 Hz up to `t`. The last
 //!   [`FLIGHT_HISTORY_FRAMES`] frames before `t` are rendered at 30 fps camera steps, each after
-//!   two 60 Hz stream steps, and the frame at `t` is saved; the other steps flush the scene's
-//!   uploads within its budget. Shots at `t` and `t + 1/30 s` are the motion pairs of the beauty
+//!   two 60 Hz stream steps. At `t` the final view settles before it is drawn. The other steps
+//!   flush uploads within budget. Shots at `t` and `t + 1/30 s` are the motion pairs of the beauty
 //!   review. Everything the stream does is then a function of content, generators, route and
 //!   frame index (I12), so two shots of the same arguments match.
 //!
-//! The route shot settles in Deterministic mode ([`settle_deterministically`]), not in Settle
+//! Shots settle in Deterministic mode, not in Settle
 //! mode as §8.6 says: Settle mode applies results in the order the workers finish them and
 //! leaves timing-dependent state (memory-cache contents) that the replay inherits; two shots of
 //! `lowpass` at 42 s after Settle mode differed in 737 of 57,600 pixels (up to 14 steps), after
@@ -29,10 +29,12 @@ use cp_render::headless::RgbaImage;
 use cp_render::voxel::{DrawMode, FrameStats};
 use cp_stream::StreamMode;
 
-use crate::bench::stream::{CubeSession, DiskCache, SessionOptions, apply_route_edits};
+use crate::bench::stream::{
+    CubeSession, DiskCache, SETTLE_TIMEOUT, SessionOptions, apply_route_edits,
+};
 use crate::cli::ShotArgs;
 use crate::metrics::ImageMetrics;
-use crate::scene::cube::{ROUTE_HZ, RouteName, SHOWCASE, SunAt, light};
+use crate::scene::cube::{CubeCamera, ROUTE_HZ, RouteName, SHOWCASE, SettleReport, SunAt, light};
 use crate::scene::sky::Sun;
 use crate::shot::{FLIGHT_FRAME_RATE, FLIGHT_HISTORY_FRAMES, ShotInfo};
 use crate::{Failure, image, write_file};
@@ -83,6 +85,22 @@ fn capture(session: &mut CubeSession) -> Result<RgbaImage, Failure> {
         .map_err(|error| Failure::new(format!("cannot read the shot back: {error}")))
 }
 
+/// Waits for this view's complete cut, including fades, before rendering any of its pixels.
+fn settle_for_shot(
+    session: &mut CubeSession,
+    camera: &CubeCamera,
+) -> Result<SettleReport, Failure> {
+    let size = session.size();
+    session.world.settle_in_mode(
+        &mut session.renderer,
+        &session.gpu,
+        camera,
+        size,
+        StreamMode::DETERMINISTIC,
+        SETTLE_TIMEOUT,
+    )
+}
+
 /// Settles at showcase shot `index` and renders it (see the module documentation).
 ///
 /// # Errors
@@ -100,7 +118,7 @@ pub fn showcase(
         ))
     })?;
     let sun = shot_sun(session, &shot.camera, sun, shot.sun);
-    let settled = session.settle(&shot.camera)?;
+    let settled = settle_for_shot(session, &shot.camera)?;
     log::info!(
         "shot: showcase {index} `{}` settled in {} updates, {:.1} s, {} resident",
         SHOWCASE[index].name,
@@ -117,7 +135,7 @@ pub fn showcase(
     let mut stats = None;
     let mut failure = None;
     for _ in 0..SHOWCASE_FRAMES {
-        let rendered = session.frame(&shot.camera, sun).and_then(|(_, frame)| {
+        let rendered = session.render(&shot.camera, sun).and_then(|frame| {
             session
                 .renderer
                 .wait_for_gpu(&session.gpu)
@@ -179,7 +197,9 @@ pub struct DeterministicSettle {
     pub settled: bool,
 }
 
-/// Settles the stream at `camera` in Deterministic mode: one update after another, every
+/// Bounded replay setup for recordings and benchmark diagnostics. Shots use
+/// `settle_for_shot` and propagate a timeout before capture.
+/// Runs at `camera` in Deterministic mode: one update after another, every
 /// upload flushed at once, until the streamer is settled or [`MAX_SETTLE_UPDATES`] updates
 /// have run; the stream stays in Deterministic mode. Unlike Settle mode, whose result order
 /// follows the workers' timing, everything here is a function of the frame index, so the state
@@ -251,15 +271,10 @@ pub fn route_shot(
         &mut receipts,
     );
     let size = session.size();
-    let settled = settle_deterministically(session, &route.camera(first));
+    let settled = settle_for_shot(session, &route.camera(first))?;
     log::info!(
-        "shot: route `{name}` settled at {first:.3} s in {} deterministic updates{}",
-        settled.updates,
-        if settled.settled {
-            ""
-        } else {
-            " (not settled)"
-        }
+        "shot: route `{name}` settled at {first:.3} s in {} deterministic updates",
+        settled.frames
     );
     let final_camera = route.camera(time);
     let fixed_sun = sun.map(|_| shot_sun(session, &final_camera, sun, SunAt::Clock(time)));
@@ -269,7 +284,11 @@ pub fn route_shot(
         let camera = route.camera(t);
         if k > 0 {
             apply_route_edits(&mut session.world, &route, &mut last_t, t, &mut receipts);
-            session.world.frame(&mut session.renderer, &camera, size);
+            if k == steps {
+                settle_for_shot(session, &camera)?;
+            } else {
+                session.world.frame(&mut session.renderer, &camera, size);
+            }
         }
         if renders_step(k, steps) {
             let frame = session.render(&camera, fixed_sun.unwrap_or(SunAt::Clock(t)))?;
@@ -362,6 +381,61 @@ pub fn run(args: &ShotArgs) -> Result<ShotInfo, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cp_jobs::{JobClass, Priority};
+    use cp_render::debug_view::DebugView;
+    use std::time::Duration;
+
+    #[test]
+    fn showcase_17_settles_at_the_same_update_with_delayed_workers() {
+        let options = SessionOptions {
+            width: 320,
+            height: 180,
+            path: None,
+            hiz: None,
+            temporal_aa: true,
+            generator: None,
+            disk: DiskCache::Off,
+            view: DebugView::Off,
+        };
+        let mut baseline = None;
+        for delay_workers in [false, true] {
+            let mut session = match CubeSession::open_with(&options, false) {
+                Ok(session) => session,
+                Err(error)
+                    if error.message().contains("no GPU adapter found")
+                        || error.message().contains("none of the requested backends") =>
+                {
+                    log::warn!("skipping showcase 17: {error}");
+                    return;
+                }
+                Err(error) => panic!("cannot open showcase 17: {error}"),
+            };
+            if delay_workers {
+                for _ in 0..session.engine.jobs.threads() {
+                    session.engine.jobs.spawn_detached(
+                        Priority::new(JobClass::Interactive, 0),
+                        |_| {
+                            std::thread::sleep(Duration::from_millis(100));
+                        },
+                    );
+                }
+            }
+            let shot = showcase(&mut session, 17, None).expect("camera 17 settles and renders");
+            let last = session.world.last_report();
+            assert!(last.settled && last.resident > 0);
+            let state = (session.world.frame_index(), last.resident);
+            if let Some((first_state, first_pixels)) = baseline.take() {
+                assert_eq!(state, first_state, "timing changed the settled stream");
+                assert!(
+                    shot.image.pixels == first_pixels,
+                    "timing changed the image"
+                );
+            } else {
+                baseline = Some((state, shot.image.pixels));
+            }
+            session.close().expect("the session closes");
+        }
+    }
 
     #[test]
     fn route_shots_replay_eight_seconds_and_render_the_last_25_steps_at_30_fps() {

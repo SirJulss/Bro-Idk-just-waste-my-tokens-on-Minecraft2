@@ -4,7 +4,8 @@
 v3 (the "contract"); where this file needs v3 to change, §12 lists the proposed text and v3 stays
 authoritative until the lead applies it. Synthesised from three independent designs and two judge
 verdicts; the base is the design "zukunft" (highest summed judge total, 91), with the grafts,
-fixes and corrections recorded in §13.
+fixes and corrections recorded in §13. E3 was accepted under K6 (§14). The amendment of
+2026-11-30 applies `UNIVERSUM.md` §12 S1–S4 for E4 day 0.
 
 **Conventions.**
 - Units: m, s, ms, px, bytes. "px" without qualifier = pixels of a 1080-line reference viewport.
@@ -335,6 +336,7 @@ pub struct StreamFrame<'a> { pub frame: u64, pub clock_ms: u32, pub taa_cut: boo
 ```
 
 Rules:
+- Every `StreamFrame` contains exactly one `GridFrame` per registered grid, sorted by `GridId`, including grids with no drawing view or receipts.
 - `cache_salt` = `cp_core::hash::hash_str(body key)` for bodies: a `BodyId` is a session-local list
   index and never enters a persistent hash (contract §2.5 rule 5). `None` for constructs (no disk
   cache).
@@ -817,11 +819,10 @@ from the quads. Any mismatch is an error, never a panic. `MeshDecodeError` imple
   distance 50 m, plane ground map, Hi-Z off until gate A8 decides.
 - `DebugView` gains variants 8–13; cp-app uses only `DebugView::ALL` and `from_id`
   (`cp-app/src/cli.rs:597, 813-816, 1120`).
-- Every pipeline is created at start-up; the total stays below 64 (11 today,
-  `cp-render/src/voxel/pipelines.rs:49`).
+- Every pipeline is created at start-up; the total stays below 64 (16 in E3, `cp-render/src/voxel/pipelines.rs:59`).
 
 ### 6.2 Draw item and frame words (frozen on day 0)
-`GpuDrawItem`, 64 bytes (`cp-render/src/voxel/layout.rs:371-400`), mirrored in `common.wgsl`; the
+`GpuDrawItem`, 64 bytes (`cp-render/src/voxel/layout.rs`, `GpuDrawItem`), mirrored in `common.wgsl`; the
 layout tests are extended:
 
 | word | bits | meaning |
@@ -837,16 +838,14 @@ layout tests are extended:
 | `reserved[0]` | 0–31 | ramp start, frame clock ms (u32, wrapping) |
 | `reserved[1]` | 0–31 | resident since, frame clock ms (written by cp-render when the mesh completes) |
 
-Today `fade` holds coverage in bits 0–7 and the complement in bit 8 (`layout.rs:286-291`,
-`common.wgsl:22-23`), and `reserved` is zero (`layout.rs:396-397`).
+E3 uses the `GpuDrawItem` layout above (`voxel/layout.rs`, mirrored in `voxel/common.wgsl`).
+`GpuObject` (224 B) stores lattice centre `o` as i32 bits in `reserved` (0 otherwise).
+Its E3 flags default to zero. E4 assigns them in `UNIVERSUM.md` §6.7.
 
-`GpuObject` (224 B, `layout.rs:478-506`): `reserved` (`layout.rs:502-503`) = the lattice centre `o`
-as i32 bits for planet objects, 0 otherwise; `flags` stays reserved for velocity.
-
-`GpuFrame` (464 B, `layout.rs:508-567`): `scratch[3]` (zero today, `layout.rs:540-542`) = frame clock
-ms; `sun_color.w` (zero, `layout.rs:522-523`) = cloud opacity (default 1.0); `sky_sunset.w` (zero,
-`layout.rs:549-550`) = space factor; `mode[3]` (zero, `layout.rs:543-544`) = ground-map mode (0 plane,
-1 faces); `ground_map` (`layout.rs:558-560`) in face mode = `(R, 1/(2R), texel m, side texels)`.
+`GpuFrame` is 496 B (`cp-render/src/voxel/layout.rs:908`). `scratch[3]` carries the frame
+clock in ms, `sun_color.w` cloud opacity, `sky_sunset.w` the space factor and `mode[3]`
+the ground-map mode (0 plane, 1 faces). In face mode `ground_map` holds
+`(R, 1/(size · texel), texel m, side texels)`.
 
 Counter buffer: `COUNTER_WORDS` 4 → 8 (`layout.rs:119-124`): [0] early class-0 draws, [1] early
 class-1 draws, [2] visible quads (`COUNTER_QUADS` stays 2), [3] in-frustum items, [4] late class-0
@@ -1103,7 +1102,7 @@ For node N (level L, voxel box `B_N` in lattice m) and every view v with `draw =
   point is convex, so the corners decide for the whole box.
 - **Hysteresis:** a leaf does not split while `B_N` is occluded; a split node merges for occlusion
   only once `B_N` grown by 10 % of its extent is occluded. Rechecked at least every 64 m of eye
-  travel. Frustum views never occlude. E4 adds other grids' oriented boxes to the same test.
+  travel. E3 Frustum views do not use core occlusion. E4 needs no cross-grid occlusion because far bodies are root-only (`UNIVERSUM.md` §5.6). Optional H-D1 applies this grid's core test to Frustum views with the eye outside the core. L5 requires it only if the 2° forecast exceeds 4,400 resident chunks or U20 breaks a cap.
 
 ### 7.5 Selection under hard caps
 - **Incremental walk.** An odometer Ω accumulates each frame the maximum over views of
@@ -1115,6 +1114,7 @@ For node N (level L, voxel box `B_N` in lattice m) and every view v with `draw =
   crossing a face plane. At most 6,000 visits per frame; an interrupted walk resumes in the same
   order next frame (grids by `GridId`, depth-first in child order). In tests and in Deterministic
   mode every 64th frame's incremental cut must equal a full walk.
+- Optional E4 H-D2 tracks the odometer and slack per grid so motion in one grid cannot force a walk in another. E4 can quantise far-grid eyes in cp-app (`UNIVERSUM.md` §5.3).
 - **Admission.** Nodes that want to split are admitted in descending priority
   `p(N) = max_v(priority_weight_v · k_v · e_v(N))` (k = 1 inside a Primary or Frustum view's frustum,
   0.5 outside) while: projected resident ≤ 0.8 · 5,500 = 4,400 (each admitted split adds its
@@ -1329,7 +1329,7 @@ honest.
   −`GravityField::field(p).acceleration`, normalised (`cp-universe/src/gravity.rs:94`;
   `SystemDef::gravity`, `system.rs:307`), which rolls the view over at edges; the sun from
   `SystemDef::body_frame` (`system.rs:345`) at the route clock; sky colours from the existing
-  `daylight` helper (`cp-app/src/scene/sky.rs:129`).
+  `daylight` helper (`cp-app/src/scene/sky.rs:143`).
 - Interim lighting: altitude = `‖q‖∞ − R`; fog density × `(1 − smoothstep(2 km, 8 km, altitude))`,
   fog falloff 0 above 2 km, horizon fade off; space = `smoothstep(0.5, 1.0, altitude /
   atmosphere_height)` (Heimat 8,000 m, `home.toml:73`); cloud opacity =
@@ -1742,7 +1742,7 @@ E4 and P1.
 | D6 | Exact wall masks; opaque and fluid wall ranges uploaded, cutout never (from "bild") | a mask change needs no re-upload; unneeded walls can show 0.05 px slivers (`layout.rs:86-94`); leaf sheets read as artefacts | generous masks ("durchsatz", "zukunft"); walls of all layers; re-upload on mask change |
 | D7 | Dormant walls-only chunks resident only while a wall is drawn (from "durchsatz"); readiness includes every chunk whose walls switch on (from "bild") | saves pool and items for underground chunks; no hole when a coarser neighbour shows air | "Opaque children count as ready at once" (holes); a static sealed-by-margin rule (wrong next to coarser neighbours) |
 | D8 | Never-split rules: core box, buried with a 32-cell shell and override check, occlusion with an edit-shrunk occluder (from "zukunft") | conservative at every drawn level; player excavations stay visible | an analytic "Deep" that ignores overrides ("durchsatz") |
-| D9 | Views Primary, Omni and Frustum with their own focal length (from "zukunft"); direction-independent LOD for Primary and Omni unless a cap binds | the owner's telescope and map camera (`docs/STAND.md:140-142`); turning never pops | the grazing factor ×1.45 (`src/render/lod.rs:212-241`); in-frustum-only gains and an off-frustum lever ("bild") |
+| D9 | Views Primary, Omni and Frustum with their own focal length (from "zukunft"); direction-independent LOD for Primary and Omni unless a cap binds | the owner's telescope and map camera (repo `docs/SPIELPLAN.md:314-321`); turning never pops | the grazing factor ×1.45 (`src/render/lod.rs:212-241`); in-frustum-only gains and an off-frustum lever ("bild") |
 | D10 | Cube-edge silhouette band and skyline gains, direction-independent (from "bild") | silhouettes and the limb are where pops are seen; thin node sets | no silhouette refinement |
 | D11 | Hard caps by priority-ordered admission: new splits below 80 %, kept to 100 %, forced merges above; pressure levers as slow levers | budgets hold without flapping at the boundary | a bias governor alone with a failure flag ("durchsatz") |
 | D12 | Incremental walk with odometer and slack, checked against a full walk (from "durchsatz") | keeps selection under 0.5 ms with thousands of nodes | a full best-first heap every frame ("zukunft") |
@@ -1772,8 +1772,12 @@ These decisions win over any rule above they change.
 | # | Decision | Reason |
 |---|---|---|
 | K1 | A17 passes with desired drawn leaves ≤ 4,400 at every pose and in-frustum ≤ 1,120 at every pose, or ≤ 1,400 at a pose whose route section keeps in-frustum ≤ 1,120 in every frame of the real-time bench (A2). The forecast maximum is reported. | The forecast counts every mixed chunk as drawn, and its poses are built by hand. At integration the real-time benches stayed at most 1,111, 1,107, 912 and 1,034 in frustum on `flight`, `lowpass`, `descent` and `edge`, while the forecast reached 1,309 at three `lowpass` poses. The hard cap of 1,400 held everywhere. |
-| K2 | Owner decision (28.11.: "lass die Schönheits-Dinge noch laufen"): the beauty loop (A20) runs although gates are red. On the owner's further request ("der Verbesserer kann dann Fable sein und Gates reparieren") its fixer runs on Fable 5.2 and repairs the red gates first, then the beauty actions, and measures every gate alone at the end of each round. A fix keeps every gate that passed at integration and makes no red gate worse than its integration value. Gates still red after the loop and the acceptance get a separate repair. | At integration (28.11., acceptance report 14:01) A3, A7, A8, A11, A12, A13, A15, A18 and A19 passed, and A17 passes by K1. A1, A2, A4, A5, A6, A9, A10, A14 and A16 were red, and A20 was not yet run. No beauty fix could therefore meet the literal A20 rule that A1–A19 still pass. |
+| K2 | Owner decision (28.11.: "lass die Schönheits-Dinge noch laufen"): the beauty loop (A20) runs although gates are red. On the owner's further request ("der Verbesserer kann dann … Gates reparieren") its fixer repairs the red gates first, then the beauty actions, and measures every gate alone at the end of each round. A fix keeps every gate that passed at integration and makes no red gate worse than its integration value. Gates still red after the loop and the acceptance get a separate repair. | At integration (28.11., acceptance report 14:01) A3, A7, A8, A11, A12, A13, A15, A18 and A19 passed, and A17 passes by K1. A1, A2, A4, A5, A6, A9, A10, A14 and A16 were red, and A20 was not yet run. No beauty fix could therefore meet the literal A20 rule that A1–A19 still pass. |
 | K3 | Measurement methods and deviations from the beauty loop (29.11., after the independent acceptance rejected E3). **Withdrawn:** A1's depth-based exclusion of enclosed background pixels (rays more than 1 m + 2 % of the distance below level-0 ground). Only pixels whose line of sight passed through cutout (leaf) geometry are excluded, and A1 is measured on all four routes. **Contract population restored for A4:** refine latency counts the refinements whose leaf had `e_eye > 1` in at least one frame; refinements that never lagged are not in the population. **Ratified:** A10 and the bias probe measure the shortest distance between the parent's and the child's skyline curve instead of the row difference, with unchanged thresholds; the pop probe samples every 5th frame; benches may pause Hi-Z below 2,048 items (Hi-Z stays off by default, A8); one saturated window satisfies A3. **Ratified deviations, documented in the code:** wall rule §5.3 b as "not solid towards the chunk", subject to I10; families without a held member switch without a ramp and do not count as transitions; core occlusion looks 1.5 s ahead; skyline nodes keep their slack while band nodes have slack 0; the pressure levers of §7.5 as built; holes-view back faces shrink by the edge overlap, provided the WP-F self-test still passes; disk-cache value v2 stores void chunks; cube generator up to VERSION 6 with the beauty changes (beach heights, far-canopy thresholds, boulders on level 0 only, bridge plateau); interim fog rules; forced merges next to waiting edit groups; showcase cameras and sun as built (the §8.6 table follows). **Required before acceptance:** 0 invariant failures (I10) in `--check` on flight, lowpass, descent and edge; the deterministic settle ends; A9's luminance step is measured; A16's Inline runs use Heimat `lowpass` with the real generator; A13 is shot at lattice offset 21,845; A14 compares 200 real cache entries with fresh builds. | The beauty fixers changed measurement code without a lead decision. Each change is kept only if it measures the contract's intent more truly, never because it is easier to pass. A1's depth rule is blind just below ridges. The all-refinements population made A4's P99 trivially 0 (the lagging refinements alone had P99 350 ms). A row difference explodes on steep flanks for sub-pixel shifts. |
 | K5 | After the second acceptance (29.11., 12:13), for repair round 2 and every later acceptance. **A1:** the leaf exemption of K3 is decided by material, not by geometry type. A pixel whose line of sight ends in sky between canopy (leaf) cells of any level, including far-canopy blocks, is a leaf gap, not a hole. Pixels classed "solid" (real cracks) must be 0 on all four routes. **Ratified, if their conditions hold:** (a) splits whose parent is already seen too coarse (`e_eye > 1`) use the 66 ms fast fade, as long as fast fades stay ≤ 2 % of transitions (A4); (b) mask and fade changes do not count against the 512 sink operations per frame, which still bound mesh uploads and inserts; (c) the two added skyline rules, which must keep their tests. **Measurement rules:** A9 needs at least 200 measurable families on route frames, so the probe samples more of the route instead of lowering the minimum. Families whose whole change stays below 2/255 may be left out, and the report gives their number. A13's copy-against-copy shot is the contract method, and the streamed shot is reported as well. A14's fresh builds must call the production build path, not a copy of it. **Timing gates (A2, A5, A6, A7)** count only if the machine was idle; a disturbed run is repeated. | The second acceptance found real defects behind A1 (13 one-pixel cracks on level 5 at 8.7–10.7 km) and A9 (a 2 km square that darkens while level-6 water fades over water). These must be fixed. It also showed that K3's literal leaf rule misses far-canopy blocks, which are not cutout geometry. The repair's deviations (a)–(c) serve the contract's intent as long as the conditions named here hold. A browser video until 11:12 disturbed A2 and A6 in the acceptance run; both passed when repeated on an idle machine. |
 | K4 | A20 is accepted with open points after the round limit (6 rounds: 5.96, 6.07 and 5.79, weakest criterion 5), once A1–A19 pass. The judges' prioritised actions of rounds 1–6 are handed to the E5, E6 and E7 contracts as a beauty backlog. | Most of the remaining actions concern light and atmosphere (E5), terrain (E6), or water and clouds (E7), not streaming. E2 was accepted the same way after its loop. |
 | K6 | **E3 is accepted with open points** (lead decision, 29.11., 16:20, after the third independent acceptance). Green: A2–A8, A11–A13, A15–A19, with check.ps1 at 1,483 tests and 0 invariant failures on all four routes. **Open points:** **O1** (A1) thirteen one-pixel notches in the level-5/6 rim at 8.6–10.7 km, plus clear sight lines past far mountains; fix in a follow-up that addresses the rim notch and how the sea level is lowered. **O2** (A9) luminance step at the end of a fade ramp from the TAA history clipping, 72.5 % of 400 families within 0.25; fix in E5's TAA rework. **O3** (A10) skyline displacement P95 0.563 and max 1.425 coarse cells at the +X/+Z edge crest and on band-limited mountains; fix in E6 with an edge-crest redesign and band limits. **O4** (A14) the 200 byte-equal entries are checked against a copy of the build path; a public cp-stream build API must follow. **O5** showcase camera 12 shows 8 back-face pixels at the edge land strip. **O6** the edge route, which no gate measures, has frames over 20 ms and late refinements at P99 of about 1 s. **Ratified:** cube generator VERSION 8 with the CUBE_TREES style; the A9 method (12 active, several picks per frame, 4 routes × 2 passes; families whose parent and child images are equal in the first ramp frame are released as unseen); the G-buffer albedo alpha carrying a fade code. **E4 day 0 must reconcile that alpha with UNIVERSUM.md's light slot**, which uses the same byte. A20 is accepted with open points (6 rounds: 5.96, 6.07 and 5.79). | Three repair rounds closed I10, the settle, A2, A4, A5, A6, A14's hit rate and A16, and fixed the real A9 and A1 defects found by the new tools. The rest is small, and most of it belongs to milestones that rework the same code (E5: TAA; E6: terrain at the edges), or needs an API (O4). Further rounds this week would use the budget left before the owner's 85 % limit without a clear gain. |
+| K7 | Shots settle deterministically (2026-11-30, found by E4's hook agent while measuring U11). Every `cpe shot`, showcase camera and route shot adopts worker results in a fixed order and captures only when the stream is settled (`is_settled()`: builds, uploads and fades done, the wanted residency reached), with a 15-minute cap that names the open conditions; routes wait at their start and before the target frame. For shots this replaces the time budget of §8.6; the interactive game keeps it. Hills and structures insert finished chunks sorted by object and `LodKey`. | Two runs of the same binary differed under load (`cube` camera 17: 3,247 vs 3,337 resident chunks, 23,037 pixels off by up to 16/255), so U11 and A16 could not be measured. With the fix all 40 shot pairs are PNG-byte-identical under a parallel release build, and a regression test renders camera 17 with and without a 100 ms worker delay. |
+
+The day-0 decision of 2026-11-30 closes K6's alpha question. Albedo A retains the E3 fade code.
+The light slot shares material B with translucency (`UNIVERSUM.md` §6.7 and §14 L10).

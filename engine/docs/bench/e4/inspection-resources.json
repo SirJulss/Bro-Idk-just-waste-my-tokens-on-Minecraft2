@@ -1,0 +1,28 @@
+{
+  "legacy_allocated_bytes": 298816640,
+  "universe_allocated_bytes": 392157840,
+  "e4_extra_allocated_bytes": 93341200,
+  "live_pipelines": 31,
+  "base_cache_bytes": 464995456,
+  "body_edges_m": [
+    40960,
+    5500,
+    11000,
+    22000,
+    38000,
+    23000,
+    19000,
+    18000
+  ],
+  "base_cache_per_body_bytes": [
+    134217728,
+    33554432,
+    33554432,
+    38720000,
+    115520000,
+    42320000,
+    33554432,
+    33554432
+  ],
+  "ground_maps_bytes": 34314244
+}

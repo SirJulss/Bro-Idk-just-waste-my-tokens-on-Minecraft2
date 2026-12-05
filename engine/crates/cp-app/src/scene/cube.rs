@@ -568,18 +568,32 @@ impl CubeWorld {
         timeout: Duration,
     ) -> Result<SettleReport, Failure> {
         let previous = self.streamer.mode();
-        self.set_mode(StreamMode::Settle);
+        let result =
+            self.settle_in_mode(renderer, gpu, camera, viewport, StreamMode::Settle, timeout);
+        self.set_mode(previous);
+        result
+    }
+
+    /// Drives the fixed view to its wanted cut, flushes all uploads and leaves the mode in
+    /// place. Shots use deterministic result delivery and the frame-index clock throughout.
+    pub(crate) fn settle_in_mode(
+        &mut self,
+        renderer: &mut VoxelRenderer,
+        gpu: &GpuContext,
+        camera: &CubeCamera,
+        viewport: (u32, u32),
+        mode: StreamMode,
+        timeout: Duration,
+    ) -> Result<SettleReport, Failure> {
+        self.set_mode(mode);
         let started = Instant::now();
         let mut frames = 0_u32;
-        let outcome = loop {
+        loop {
             let report = self.frame(renderer, camera, viewport);
             renderer.scene_mut().flush_all_uploads(gpu);
             frames += 1;
-            if self.streamer.is_settled() {
-                break Ok(report);
-            }
-            if started.elapsed() > timeout {
-                break Err(Failure::new(format!(
+            if started.elapsed() >= timeout {
+                return Err(Failure::new(format!(
                     "the cube did not settle within {:.0} s ({frames} updates; last: {} \
                      resident, {} queued, {} running, {} families; waiting for: {})",
                     timeout.as_secs_f64(),
@@ -590,17 +604,17 @@ impl CubeWorld {
                     self.streamer.settle_blockers().join(", ")
                 )));
             }
-            if report.results == 0 && report.sink_ops == 0 {
+            if self.streamer.is_settled() {
+                return Ok(SettleReport {
+                    frames,
+                    seconds: started.elapsed().as_secs_f64(),
+                    last: report,
+                });
+            }
+            if mode == StreamMode::Settle && report.results == 0 && report.sink_ops == 0 {
                 std::thread::sleep(Duration::from_millis(1));
             }
-        };
-        self.set_mode(previous);
-        let last = outcome?;
-        Ok(SettleReport {
-            frames,
-            seconds: started.elapsed().as_secs_f64(),
-            last,
-        })
+        }
     }
 
     /// Changes the streamer's mode. Entering Deterministic (or Inline) mode starts its clock

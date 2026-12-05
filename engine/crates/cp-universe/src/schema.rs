@@ -43,7 +43,10 @@
 //! mean_anomaly_deg = 270.0           # at the epoch, t = 0
 //! ```
 //!
-//! Every key not listed here is an error, as is a key that does not belong to the body's kind.
+//! E4 optional keys: system distance scale and galactic angles, stellar temperature and
+//! luminosity, cube albedo and sRGB tint, air profiles in `[body.atmosphere]` and opaque
+//! generator settings in `[body.generator_params]` (UNIVERSUM §3.9).
+//! Unknown keys outside generator settings and keys on the wrong body kind are errors.
 //! Numbers may be written as integers or floats except where an integer is required. Angles
 //! are degrees in the file and radians in [`crate::BodyDef`].
 
@@ -58,9 +61,27 @@ use crate::document::{self, Entry, Table, Value};
 use crate::error::{DefinitionError, UniverseError};
 use crate::orbit::OrbitElements;
 use crate::system::SystemDef;
+use crate::{BodyDetails, ParamTable, ParamValue};
 
 const TOP_KEYS: &[&str] = &["system", "body"];
-const SYSTEM_KEYS: &[&str] = &["key", "display_name"];
+const SYSTEM_KEYS: &[&str] = &[
+    "key",
+    "display_name",
+    "distance_scale",
+    "galactic_tilt_deg",
+    "galactic_node_deg",
+];
+const AIR_KEYS: &[&str] = &[
+    "surface_density_kg_m3",
+    "scale_height_m",
+    "taper_m",
+    "extinction",
+    "rayleigh_per_m",
+    "mie_per_m",
+    "mie_g",
+    "absorption_per_m",
+    "tint",
+];
 const BODY_KEYS: &[&str] = &[
     "key",
     "display_name",
@@ -79,6 +100,12 @@ const BODY_KEYS: &[&str] = &[
     "tidally_locked",
     "axial_tilt_deg",
     "orbit",
+    "temperature_k",
+    "luminosity_solar",
+    "albedo",
+    "tint",
+    "atmosphere",
+    "generator_params",
 ];
 const ORBIT_KEYS: &[&str] = &[
     "semi_major_axis_m",
@@ -90,6 +117,10 @@ const ORBIT_KEYS: &[&str] = &[
 ];
 /// Keys of cube bodies that a star must not have.
 const CUBE_ONLY: &[&str] = &[
+    "albedo",
+    "tint",
+    "atmosphere",
+    "generator_params",
     "edge_m",
     "sea_level_m",
     "grid_offset",
@@ -345,6 +376,23 @@ pub(crate) fn read_system(text: &str, file: &Path) -> Read<SystemDef> {
     let mut system = Reader::new(file, "system".to_owned(), system_table, "", SYSTEM_KEYS);
     let key = system.string("key")?;
     let display_name = system.string("display_name")?;
+    let scale = system.optional_number("distance_scale")?;
+    if scale.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+        return Err(system.error(
+            system.lines.of(Some("distance_scale")),
+            "distance_scale",
+            "must be positive and finite",
+        ));
+    }
+    let mut angle = |field| -> Read<f64> {
+        let deg = system.optional_number(field)?.unwrap_or(0.0);
+        if !deg.is_finite() {
+            return Err(system.error(system.lines.of(Some(field)), field, "must be finite"));
+        }
+        Ok(radians(deg))
+    };
+    let tilt = angle("galactic_tilt_deg")?;
+    let node = angle("galactic_node_deg")?;
     let system_lines = system.finish()?;
 
     // Parents are named by key; resolve them against every body of the file, so that a parent
@@ -359,6 +407,7 @@ pub(crate) fn read_system(text: &str, file: &Path) -> Read<SystemDef> {
             index_of.entry(key.as_str()).or_insert(index);
         }
     }
+    let mut details = Vec::with_capacity(body_tables.len());
     let mut bodies = Vec::with_capacity(body_tables.len());
     let mut lines = Vec::with_capacity(body_tables.len());
     let mut items = Vec::with_capacity(body_tables.len());
@@ -370,13 +419,16 @@ pub(crate) fn read_system(text: &str, file: &Path) -> Read<SystemDef> {
             }) => format!("body `{key}`"),
             _ => format!("body #{index}"),
         };
-        let (body, body_lines) = read_body(file, item.clone(), table, &index_of)?;
+        let (body, detail, body_lines) = read_body(file, item.clone(), table, &index_of)?;
+        details.push(detail);
         bodies.push(body);
         lines.push(body_lines);
         items.push(item);
     }
-    SystemDef::new(key, display_name, bodies)
-        .map_err(|error| locate(file, error, &system_lines, &lines, &items))
+    let mut system = SystemDef::new_detailed(key, display_name, bodies, details)
+        .map_err(|error| locate(file, error, &system_lines, &lines, &items))?;
+    system.configure_sky(scale, tilt, node);
+    Ok(system)
 }
 
 /// Turns a rule violation into an error with the file line of the offending key.
@@ -405,7 +457,7 @@ fn read_body(
     item: String,
     table: &Table,
     index_of: &BTreeMap<&str, usize>,
-) -> Read<(BodyDef, Lines)> {
+) -> Read<(BodyDef, BodyDetails, Lines)> {
     let mut reader = Reader::new(file, item.clone(), table, "", BODY_KEYS);
     let key = reader.string("key")?;
     let display_name = reader.string("display_name")?;
@@ -484,7 +536,6 @@ fn read_body(
             Some(elements)
         }
     };
-    let lines = reader.finish()?;
     let body = BodyDef {
         key,
         display_name,
@@ -496,7 +547,126 @@ fn read_body(
         axial_tilt,
         orbit,
     };
-    Ok((body, lines))
+    let mut details = BodyDetails::for_body(&body);
+    if let Some(star) = &mut details.star_light {
+        star.temperature = reader
+            .optional_number("temperature_k")?
+            .unwrap_or(star.temperature);
+        star.luminosity_solar = reader
+            .optional_number("luminosity_solar")?
+            .unwrap_or(star.luminosity_solar);
+    } else {
+        for field in ["temperature_k", "luminosity_solar"] {
+            reader.forbid(field, "only stars have this key")?;
+        }
+        details.photometry.albedo = reader
+            .optional_number("albedo")?
+            .unwrap_or(details.photometry.albedo);
+        if let Some(e) = reader.entry("tint") {
+            let code = reader.string_of(e, "tint")?;
+            details.photometry.tint = parse_tint(&code).ok_or_else(|| {
+                reader.error(e.line, "tint", "expected a nonblack #rrggbb colour")
+            })?;
+        }
+        if let Some(table) = reader.optional_table("generator_params")? {
+            details.generator_params = param_table(&reader, table)?;
+        }
+        if let Some(table) = reader.optional_table("atmosphere")? {
+            let a = details.atmosphere.as_mut().ok_or_else(|| {
+                reader.error(
+                    table.line,
+                    "atmosphere",
+                    "requires a positive atmosphere_height_m",
+                )
+            })?;
+            let mut r = Reader::new(file, reader.item.clone(), table, "atmosphere.", AIR_KEYS);
+            a.surface_density = r
+                .optional_number("atmosphere.surface_density_kg_m3")?
+                .unwrap_or(a.surface_density);
+            a.scale_height = r
+                .optional_number("atmosphere.scale_height_m")?
+                .unwrap_or(a.scale_height);
+            a.taper = r
+                .optional_number("atmosphere.taper_m")?
+                .unwrap_or_else(|| cp_core::det::min(a.top / 4.0, 2.0 * a.scale_height));
+            a.extinction = rgb(&mut r, "atmosphere.extinction")?.unwrap_or(a.extinction);
+            a.rayleigh = rgb(&mut r, "atmosphere.rayleigh_per_m")?;
+            a.absorption = rgb(&mut r, "atmosphere.absorption_per_m")?;
+            a.tint = rgb(&mut r, "atmosphere.tint")?;
+            a.mie = r.optional_number("atmosphere.mie_per_m")?;
+            a.mie_g = r.optional_number("atmosphere.mie_g")?;
+            reader.lines.fields.extend(r.finish()?.fields);
+        }
+    }
+    Ok((body, details, reader.finish()?))
+}
+
+fn parse_tint(text: &str) -> Option<[f64; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bits = u32::from_str_radix(hex, 16).ok()?;
+    let rgb = [bits >> 16, (bits >> 8) & 255, bits & 255].map(|b| {
+        let s = f64::from(b) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            cp_core::det::powf((s + 0.055) / 1.055, 2.4)
+        }
+    });
+    let peak = rgb.into_iter().fold(0.0, cp_core::det::max);
+    (peak > 0.0).then(|| rgb.map(|c| c / peak))
+}
+
+fn rgb(r: &mut Reader<'_>, field: &'static str) -> Read<Option<[f64; 3]>> {
+    let Some(e) = r.entry(field) else {
+        return Ok(None);
+    };
+    let Value::Array(values) = &e.value else {
+        return Err(r.wrong_type(e, field, "an RGB array"));
+    };
+    if values.len() != 3 {
+        return Err(r.error(e.line, field, "expected three channels"));
+    }
+    let mut result = [0.0; 3];
+    for (out, v) in result.iter_mut().zip(values) {
+        *out = match v.value {
+            Value::Float(x) => x,
+            Value::Integer(i) if i.unsigned_abs() <= EXACT_INTEGER => i as f64,
+            _ => return Err(r.error(v.line, field, "expected numeric RGB channels")),
+        };
+    }
+    Ok(Some(result))
+}
+fn param_table(r: &Reader<'_>, table: &Table) -> Read<ParamTable> {
+    let entries = table
+        .entries
+        .iter()
+        .map(|e| Ok((e.key.clone(), param_value(r, &e.value, e.line)?)))
+        .collect::<Read<_>>()?;
+    Ok(ParamTable(entries))
+}
+fn param_value(r: &Reader<'_>, value: &Value, line: u32) -> Read<ParamValue> {
+    Ok(match value {
+        Value::String(s) => ParamValue::String(s.clone()),
+        Value::Integer(i) => ParamValue::Integer(*i),
+        Value::Float(f) => ParamValue::Float(*f),
+        Value::Boolean(b) => ParamValue::Boolean(*b),
+        Value::Table(t) => ParamValue::Table(param_table(r, t)?),
+        Value::Array(v) => ParamValue::Array(
+            v.iter()
+                .map(|item| param_value(r, &item.value, item.line))
+                .collect::<Read<_>>()?,
+        ),
+        Value::TableArray(_) => {
+            return Err(r.error(
+                line,
+                "generator_params",
+                "expected a scalar, array or inline table",
+            ));
+        }
+    })
 }
 
 fn read_rotation(reader: &mut Reader<'_>) -> Read<Rotation> {

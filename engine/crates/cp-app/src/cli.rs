@@ -7,7 +7,7 @@
 //!
 //! The cube scene (docs/STREAMING.md §8.4–§8.7) adds `--route` and `--generator` to `run`,
 //! `shot` and `bench`, the bench modes `--throughput`, `--acceptance` and `--check`, `--hiz`,
-//! `--warm-cache`, and the subcommand `probe`.
+//! `--warm-cache`, and the subcommands `probe` and `record` (a route as a JPEG sequence).
 
 use std::ffi::OsString;
 use std::fmt;
@@ -17,6 +17,7 @@ use cp_proctex::{MAX_SIZE, MIN_SIZE};
 use cp_render::debug_view::DebugView;
 use cp_render::voxel::DrawMode;
 
+use crate::record::frame_rates;
 use crate::scene::SceneName;
 use crate::scene::cube::RouteName;
 use crate::scene::generators::CubeGenerator;
@@ -63,6 +64,10 @@ pub enum Command {
     Bench(BenchArgs),
     /// `cpe probe`: the image probes of the cube scene.
     Probe(ProbeArgs),
+    /// `cpe record`: a route of the cube scene as a numbered JPEG sequence.
+    Record(RecordArgs),
+    /// Universe tools (UNIVERSUM §8.1).
+    Universe(crate::universe::options::UniverseArgs),
 }
 
 /// The subcommands of `cpe`.
@@ -82,11 +87,15 @@ pub enum Subcommand {
     Bench,
     /// `probe`
     Probe,
+    /// `record`
+    Record,
+    /// `universe`
+    Universe,
 }
 
 impl Subcommand {
     /// Every subcommand, in the order of the usage text.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Caps,
         Self::ProctexSheet,
         Self::ContentCheck,
@@ -94,6 +103,8 @@ impl Subcommand {
         Self::Shot,
         Self::Bench,
         Self::Probe,
+        Self::Record,
+        Self::Universe,
     ];
 
     /// The name on the command line.
@@ -107,6 +118,8 @@ impl Subcommand {
             Self::Shot => "shot",
             Self::Bench => "bench",
             Self::Probe => "probe",
+            Self::Record => "record",
+            Self::Universe => "universe",
         }
     }
 
@@ -120,6 +133,7 @@ impl Subcommand {
     #[must_use]
     pub const fn synopsis(self) -> &'static str {
         match self {
+            Self::Universe => "cpe universe run|shot|bench|probe [<options>]",
             Self::Caps => "cpe caps [--out <file.md>] [--json <file.json>]",
             Self::ProctexSheet => {
                 "cpe proctex-sheet --out <file.png> [--size <px>] [--scale <n>] [--pack <dir>]..."
@@ -145,6 +159,10 @@ impl Subcommand {
                  [--every <n>] [--families <n>] [--generator <name>] [--out <file.json>] \
                  [--width <px>] [--height <px>] [--test-no-walls]"
             }
+            Self::Record => {
+                "cpe record --scene cube --route <name> --fps <n> --from <s> --to <s> \
+                 --out <dir> [--view <view>] [--width <px>] [--height <px>]"
+            }
         }
     }
 
@@ -152,6 +170,7 @@ impl Subcommand {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
+            Self::Universe => "",
             Self::Caps => {
                 "    Opens the GPU without a window (Vulkan first, then DX12) and prints the\n    \
                  capability report as Markdown: adapter, draw path, quality tier, features,\n    \
@@ -279,6 +298,28 @@ impl Subcommand {
                  --height <px>        image height (default 1080)\n    \
                  --test-no-walls      holes: a test switch that draws no wall quads, so\n    \
                  \x20                    that the cracks show\n"
+            }
+            Self::Record => {
+                "    Replays a route of the cube scene deterministically, as a route shot\n    \
+                 does, and writes every frame from --from to --to as a numbered JPEG\n    \
+                 (quality 95): frame_00001.jpg, frame_00002.jpg, ... in --out, with\n    \
+                 record.json about them. The stream settles 8 s before --from (standing\n    \
+                 at the route's start for earlier times) and renders the 24 frames\n    \
+                 before --from for temporal anti-aliasing. One process records the\n    \
+                 whole stretch. Import the directory into a video editor as an image\n    \
+                 sequence at --fps frames per second.\n    \
+                 --scene cube         the scene (the routes are the cube's)\n    \
+                 --route <name>       flight, lowpass, descent, edge or edits\n    \
+                 --fps <n>            frames per second of route time: 1, 2, 3, 4, 5, 6,\n    \
+                 \x20                    10, 12, 15, 20, 30 or 60 (the stream steps at 60 Hz)\n    \
+                 --from <s>           route time of the first frame\n    \
+                 --to <s>             route time where the recording ends (not included;\n    \
+                 \x20                    past the route's end it stops there)\n    \
+                 --out <dir>          directory of the frames (made if missing; it must\n    \
+                 \x20                    not hold frames of another recording)\n    \
+                 --view <view>        a debug view as for shot (default off)\n    \
+                 --width <px>         image width (default 1920)\n    \
+                 --height <px>        image height (default 1080)\n"
             }
         }
     }
@@ -479,6 +520,28 @@ pub struct ProbeArgs {
     pub no_walls: bool,
 }
 
+/// Options of `cpe record` (the scene is always the cube's).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordArgs {
+    /// The route.
+    pub route: RouteName,
+    /// Frames per second of route time; divides 60, the stream's step rate.
+    pub fps: u32,
+    /// Route time of the first frame (s), `>= 0`.
+    pub from: f64,
+    /// Route time where the recording ends (s), `> from`: the last frame lies before it, and
+    /// before the route's end.
+    pub to: f64,
+    /// Debug view.
+    pub view: DebugView,
+    /// The directory of the frames.
+    pub out: PathBuf,
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+}
+
 /// Where `cpe bench --scene cube --acceptance` writes `acceptance.json` without `--out`:
 /// `engine/docs/bench/e3/acceptance.json` of the workspace this binary was built in.
 #[must_use]
@@ -566,6 +629,7 @@ pub fn usage(topic: Option<Subcommand>) -> String {
         Subcommand::Shot,
         Subcommand::Bench,
         Subcommand::Probe,
+        Subcommand::Record,
     ];
     if topic.is_none_or(|command| gpu_commands.contains(&command)) {
         text.push_str(
@@ -638,6 +702,24 @@ where
                 Subcommand::Shot => parse_shot(&mut scanner),
                 Subcommand::Bench => parse_bench(&mut scanner),
                 Subcommand::Probe => parse_probe(&mut scanner),
+                Subcommand::Record => parse_record(&mut scanner),
+                Subcommand::Universe => {
+                    let mut args = scanner.args.peekable();
+                    if args
+                        .peek()
+                        .is_some_and(|arg| arg == "--help" || arg == "-h")
+                    {
+                        args.next();
+                        if let Some(extra) = args.next() {
+                            return Err(UsageError::new(
+                                Some(command),
+                                format!("unexpected argument `{}`", extra.to_string_lossy()),
+                            ));
+                        }
+                        return Ok(Command::Help(Some(command)));
+                    }
+                    crate::universe::options::parse(args).map(Command::Universe)
+                }
             }
         }
     }
@@ -1057,6 +1139,75 @@ fn parse_probe<I: Iterator<Item = OsString>>(
         width,
         height,
         no_walls,
+    }))
+}
+
+fn parse_record<I: Iterator<Item = OsString>>(
+    scanner: &mut Scanner<I>,
+) -> Result<Command, UsageError> {
+    let mut scene = None;
+    let mut route = None;
+    let mut fps = None;
+    let mut from = None;
+    let mut to = None;
+    let mut view = None;
+    let mut out = None;
+    let mut width = None;
+    let mut height = None;
+    while let Some(flag) = scanner.next_flag()? {
+        match flag {
+            Flag::Help => return Ok(Command::Help(Some(scanner.command))),
+            Flag::Named { name, inline } => match name.as_str() {
+                "--scene" => scanner.set_scene(&mut scene, &name, inline)?,
+                "--route" => scanner.set_route(&mut route, &name, inline)?,
+                "--fps" => scanner.set_number(&mut fps, &name, inline)?,
+                "--from" => scanner.set_float(&mut from, &name, inline)?,
+                "--to" => scanner.set_float(&mut to, &name, inline)?,
+                "--view" => scanner.set_view(&mut view, &name, inline)?,
+                "--out" => scanner.set_path(&mut out, &name, inline)?,
+                "--width" => scanner.set_number(&mut width, &name, inline)?,
+                "--height" => scanner.set_number(&mut height, &name, inline)?,
+                _ => return Err(scanner.unknown_option(&name)),
+            },
+        }
+    }
+    match scene {
+        None => return Err(scanner.error("--scene cube is required")),
+        Some(SceneName::Cube) => {}
+        Some(other) => {
+            return Err(scanner.error(format!(
+                "record replays the routes of the cube scene, not `{other}`: use --scene cube"
+            )));
+        }
+    }
+    let route = route.ok_or_else(|| scanner.error("--route <name> is required"))?;
+    let fps = fps.ok_or_else(|| scanner.error("--fps <n> is required"))?;
+    if !frame_rates().any(|rate| rate == fps) {
+        let rates: Vec<String> = frame_rates().map(|rate| rate.to_string()).collect();
+        return Err(scanner.error(format!(
+            "--fps {fps} is not supported: the stream steps at 60 Hz, use {}",
+            rates.join(", ")
+        )));
+    }
+    let from = from.ok_or_else(|| scanner.error("--from <s> is required"))?;
+    let to = to.ok_or_else(|| scanner.error("--to <s> is required"))?;
+    if from < 0.0 {
+        return Err(scanner.error(format!("--from {from} must be a time of 0 s or more")));
+    }
+    if to <= from {
+        return Err(scanner.error(format!("--to {to} must lie after --from {from}")));
+    }
+    let out = out.ok_or_else(|| scanner.error("--out <dir> is required"))?;
+    let (width, height) = scanner.size(width, height)?;
+    Ok(Command::Record(RecordArgs {
+        route,
+        fps,
+        from,
+        to,
+        view: view.unwrap_or(DebugView::Off),
+        out,
+        width,
+        height,
     }))
 }
 
@@ -2148,6 +2299,110 @@ mod tests {
                 error.message
             );
             assert_eq!(error.command, Some(Subcommand::Probe));
+        }
+    }
+
+    #[test]
+    fn record_takes_a_route_a_frame_rate_and_a_time_range() {
+        assert_eq!(
+            parse_strs(&[
+                "record",
+                "--scene",
+                "cube",
+                "--route",
+                "edge",
+                "--fps",
+                "30",
+                "--from",
+                "55.5",
+                "--to=64",
+                "--view",
+                "chunk-bounds",
+                "--width",
+                "1280",
+                "--height",
+                "720",
+                "--out",
+                "clips/edge",
+            ]),
+            Ok(Command::Record(RecordArgs {
+                route: RouteName::Edge,
+                fps: 30,
+                from: 55.5,
+                to: 64.0,
+                view: DebugView::ChunkBounds,
+                out: "clips/edge".into(),
+                width: 1280,
+                height: 720,
+            }))
+        );
+        let Ok(Command::Record(plain)) = parse_strs(&[
+            "record", "--scene", "cube", "--route", "descent", "--fps", "60", "--from", "0",
+            "--to", "999", "--out", "d",
+        ]) else {
+            panic!("a plain recording");
+        };
+        assert_eq!((plain.width, plain.height), (1920, 1080));
+        assert_eq!(plain.view, DebugView::Off);
+        assert_eq!(plain.route, RouteName::Descent);
+        // The usage text names the quality the frames have.
+        let quality = format!("(quality {})", crate::record::QUALITY);
+        assert!(usage(Some(Subcommand::Record)).contains(&quality));
+        let full = [
+            "record", "--scene", "cube", "--route", "lowpass", "--fps", "30", "--from", "0",
+            "--to", "40", "--out", "x",
+        ];
+        // Each required option missing in turn (an option and its value).
+        for (at, needle) in [
+            (1, "--scene cube is required"),
+            (3, "--route <name> is required"),
+            (5, "--fps <n> is required"),
+            (7, "--from <s> is required"),
+            (9, "--to <s> is required"),
+            (11, "--out <dir> is required"),
+        ] {
+            let mut args = full.to_vec();
+            args.drain(at..at + 2);
+            let error = error_of(&args);
+            assert!(
+                error.message.contains(needle),
+                "{args:?}: {}",
+                error.message
+            );
+            assert_eq!(error.command, Some(Subcommand::Record));
+        }
+        for (args, needle) in [
+            (&["--scene", "hills"][..], "not `hills`: use --scene cube"),
+            (
+                &["--fps", "24"],
+                "use 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60",
+            ),
+            (&["--fps", "0"], "--fps 0 is not supported"),
+            (&["--fps", "120"], "--fps 120 is not supported"),
+            (&["--from", "-1"], "0 s or more"),
+            (&["--to", "0"], "must lie after --from 0"),
+            (&["--view", "pretty"], "unknown view"),
+            (&["--width", "0"], "not supported"),
+            (&["--route", "moon"], "unknown route"),
+            (&["--frames", "3"], "unknown option `--frames`"),
+        ] {
+            // The bad option takes the place of the good one of `full`, or is added to it.
+            let mut line: Vec<&str> = Vec::new();
+            let mut rest = full.iter().copied();
+            while let Some(arg) = rest.next() {
+                if arg == args[0] {
+                    rest.next();
+                    continue;
+                }
+                line.push(arg);
+            }
+            line.extend_from_slice(args);
+            let error = error_of(&line);
+            assert!(
+                error.message.contains(needle),
+                "{line:?}: {}",
+                error.message
+            );
         }
     }
 

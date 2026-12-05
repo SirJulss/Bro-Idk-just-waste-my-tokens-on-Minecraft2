@@ -395,7 +395,7 @@ pub fn insert(scene: &mut VoxelScene, built: BuiltChunk) -> Result<Option<ChunkI
 /// second; the ids of the added chunks go to `added`. Blocks until the batch is done.
 ///
 /// # Errors
-/// A [`Failure`] when a job fails or the scene refuses a chunk.
+/// A [`Failure`] when the batch times out, a job fails or the scene refuses a chunk.
 pub fn build_blocking(
     jobs: &JobSystem,
     snapshot: &Arc<VoxelSnapshot>,
@@ -411,23 +411,38 @@ pub fn build_blocking(
     let mut report = BuildReport::default();
     let mut arrived = Vec::new();
     let mut last_line = Instant::now();
+    let timeout = Duration::from_secs(900);
     while !batch.is_done() {
-        batch.wait(Duration::from_millis(100), &mut arrived)?;
-        for built in arrived.drain(..) {
-            report.add(&built);
-            added.extend(insert(scene, built)?);
+        batch.wait(
+            timeout
+                .saturating_sub(batch.elapsed())
+                .min(Duration::from_millis(100)),
+            &mut arrived,
+        )?;
+        if batch.elapsed() >= timeout {
+            return Err(Failure::new(format!(
+                "{label}: timed out after {} s building chunks ({}/{} received)",
+                timeout.as_secs(),
+                batch.received(),
+                batch.total()
+            )));
         }
         if last_line.elapsed() >= Duration::from_millis(500) || batch.is_done() {
             last_line = Instant::now();
             log::info!(
-                "{label}: {}/{} chunks ({:.0} %), {} drawn, {:.1} s",
+                "{label}: {}/{} chunks built ({:.0} %), {:.1} s",
                 batch.received(),
                 batch.total(),
                 100.0 * batch.received() as f64 / batch.total().max(1) as f64,
-                report.drawn,
                 batch.elapsed().as_secs_f64()
             );
         }
+    }
+    // Insertion assigns draw slots. A worker finishing early must not win a depth tie.
+    arrived.sort_unstable_by_key(|built| (built.request.object, built.request.key));
+    for built in arrived {
+        report.add(&built);
+        added.extend(insert(scene, built)?);
     }
     report.wall_seconds = batch.elapsed().as_secs_f64();
     log::info!("{label}: {}", report.line());

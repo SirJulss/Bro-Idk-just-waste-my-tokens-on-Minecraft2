@@ -1,0 +1,95 @@
+[
+  {
+    "command": "cargo test --offline -p cp-render --release --test voxel_streaming a_parent_and_a_child_cover_every_pixel_once -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 2.68s"
+    ],
+    "gate": "A9"
+  },
+  {
+    "command": "cargo test --offline -p cp-stream --release --test stream ramps_partition_every_threshold -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.98s"
+    ],
+    "gate": "A9"
+  },
+  {
+    "command": "cargo test --offline -p cp-worldgen --release --test worldgen cube_ -- --test-threads=1 --nocapture --include-ignored",
+    "exit_code": 0,
+    "tests": 20,
+    "status": "pass",
+    "output": [
+      "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 27.39s"
+    ],
+    "gate": "A12"
+  },
+  {
+    "command": "cargo test --offline -p cp-save --release --test pack -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 17,
+    "status": "pass",
+    "output": [
+      "test identical_put_sequences_give_byte_identical_files ... ok",
+      "test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 25.73s"
+    ],
+    "gate": "A14"
+  },
+  {
+    "command": "cargo test --offline -p cp-stream --release --test stream disk_cache:: -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 4,
+    "status": "pass",
+    "output": [
+      "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.49s"
+    ],
+    "gate": "A14"
+  },
+  {
+    "command": "cargo test --offline -p cp-stream --release --test stream sim:: -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 3,
+    "status": "pass",
+    "output": [
+      "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 1.31s"
+    ],
+    "gate": "A15"
+  },
+  {
+    "command": "cargo test --offline -p cp-stream --release --test stream heimat_forecast_fits_the_caps -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 94.08s"
+    ],
+    "gate": "A17"
+  },
+  {
+    "command": "cargo test --offline -p cp-render --release --test voxel_bench calibration_bench -- --test-threads=1 --nocapture --include-ignored",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.32s"
+    ],
+    "gate": "A18",
+    "calibration": [
+      {
+        "draws": 5000,
+        "gbuffer_ms": 0.914,
+        "cull_ms": 0.0358
+      },
+      {
+        "draws": 20000,
+        "gbuffer_ms": 1.054,
+        "cull_ms": 0.0514
+      }
+    ]
+  }
+]

@@ -1,0 +1,133 @@
+//! E4 universe viewer. The tick ephemeris, camera-relative rendering and voxel grids
+//! all refer to the same loaded system.
+mod albedo;
+mod camera;
+mod clock;
+mod flight;
+#[cfg(test)]
+mod forecast;
+mod frame;
+mod generators;
+mod glue;
+mod hud;
+mod light;
+pub mod map;
+mod maps;
+pub mod options;
+#[cfg(test)]
+mod previews;
+mod represent;
+pub mod route;
+mod run;
+pub mod showcase;
+mod sky_data;
+pub mod telescope;
+#[cfg(test)]
+mod tests;
+mod transfer;
+mod views;
+mod worlds;
+use crate::{Failure, scene::cube::FlyInput};
+pub use camera::UniverseCamera;
+use cp_core::{
+    ids::{BodyId, GridId},
+    time::Tick,
+};
+use cp_render::voxel::FrameStats;
+use cp_stream::{FrameReport, StreamMode, ViewId, ViewKind};
+use cp_universe::{RefFrame, Scene, SimTime};
+pub use frame::UniverseScene;
+pub use glue::UniverseBackend;
+pub use map::{MapFocus, MapState};
+pub use options::RouteName;
+pub use route::{Route, RouteSample};
+pub use showcase::{SHOWCASE, ShowcaseShot};
+use std::io::Write;
+pub use telescope::{Target, TelescopeDesc};
+use worlds::Worlds;
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewMode {
+    Eye,
+    Telescope(TelescopeDesc),
+    Map(MapState),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct UniverseOptions {
+    pub start_tick: Tick,
+    pub warp: u32,
+    pub view: ViewMode,
+    pub mode: StreamMode,
+}
+impl Default for UniverseOptions {
+    fn default() -> Self {
+        Self {
+            start_tick: Tick::ZERO,
+            warp: 1,
+            view: ViewMode::Eye,
+            mode: StreamMode::Realtime,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameControls {
+    pub dt_s: f64,
+    pub fly: FlyInput,
+    pub warp: u32,
+    pub route_sample: Option<RouteSample>,
+}
+pub struct UniverseFrameReport {
+    pub stream: FrameReport,
+    pub render: FrameStats,
+    pub time: SimTime,
+    pub frame: RefFrame,
+    pub scene: Scene,
+    pub environment: Option<BodyId>,
+}
+#[derive(Default)]
+pub struct UniverseStats {
+    pub grids: Vec<GridStats>,
+    pub views: Vec<ViewStats>,
+    pub rebased: bool,
+    pub declared_cut: bool,
+    pub hand_over: Option<(Tick, f64, f64)>,
+    pub representation_switches: u32,
+    pub stars_drawn: u32,
+    pub points_drawn: u32,
+    pub cpu_us: [f64; 4],
+    pub startup_ms: f64,
+}
+pub struct GridStats {
+    pub grid: GridId,
+    pub resident: u32,
+    pub in_frustum: u32,
+    pub drawn_by_level: [u32; 21],
+    pub draw: bool,
+    pub quantised: bool,
+}
+pub struct ViewStats {
+    pub id: ViewId,
+    pub kind: ViewKind,
+    pub lag_share: f64,
+}
+fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+fn failure(e: impl std::fmt::Display) -> Failure {
+    Failure::new(e.to_string())
+}
+fn slot(index: usize, id: BodyId, env: Option<BodyId>) -> usize {
+    if env == Some(id) { 0 } else { index + 1 }
+}
+pub mod measure;
+pub fn run_command(args: &options::UniverseArgs, out: &mut dyn Write) -> Result<(), Failure> {
+    match args {
+        options::UniverseArgs::Run {
+            route,
+            warp,
+            start_tick,
+            view,
+        } => run::window(*route, *warp, *start_tick, *view, out),
+        _ => measure::run_command(args, out),
+    }
+}

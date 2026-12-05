@@ -27,6 +27,7 @@ use crate::body::{best_grid_offset, root_extent};
 use crate::error::DefinitionError;
 use crate::gravity::GravityField;
 use crate::orbit::{KeplerOrbit, max_equation_of_centre};
+use crate::{AU, Atmosphere, BodyDetails, Photometry, Placement, StarLight};
 
 /// Uniform rotation of a body about its tilted spin axis, resolved from its [`Rotation`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,6 +101,12 @@ pub struct SystemDef {
     display_name: String,
     bodies: Vec<BodyDef>,
     derived: Vec<Derived>,
+    details: Vec<BodyDetails>,
+    air: Vec<Option<Atmosphere>>,
+    distance_scale: f64,
+    placement: Option<Placement>,
+    // Retain authored angles even on unplaced systems, for canonical identity.
+    pub(crate) galactic_angles: [f64; 2],
 }
 
 /// `namespace:name`, both parts made of `a-z`, `0-9` and `_` (contract §4.4).
@@ -154,6 +161,23 @@ impl SystemDef {
         display_name: impl Into<String>,
         bodies: Vec<BodyDef>,
     ) -> Result<Self, DefinitionError> {
+        let details = bodies.iter().map(BodyDetails::for_body).collect();
+        Self::new_detailed(key, display_name, bodies, details)
+    }
+
+    /// Build a validated system with one details record per body in file order.
+    pub fn new_detailed(
+        key: impl Into<String>,
+        display_name: impl Into<String>,
+        bodies: Vec<BodyDef>,
+        details: Vec<BodyDetails>,
+    ) -> Result<Self, DefinitionError> {
+        if bodies.len() != details.len() {
+            return Err(DefinitionError::system(
+                "body",
+                "expected one details record per body",
+            ));
+        }
         let key = key.into();
         let display_name = display_name.into();
         if !is_valid_key(&key) {
@@ -184,7 +208,27 @@ impl SystemDef {
                 derived[parent.index()].children.push(body_id(index));
             }
         }
+        let mut air = Vec::with_capacity(bodies.len());
+        for (i, (body, details)) in bodies.iter().zip(&details).enumerate() {
+            details.validate(body, i)?;
+            air.push(
+                details
+                    .atmosphere
+                    .clone()
+                    .map(|d| Atmosphere::new(d, &derived[i].gravity)),
+            );
+        }
+        let distance_scale = bodies
+            .iter()
+            .find(|b| b.kind == BodyKind::Planet)
+            .and_then(|b| b.orbit.as_ref())
+            .map_or(1.0, |o| AU / o.semi_major_axis);
         Ok(Self {
+            placement: Placement::authored(&key, 0.0, 0.0),
+            distance_scale,
+            galactic_angles: [0.0; 2],
+            details,
+            air,
             key,
             display_name,
             bodies,
@@ -278,6 +322,43 @@ impl SystemDef {
     #[must_use]
     pub fn orbit(&self, id: BodyId) -> Option<&KeplerOrbit> {
         self.derived[id.index()].orbit.as_ref()
+    }
+
+    pub(crate) fn configure_sky(&mut self, scale: Option<f64>, tilt: f64, node: f64) {
+        self.distance_scale = scale.unwrap_or(self.distance_scale);
+        self.galactic_angles = [tilt, node];
+        self.placement = Placement::authored(&self.key, tilt, node);
+    }
+    pub fn details(&self, id: BodyId) -> &BodyDetails {
+        &self.details[id.index()]
+    }
+    pub fn photometry(&self, id: BodyId) -> &Photometry {
+        &self.details(id).photometry
+    }
+    pub fn star_light(&self) -> &StarLight {
+        self.details(self.root())
+            .star_light
+            .as_ref()
+            .expect("validated root star")
+    }
+    pub fn placement(&self) -> Option<&Placement> {
+        self.placement.as_ref()
+    }
+    pub fn distance_scale(&self) -> f64 {
+        self.distance_scale
+    }
+    pub fn atmosphere(&self, id: BodyId) -> Option<&Atmosphere> {
+        self.air[id.index()].as_ref()
+    }
+    pub fn air_density(&self, id: BodyId, p_body: DVec3) -> f64 {
+        self.atmosphere(id)
+            .map_or(0.0, |air| air.density(self.gravity(id), p_body))
+    }
+    pub fn altitude(&self, id: BodyId, p_body: DVec3) -> f64 {
+        self.gravity(id).altitude(p_body)
+    }
+    pub fn kepler_radius(&self, id: BodyId) -> f64 {
+        self.gravity(id).kepler_radius()
     }
 
     /// The resolved rotation of `id`.
@@ -597,6 +678,15 @@ fn check_shape(index: usize, body: &BodyDef) -> Result<(), DefinitionError> {
                     format!("must be at least 0, found {}", cube.atmosphere_height),
                 ));
             }
+            let shape = crate::CubeGravityShape::for_half_edge(half_edge);
+            let kepler_radius =
+                3.0_f64.sqrt() * (half_edge + shape.outer_start + shape.outer_width);
+            if half_edge + cube.atmosphere_height >= kepler_radius {
+                return Err(error(
+                    "atmosphere_height_m",
+                    "air top must lie strictly inside the Kepler radius".to_owned(),
+                ));
+            }
             if !is_valid_key(&cube.generator) {
                 return Err(error("generator", key_message(&cube.generator)));
             }
@@ -835,8 +925,14 @@ fn check_orbit_geometry(
     };
     let parent_body = &bodies[parent.index()];
     let soi = derived[index].sphere_of_influence;
-    let reach = parent_body.bounding_radius() + parent_body.atmosphere_height();
-    let own = body.bounding_radius() + body.atmosphere_height();
+    let shell_bound = |body: &BodyDef| {
+        body.cube().map_or_else(
+            || body.reference_radius(),
+            |c| 3.0_f64.sqrt() * (c.half_edge() + c.atmosphere_height),
+        )
+    };
+    let reach = shell_bound(parent_body);
+    let own = shell_bound(body);
     let periapsis = orbit.periapsis_distance();
     if periapsis <= reach + own {
         return Err(DefinitionError::body(

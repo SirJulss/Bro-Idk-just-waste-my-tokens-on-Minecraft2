@@ -1,4 +1,4 @@
-# Cubeplanet Engine – Physics Contract (v4)
+# Cubeplanet Engine – Physics Contract (v5)
 
 **Status:** binding for cp-physics and for every crate that feeds it (cp-voxel, cp-universe, cp-sim,
 cp-content, cp-stream, cp-save, cp-net). Part of the architecture contract ARCHITEKTUR.md (§6
@@ -6,18 +6,18 @@ refers here). Synthesised on 2026-11-26 from three independent designs (gameplay
 robustness-first) by a chief-architect review; the base is the robustness-first design. Implement
 against this document; report contradictions instead of deviating silently. v4 (2026-11-28) replaces
 the character controller (Characters and items; tests 11–13 and 25–29; budgets B6 and B7) at the
-owner's request; ARCHITEKTUR.md §11 records it as v5.
+owner's request; ARCHITEKTUR.md §11 records it as v5. v5 (2026-11-30) applies E4's rails, SOI, atmosphere, tick view and persistence decisions (`UNIVERSUM.md` §§3–4, §12 P1–P8).
 
 Milestones: **P1** physics core (headless, starts after E1, runs in parallel with E2–E7; step 0 is
 the physics-facing cp-voxel API at the end of this file), **P2** contraptions, ground and water
 vehicles, **P3** trains, flight, routes, **P4** space. Characters arrive with E8.
 
-### `cp-physics` *(contract v4; milestones P1–P4)*
+### `cp-physics` *(contract v5; milestones P1–P4)*
 
 Rigid-body physics of voxel grids, characters and items for every body of the universe. It is deterministic (§2.5) and headless. Its cost grows with what moves and touches, never with the number of constructs or the size of the world (§1.1).
 
 **Principles**
-1. **Scenes.** There is one physics scene per SOI body, in that body's rotating frame (`FrameId::Body`), and one per system (`FrameId::System`) for bodies outside every SOI. Bodies interact only within their scene. Physics is not partitioned by site.
+1. **Scenes.** There is one physics scene per SOI body, in that body's rotating frame (`FrameId::Body`), and one per system (`FrameId::System`) for everything outside all planetary SOIs. The root star is the centre of the system scene. Bodies interact only within their scene. Physics is not partitioned by site.
 2. **Contacts.** Contacts come only from admissible surface features of the voxel geometry. Covered faces and internal edges never produce a normal.
 3. **Mechanisms are prescribed.** Bearings, pistons, gantries, elevators, train cars and routed vehicles have integer joint state owned by the driving site. Physics places them analytically and never solves them as stiff constraints. Only passive couplings are solver joints.
 4. **Forces.** Every force is evaluated once per tick from data aggregated on edit. Cost per tick is O(parts + wet runs + contacts + characters), never O(blocks).
@@ -94,15 +94,15 @@ pub struct MassSlot { pub at: IVec3 /* u, grid coordinates */, pub grams: i64 }
 | FreeFlight | Active, no joint, no contact candidate within ‖v‖·2 s + 32 m | candidate found, command | ≈ 0.3 µs |
 | Asleep | island point speed ‖v‖ + ‖ω‖·r < 0.05 m/s for 30 ticks, no actuator | contact by an awake body, receipt inside fat AABB + 1 cell, command, wind or current above the stored tolerance | 0 |
 | Passenger | as Asleep, but all contacts are with one moving carrier | ‖a_t‖ > μ·‖a_n‖, or a_n pointing off the deck (carrier-frame acceleration at the body), other contact, receipt, command | O(1); mass counts in the carrier |
-| Rails | 60 ticks without contact, joint or thrust; conic outside the atmosphere with periapsis ≥ r_K; stationary spin | command; SOI exit, atmosphere entry or r < r_K (tick found by 64-step bisection, scheduled); overlap with the index of 1 s swept AABBs of awake bodies (rebuilt every 60 ticks) | 0 |
+| Rails | 60 ticks without contact, joint or thrust; radius ≥ r_K and no BelowKepler event before the arc leaves its scene (every atmosphere top lies inside r_K); stationary spin | command; SOI exit, entry into a child's SOI, or r < r_K (radius events analytic, child entries by conservative advancement, scheduled at the first qualifying tick); overlap with the index of 1 s swept AABBs of awake bodies (rebuilt every 60 ticks) | 0 |
 | Prescribed | grid driven by a `Motion` | its site releases it | 0 outside bubbles; inside, the contacts it pushes |
 | Anchored | anchor part engaged, or staff lock | released | 0 (static collider) |
 | Frozen | outside every bubble after 30 s of grace (≤ 32 bodies in grace, oldest first), eligible for no other stage | a bubble reaches it | 0; its time stops |
 
 - **Bubbles.** Every player character has one. A body enters at 1,024 m and leaves at 1,280 m, measured to its AABB in the scene frame. Outside every bubble, a FreeFlight body that gets a contact candidate freezes, and prescribed grids are not placed.
 - **r_K** = √3 · (half edge + space_start + space_width), from cp-universe. Beyond it the potential is exactly −μ/r; with the prototype's parameters for Home it is 48.8 km.
-- **Rails** use `cp_universe::Conic::state_at(tick)` with a fixed number of Newton iterations, so the pose is a function of the absolute tick. Scheduled events live in a hierarchical timer wheel keyed by (tick, EntityId), with levels of 64, 4,096 and 262,144 ticks.
-- **SOI.** Membership is evaluated per island, by its com, at tick boundaries. Conversion through the ephemeris and `BodyFrame` is exact.
+- **Rails** use `cp_universe::Conic::state_at(tick)` as a pure function of (conic, tick). Non-radial closed orbits with e ≤ 0.95 use `solve_kepler` (≤ 3 `sin_cos` evaluations). All others use exactly 12 Laguerre–Conway steps. A massless body's conic uses only its centre's μ. Orbits of celestial bodies keep μ_parent + μ_body. Scheduled events live in a hierarchical timer wheel keyed by (tick, EntityId), with levels of 64, 4,096 and 262,144 ticks.
+- **SOI.** At tick boundaries `SoiTable::scene_of` classifies each island's com with its current scene and `SOI_MARGIN = 0.005`. Enter a child at d < 0.995 R, leave at d ≥ 1.005 R. The root maps to `FrameId::System`. Save and replicate the current scene. Conversion through the ephemeris and `BodyFrame` is exact.
 
 **Time stepping**
 - Forces are computed once per tick and held over the substeps. There are no speed-dependent substeps.
@@ -202,7 +202,7 @@ pub struct MotionBoard(Vec<Motion>); // sorted by id; published by sites with th
   - Six drag panels with Newtonian pressure F = −½·ρ·1.05·A·max(0, v_rel·n)²·n at the panel centroid, plus rotational damping from the panel's second moment.
   - Lift comes only from lifting parts: wings, control surfaces, sails, and rudders and keels in water. They merge into coplanar panels and use the prototype polar: C_L = 5.5·α up to 14°, continuous stall to 0 at 90°, C_D = 0.025 + 0.065·C_L² + 1.4·sin²α.
   - Propellers and rotors use the prototype's power-bounded actuator disk with reaction torque; their spin enters L_int.
-  - Air density comes from cp-universe.
+  - `UniverseView::air_density` supplies kg/m³ as a C¹ function of level altitude through the atmosphere, exactly zero at and above the top.
 - **Buoyancy:**
   - Each construct caches runs of displacing cells (solid, or sealed air) along the grid axis closest to the water normal.
   - Each run carries a spill level, found by a priority flood through unsealed faces from outside water. An open hull therefore floats until water tops the gunwale, and a hole below the waterline floods.
@@ -364,7 +364,7 @@ pub struct MotionBoard(Vec<Motion>); // sorted by id; published by sites with th
   - f64 and scalar glam types only. glam's vector `min`, `max`, `clamp`, `min_element` and `max_element` are disallowed because they call `f64::min`/`max`.
   - Fixed iteration counts; the sorted orders defined above.
   - Jobs write disjoint slots, and results are applied in key order. No float atomics.
-- **Save section `physics`** holds everything the next tick reads: bodies with stage and counters, manifolds with impulses, joints, characters with their mode, counters, look and lean (Characters and items, State), items, the timer wheel, and pending job inputs.
+- **Save section `physics`** holds everything the next tick reads: bodies with stage and counters, manifolds with impulses, joints, characters with their mode, counters, look and lean (Characters and items, State), items, the timer wheel, and pending job inputs. Persist scene and frame body references (including the rails centre) through the save's key-sorted `BodyTable`. Restore current scene before the next SOI query. Rails use the 64-byte `Conic` encoding (`UNIVERSUM.md` §3.4).
 - **State hash:** `state_hash()` (fixed field order, little-endian) is compared every 60 ticks in tests and in co-op diagnostics.
 - **Co-op**, as in §6 cp-net: the host is authoritative. A client predicts its own character (a pure function of snapshot and inputs) and the construct it pilots, with rollback of up to 8 ticks and 100 ms correction blending.
 
@@ -375,18 +375,19 @@ pub struct MotionBoard(Vec<Motion>); // sorted by id; published by sites with th
 - Work packets own their data: `VoxelSnapshot` clones; island state is moved in and out. `JobSystem::par_for` is not used per tick, because it starts threads on every call.
 
 **Interface**
+`UniverseView` is the trait in `UNIVERSUM.md` §4.3. cp-sim constructs one `TickUniverse` per tick and shares its frame slice through `WorldView.universe`. P4 publishes rails entries on `PoseBoard` as scene and stage `Rails(conic)`. A consumer evaluates the requested tick on demand, so publishing the board costs no per-tick evaluation of the 2,000 rails poses in B5.
 ```rust
 impl PhysicsWorld {
     pub fn new(config: PhysicsConfig) -> Self;
     pub fn apply(&mut self, view: &WorldView, commands: &[PhysicsCommand]);          // sorted
     pub fn apply_receipts(&mut self, view: &WorldView, receipts: &[EditReceipt]) -> Vec<PhysicsEvent>;
     pub fn step(&mut self, view: &WorldView, jobs: &JobSpawner) -> StepOutput;        // events, messages
-    pub fn poses(&self) -> &PoseBoard;        // per grid, character, item: FrameId, f64 pose at T and T+1
+    pub fn poses(&self) -> &PoseBoard;        // scene + T/T+1 poses, or a lazy rails entry (P4)
     pub fn residency(&self) -> &[SimAnchor];  // level-0 boxes for cp-stream: swept AABB over 2 s + 32 m
     pub fn report(&self, body: EntityId) -> Option<BuildReport>; // mass, com, inertia, buoyancy centre,
                                               // draft, lift and drag centres, thrust/weight, Δv
-    pub fn write_section(&self, out: &mut Vec<u8>);
-    pub fn read_section(bytes: &[u8]) -> Result<Self, PhysicsError>;
+    pub fn write_section(&self, bodies: &BodyTable, out: &mut Vec<u8>) -> Result<(), PhysicsError>;
+    pub fn read_section(bytes: &[u8], bodies: &BodyTable) -> Result<Self, PhysicsError>;
     pub fn state_hash(&self) -> u64;
 }
 pub struct WorldView<'a> {

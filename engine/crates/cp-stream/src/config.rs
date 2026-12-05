@@ -25,6 +25,11 @@ pub struct StreamConfig {
     pub lookahead_max_m: f64,
     /// Gain of nodes in the cube-edge silhouette band (1.5; 1.0 disables).
     pub silhouette_gain: f64,
+    /// Apply this grid's core occluder to Frustum views too (UNIVERSUM.md H-D1).
+    pub frustum_core_occlusion: bool,
+    /// Radius (m) within which an undisplayed Omni observer contributes detail (E4 L13).
+    /// Other views still select their entire cut. None gives ordinary unbounded Omni views.
+    pub omni_detail_radius_m: Option<f64>,
     /// Gain of skyline nodes (1.5; 1.0 disables).
     pub skyline_gain: f64,
     /// Eye altitude above the reference surface in m below which skylines are tracked (5,000.0).
@@ -77,6 +82,8 @@ impl Default for StreamConfig {
             lookahead_s: 0.5,
             lookahead_max_m: 2_000.0,
             silhouette_gain: 1.5,
+            frustum_core_occlusion: false,
+            omni_detail_radius_m: None,
             skyline_gain: 1.5,
             skyline_max_altitude_m: 5_000.0,
             fade_ms: 250,
@@ -118,6 +125,10 @@ impl StreamConfig {
             }
         };
         check(positive(self.tau_px), "tau_px")?;
+        check(
+            self.omni_detail_radius_m.is_none_or(positive),
+            "omni_detail_radius_m",
+        )?;
         check(self.reference_height_px > 0, "reference_height_px")?;
         check(
             self.level1_floor_m.is_finite() && self.level1_floor_m >= 0.0,
@@ -213,8 +224,8 @@ pub enum StreamMode {
     /// [`crate::Streamer::is_settled`] reports when the wanted cut is drawn.
     Settle,
     /// Route shots, probes and determinism gates: the results of requests published at frame n
-    /// are applied exactly at frame `n + latency_frames`; bias 1.0, no wall-clock limit decides
-    /// anything, and the caller passes `clock_ms = ⌊frame · 1000 / 60⌋`.
+    /// are applied exactly at frame `n + latency_frames`; view biases are fixed by the caller
+    /// (1.0 for E3), and the caller passes `clock_ms = ⌊frame · 1000 / 60⌋`.
     Deterministic {
         /// Fixed result latency in frames (4), at least 1.
         latency_frames: u32,

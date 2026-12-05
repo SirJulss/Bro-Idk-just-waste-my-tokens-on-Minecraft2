@@ -15,6 +15,7 @@
 //! | `cpe shot` | [`shot`] | one headless frame of a scene camera as PNG (cube: a settled showcase shot or a deterministic route replay) |
 //! | `cpe bench` | [`bench`] | renderer measurements per sub-scene as JSON; the cube scene's paced route benches, throughput and acceptance (schema 2) |
 //! | `cpe probe` | [`probe`] | the image probes of the cube scene: cracks, LOD pops, silhouettes, fades |
+//! | `cpe record` | [`record`] | a stretch of a cube route, replayed deterministically, as a numbered JPEG sequence for a video editor |
 //!
 //! The glue between the crates: [`assets`] turns content packs into the renderer's material
 //! table and texture array, cp-worldgen's palette and the tables of cp-voxel and cp-mesh;
@@ -36,17 +37,20 @@ pub mod caps;
 pub mod cli;
 pub mod content_check;
 mod image;
+mod jpeg;
 pub mod json;
 pub mod logger;
 pub mod metrics;
 pub mod pack_sheet;
 pub mod probe;
+pub mod record;
 pub mod run;
 pub mod scene;
 pub mod sheet;
 pub mod shot;
 pub mod stage;
 pub mod stats;
+pub mod universe;
 
 use std::fmt;
 use std::io::Write;
@@ -98,6 +102,7 @@ impl std::error::Error for Failure {}
 /// A [`Failure`] when the command cannot do its job, and when `out` cannot be written.
 pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
     match command {
+        Command::Universe(args) => universe::run_command(args, out),
         Command::Help(topic) => write_out(out, &cli::usage(*topic)),
         Command::Caps(args) => {
             let report = caps::run(args)?;
@@ -129,6 +134,10 @@ pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
         }
         Command::Probe(args) => {
             let info = probe::run(args)?;
+            write_out(out, &format!("{info}\n"))
+        }
+        Command::Record(args) => {
+            let info = record::run(args)?;
             write_out(out, &format!("{info}\n"))
         }
     }

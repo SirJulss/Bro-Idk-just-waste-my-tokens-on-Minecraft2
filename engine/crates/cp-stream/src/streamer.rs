@@ -767,7 +767,11 @@ impl<M: Clone + Send + 'static> Core<M> {
     /// or turns can change `inside_v` only for nodes that meet its demand frustum before or
     /// after, which become due (its distances are covered by the travel).
     fn ingest(&mut self, frame: &StreamFrame<'_>, produce: &mut dyn Produce<M>) {
-        let pressure_bias = self.pressure.bias();
+        let pressure_bias = if matches!(self.mode, StreamMode::Deterministic { .. }) {
+            1.0
+        } else {
+            self.pressure.bias()
+        };
         let mut travel: f64 = 0.0;
         let mut drift: f64 = 0.0;
         let mut full = false;
@@ -794,11 +798,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                 let Some(desc) = frame.views.iter().find(|d| d.id == view.view) else {
                     continue;
                 };
-                let bias = if matches!(self.mode, StreamMode::Deterministic { .. }) {
-                    1.0
-                } else {
-                    det::clamp(det::max(desc.lod_bias, pressure_bias), 1.0, 1.5)
-                };
+                let bias = det::clamp(det::max(desc.lod_bias, pressure_bias), 1.0, 1.5);
                 views.push(ViewParams::new(
                     desc,
                     view,

@@ -10,6 +10,9 @@
 #include "common/noise.wgsl"
 #include "common/octahedral.wgsl"
 #include "common/fullscreen.wgsl"
+#include "common/debug_view.wgsl"
+#include "universe/light.wgsl"
+#include "sky/solar_face.wgsl"
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var albedo_texture: texture_2d<f32>;
@@ -193,9 +196,22 @@ const FAR_LEAF_OPEN: f32 = 0.7;
 // shadow (see the direct light in fs_lighting).
 const GLOSSY_SHADOW_FLOOR: f32 = 0.75;
 
+struct LightingVertex {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) face_axis: vec4f,
+    @location(1) @interpolate(flat) face_curve: vec4f,
+}
+// The standalone probes can exercise both modes with a single pipeline. A
+// renderer pipeline fixes the mode so FXC can drop the unused branches.
+fn universe_active() -> bool {
+    if lighting_mode == 3u { return universe.header.x != 0u; }
+    return lighting_mode != 0u;
+}
 @vertex
-fn vs_fullscreen(@builtin(vertex_index) vertex: u32) -> FullscreenVertex {
-    return FullscreenVertex(fullscreen_position(vertex));
+fn vs_fullscreen(@builtin(vertex_index) vertex: u32) -> LightingVertex {
+    var face: NearFace;
+    if universe_active() { face = universe_near_face(); }
+    return LightingVertex(fullscreen_position(vertex), face.axis, face.curve);
 }
 
 // Normalised device coordinates of a pixel position (origin top left, y down).
@@ -613,6 +629,95 @@ fn sun_core(direction: vec3<f32>) -> vec3<f32> {
     return frame.sun_color.rgb * (disc * 25.0 + pow(cosine, 512.0) * 0.5);
 }
 
+// Coordinates in one stellar face basis (U,V,outward axis); the sign of the
+// last component is retained so the texture follows both positive and negative faces.
+fn mirror_face_axes(axis: u32, p: vec3f) -> vec3f {
+    if axis == 0u { return p.yzx; }
+    if axis == 1u { return p.zxy; }
+    return p;
+}
+
+// Same solid-angle quadrature as sky/solar.rs, evaluated at the mirror point.
+// Each pair of bits selects a child of a spherical triangle at one subdivision.
+fn mirror_face_integral(eye: vec3f, side: f32, seed: f32) -> f32 {
+    let c0 = normalize(vec3f(-1, -1, side) - eye);
+    let c1 = normalize(vec3f( 1, -1, side) - eye);
+    let c2 = normalize(vec3f( 1,  1, side) - eye);
+    let c3 = normalize(vec3f(-1,  1, side) - eye);
+    var sum = 0.;
+    for (var i = 0u; i < 128u; i++) {
+        var a = c0;
+        var b = select(c1, c2, i >= 64u);
+        var c = select(c2, c3, i >= 64u);
+        for (var level = 0u; level < 3u; level++) {
+            let ab = normalize(a + b);
+            let bc = normalize(b + c);
+            let ca = normalize(c + a);
+            switch (i >> (2u * level)) & 3u {
+                case 0u: { b = ab; c = ca; }
+                case 1u: { a = ab; c = bc; }
+                case 2u: { a = ca; b = bc; }
+                default: { a = ab; b = bc; c = ca; }
+            }
+        }
+        let omega = 2. * atan2(abs(dot(a, cross(b-a, c-a))), 1. + dot(a,b) + dot(b,c) + dot(c,a));
+        let ray = normalize(a + b + c);
+        let uv = eye.xy + ray.xy * ((side - eye.z) / ray.z);
+        sum += omega * solar_face_profile(abs(ray.z), uv, seed);
+    }
+    return sum;
+}
+
+// Reflect the whole pixel cone in the local mirror plane. The virtual eye
+// projects the edges exactly for a flat mirror, including parallax from the
+// real eye to the surface. Face selection and radiometry use the surface point.
+fn mirror_sun_core(position: vec3f, reflected: vec3f, normal: vec3f, ndc: vec2f) -> f32 {
+    let r = universe.star.w;
+    if r <= 0. { return 0.; }
+    let q = universe.star_rotation;
+    let eye = body_unrotate(q, position - universe.star.xyz) / r;
+    let view = body_unrotate(q, reflected);
+    let virtual_eye = eye - (length(position) / r) * view;
+    let inv_length = 1. / length((frame.clip_to_render * vec4f(ndc, 0, 1)).xyz);
+    let dx = body_unrotate(q, reflect(frame.clip_to_render[0].xyz, normal)) * (2. * frame.viewport.z * inv_length);
+    let dy = body_unrotate(q, reflect(frame.clip_to_render[1].xyz, normal)) * (-2. * frame.viewport.w * inv_length);
+    let rays = transpose(mat3x3f(dx, dy, view));
+    var weighted = 0.;
+    for (var axis = 0u; axis < 3u; axis++) {
+        if abs(eye[axis]) <= 1. { continue; }
+        let side = sign(eye[axis]);
+        let origin = mirror_face_axes(axis, virtual_eye);
+        // Along a forward ray D > 0. U/D and V/D are the coordinates
+        // of its first hit on this visible face. D ± U,V are linear in pixels.
+        let d = -side * rays[axis];
+        let height = side * origin.z - 1.;
+        if height <= 0. { continue; }
+        let u = origin.x * d + height * rays[(axis + 1u) % 3u];
+        let v = origin.y * d + height * rays[(axis + 2u) % 3u];
+        let pixel = solar_clip_pixel(mat4x3f(d+u, d-u, d+v, d-v));
+        if pixel.coverage > 0. {
+            let at = vec3f(pixel.centroid, 1.);
+            let uv = vec2f(dot(u, at), dot(v, at)) / dot(d, at);
+            let hit_ray = normalize(view + dx * at.x + dy * at.y);
+            let seed = f32(2u * axis + u32(side < 0.));
+            weighted += pixel.coverage * solar_face_profile(abs(hit_ray[axis]), uv, seed);
+        }
+    }
+    if weighted <= 0. { return 0.; }
+    var integral = 0.;
+    for (var axis = 0u; axis < 3u; axis++) {
+        if abs(eye[axis]) > 1. {
+            let side = sign(eye[axis]);
+            integral += mirror_face_integral(mirror_face_axes(axis, eye), side, f32(2u * axis + u32(side < 0.)));
+        }
+    }
+    // The slot supplies irradiance at the receiving body's centre. Move its
+    // inverse-square law to the same point that supplied the solid angle.
+    let body_to_star = (universe.star.xyz - universe.lights[0].centre_radius.xyz) / r;
+    let flux_ratio = dot(body_to_star, body_to_star) / dot(eye, eye);
+    return (1. - 1e-6) * flux_ratio * weighted / max(integral, 1e-30);
+}
+
 // The broad glow around the sun in the unit render-space `direction` (part of [`sun_glow`]).
 fn sun_halo(direction: vec3<f32>) -> vec3<f32> {
     let cosine = max(dot(direction, frame.sun_direction.xyz), 0.0);
@@ -887,6 +992,13 @@ const FLECK_HEIGHT: f32 = 8.0;
 const FLECK_SHARE: vec2<f32> = vec2<f32>(0.69, 0.75);
 const FLECK_LIGHT: f32 = 0.85;
 
+// L10 stores the class in the high nibble; slot zero retains the E3 byte.
+fn material_translucency(b: f32) -> f32 {
+    if !universe_active() { return b; }
+    let c = u32(round(b * 255.0)) >> 4u;
+    return f32(c * 17u) / 255.0;
+}
+
 // 1 when the march from `start` towards the sun with the step offset `jitter` (-0.5..1) runs
 // its range inside the image without entering an occluder, 0 when it enters a solid one,
 // SHADOW_FOLIAGE_LIGHT when it enters a crown (more where a sun fleck, `fleck` 0..1, comes
@@ -935,7 +1047,7 @@ fn shadow_march(
                 SHADOW_THICKNESS + SHADOW_THICKNESS_PER_METRE * clip.w,
                 abs(clip.w - last_depth),
             );
-            let leaves = textureLoad(material_texture, texel, 0).z > 0.9;
+            let leaves = material_translucency(textureLoad(material_texture, texel, 0).b) > 0.9;
             if leaves {
                 thickness = max(thickness, SHADOW_FOLIAGE_THICKNESS);
             }
@@ -1020,7 +1132,7 @@ fn crown_openness(position: vec3<f32>) -> f32 {
         let texel = vec2<i32>(screen);
         let scene = textureLoad(depth_texture, texel, 0);
         let near_crown = scene > 0.0 && abs(frame.light.w / scene - clip.w) < CROWN_DEPTH;
-        let leaves = textureLoad(material_texture, texel, 0).z > 0.9;
+        let leaves = material_translucency(textureLoad(material_texture, texel, 0).b) > 0.9;
         open += select(1.0, 0.0, near_crown && leaves);
     }
     return open / f32(CROWN_STEPS);
@@ -1049,7 +1161,7 @@ fn behind_leaves(pixel: vec2<i32>, view_depth: f32) -> vec4<f32> {
         }
         let nearer = view_depth - frame.light.w / tap_depth;
         if nearer > ENCLOSED_NEAREST && nearer < ENCLOSED_FARTHEST
-            && textureLoad(material_texture, tap, 0).z > 0.9 {
+            && material_translucency(textureLoad(material_texture, tap, 0).b) > 0.9 {
             leaves += 1u;
             albedo += textureLoad(albedo_texture, tap, 0).rgb;
         }
@@ -1251,17 +1363,162 @@ fn world_edge(distance: f32) -> f32 {
 }
 
 @fragment
-fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
+fn fs_lighting(v: LightingVertex) -> @location(0) vec4<f32> {
+    return shade_voxel(v);
+}
+
+// Reversed depth is affine across a projected plane. A tile describes a
+// plane and its four visibility samples; a fragment on a different surface
+// checks its own depth and slot before using any of them.
+struct EclipseTile { plane: vec4f, visibility: vec4f }
+@group(1) @binding(0) var<storage, read_write> tile_output: array<EclipseTile>;
+@group(2) @binding(0) var<storage, read> tile_input: array<EclipseTile>;
+
+fn tile_position(pixel: vec2f, depth: f32) -> vec3f {
+    return unproject(pixel_ndc(pixel + 0.5), depth);
+}
+
+fn classify_receiver(origin: vec2i, size: vec2i) -> EclipseTile {
+    let mid = min(origin + 3, size - 1);
+    let depth = textureLoad(depth_texture, mid, 0);
+    var tile: EclipseTile;
+    tile.plane.w = -1.;
+    if depth <= 0. { return tile; }
+    let packed = u32(round(textureLoad(material_texture, mid, 0).b * 255.));
+    let slot = (packed & 15u) ^ (packed >> 4u);
+    let list = universe.lights[slot].occluders;
+    // Zero base depth marks a whole slot with no shadow at any receiver depth.
+    if list.x == 0u || universe.star.w <= 0. { return EclipseTile(vec4f(0,0,0,f32(slot)),vec4f(1)); }
+    let dx = textureLoad(depth_texture, min(mid + vec2i(1,0), size-1), 0) - depth;
+    let dy = textureLoad(depth_texture, min(mid + vec2i(0,1), size-1), 0) - depth;
+    let base = depth + dot(vec2f(origin - mid), vec2f(dx,dy));
+    let depths = vec4f(base, base+7.*dx, base+7.*dy, base+7.*(dx+dy));
+    if any(depths <= vec4f(0)) { return tile; }
+    let at = vec2f(origin);
+    let a = tile_position(at, depths.x);
+    let b = tile_position(at + vec2f(7,0), depths.y);
+    let c = tile_position(at + vec2f(0,7), depths.z);
+    let d = tile_position(at + 7., depths.w);
+    let p = (a+b+c+d)*0.25;
+    // A convex planar quad lies in its corners' enclosing ball. Inflate for
+    // the depth agreement tolerance used by the fragment and f32 round-off.
+    let radius = max(max(distance(p,a), distance(p,b)), max(distance(p,c), distance(p,d)))
+               + 0.00002 * (length(p) + 1.);
+    let star = universe.star;
+    let rotation = universe.star_rotation;
+    var index = list.y;
+    if list.x == 2u {
+        var other = universe.occluders[list.z];
+        other.half_extents += vec4f(vec3f(radius),0);
+        if eclipse_candidate(star,p,other) {
+            var first = universe.occluders[list.y];
+            first.half_extents += vec4f(vec3f(radius),0);
+            if eclipse_candidate(star,p,first) { return tile; }
+            index = list.z;
+        }
+    }
+    let box = universe.occluders[index];
+    var outer = box;
+    outer.half_extents = vec4f(box.half_extents.xyz + radius, 0);
+    let plane = vec4f(base, dx, dy, f32(slot | (index << 4u)));
+    // Moving the receiver by r moves every point on a segment to the
+    // same stellar point by at most r. The dilated box bounds all blocked
+    // rays and the eroded box bounds rays blocked for every receiver.
+    if !eclipse_candidate(star,p,outer) {
+        return EclipseTile(plane, vec4f(1));
+    }
+    let lower = eclipse_foreground_test(p,star,rotation,outer,true);
+    if lower == 1. { return EclipseTile(plane,vec4f(1)); }
+    if lower < 0. || any(box.half_extents.xyz <= vec3f(radius)) { return tile; }
+    var inner = box;
+    inner.half_extents = vec4f(box.half_extents.xyz - radius, 0);
+    let upper = eclipse_foreground_test(p,star,rotation,inner,true);
+    if upper == 0. { return EclipseTile(plane,vec4f(0)); }
+    // Interpolate only inside the penumbra; a tile that straddles either
+    // contact uses the exact per-pixel polygons, preserving both endpoints.
+    let delta = star.xyz-p;
+    let nearest = dot(box.centre.xyz-p, normalize(delta)) - length(outer.half_extents.xyz);
+    if lower != 0.5 || upper != 0.5 || radius * length(delta) > 0.125 * star.w * nearest { return tile; }
+    let corners = array<vec3f,4>(a,b,c,d);
+    var values: vec4f;
+    for (var i = 0u; i < 4u; i++) {
+        values[i] = eclipse_foreground(corners[i],star,rotation,box);
+    }
+    if any(values <= vec4f(0)) || any(values >= vec4f(1)) { return tile; }
+    return EclipseTile(plane,values);
+}
+
+@compute @workgroup_size(8,8)
+fn classify_eclipse(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(depth_texture);
+    let cols = (size.x+7u)/8u;
+    if any(id.xy*8u >= size) { return; }
+    tile_output[id.y*cols + id.x] = classify_receiver(vec2i(id.xy*8u),vec2i(size));
+}
+
+fn resolve_eclipse(pixel: vec2f, depth: f32) {
+    let px = vec2u(pixel);
+    let grid = px / 8u;
+    let tile = tile_input[grid.y * ((u32(frame.viewport.x)+7u)/8u) + grid.x];
+    let local = vec2f(px % 8u);
+    let packed = u32(round(textureLoad(material_texture, vec2i(px), 0).b * 255.));
+    let slot = (packed & 15u) ^ (packed >> 4u);
+    let tag = u32(max(tile.plane.w,0.));
+    let base = tile.plane.x;
+    let fitted = base + dot(tile.plane.yz, local);
+    if tile.plane.w >= 0. && (tag & 15u) == slot && (base == 0. || abs(depth - fitted) <= depth * 0.000004) {
+        var visibility = tile.visibility.x;
+        if visibility > 0. && visibility < 1. {
+            // Visibility is sampled on the receiver plane. Its world-space
+            // bilinear weights include 1/clip.w (proportional to reversed Z).
+            let span = 7. * tile.plane.yz;
+            let weighted = tile.visibility * (base + vec4f(0, span.x, span.y, span.x + span.y));
+            let rows = mix(weighted.xz, weighted.yw, local.x / 7.);
+            visibility = clamp(mix(rows.x, rows.y, local.y / 7.) / fitted, 0., 1.);
+        }
+        if visibility < 1. {
+            pixel_eclipse = max(vec3f(visibility), 0.01 * universe.occluders[tag >> 4u].glow.rgb);
+        }
+        eclipse_resolved = true;
+    } else if !simple_surface {
+        pixel_eclipse = universe_exact_eclipse(slot, unproject(pixel_ndc(pixel), depth));
+    }
+}
+
+@fragment
+fn fs_eclipse(v: LightingVertex) -> @location(0) vec4f {
+    let depth = textureLoad(depth_texture, vec2i(v.position.xy), 0);
+    if depth > 0. { resolve_eclipse(v.position.xy, depth); }
+    return shade_voxel(v);
+}
+
+fn shade_voxel(v: LightingVertex) -> vec4f {
     let pixel = vec2<i32>(v.position.xy);
     let depth = textureLoad(depth_texture, pixel, 0);
     let ndc = pixel_ndc(v.position.xy);
+    let active_light = universe_active();
+    let view = frame.mode.x;
     if depth <= 0.0 {
         let direction = normalize(unproject(ndc, 1.0));
-        var background = cloudy_sky(direction, true);
+        var background: vec3<f32>;
+        var transmission = 1.0;
+        if active_light {
+            let cloud = clouds(direction, 0.0);
+            transmission = 1.0 - cloud.a;
+            background = mix(sky(direction, false), cloud.rgb, cloud.a) * sky_gain();
+        } else {
+            background = cloudy_sky(direction, true);
+        }
+        if view == DEBUG_VIEW_TRANSMITTANCE {
+            return vec4<f32>(vec3<f32>(transmission), transmission);
+        }
+        if view == DEBUG_VIEW_BODY_SLOT || view == DEBUG_VIEW_ECLIPSE {
+            return vec4<f32>(vec3<f32>(0.0), transmission);
+        }
         if cube_body() {
             background += limb_glow(direction);
         }
-        return vec4<f32>(background, 1.0);
+        return vec4<f32>(background, transmission);
     }
     let albedo_texel = textureLoad(albedo_texture, pixel, 0);
     var albedo = albedo_texel.rgb;
@@ -1278,7 +1535,7 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let metallic = material.x;
     let emissive = material.y / max(1.0 - material.y, 1e-3);
     // Leaves (1) and grass (0.6) let light through: their diffuse light wraps around them.
-    let translucency = material.z;
+    let translucency = material_translucency(material.b);
     // Alpha 0 where the inside of a canopy shows through a gap in the leaves in front of it
     // (the G-buffer pass writes the back faces of foliage that way); otherwise the openness
     // of the place to the sky, 1 in the open and less under a closed canopy.
@@ -1289,6 +1546,40 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let position = unproject(ndc, depth);
     let distance = length(position);
     let to_eye = -position / max(distance, 1e-6);
+    let b = u32(round(material.b * 255.0));
+    let slot = (b & 15u) ^ (b >> 4u);
+    if simple_surface && (slot != 0u || (roughness < 0.5 && translucency == 0.)) { discard; }
+    if active_light && slot == 0u {
+        universe_set_near_face(position, NearFace(v.face_axis, v.face_curve));
+        if simple_surface {
+            // Claim simple pixels in the depth attachment. Early depth testing
+            // then keeps them out of the expensive polygon and mirror shader.
+            let simple = near_fast &&
+                (lighting_mode == 1u || universe.lights[0].occluders.x == 0u || eclipse_resolved);
+            if !simple { discard; }
+        }
+    }
+    let alpha = select(1.0, 0.0, active_light);
+    if view == DEBUG_VIEW_TRANSMITTANCE {
+        return vec4<f32>(vec3<f32>(alpha), alpha);
+    }
+    if view == DEBUG_VIEW_BODY_SLOT {
+        return vec4<f32>(lod_color(slot) * select(1.0, 0.35, slot >= 8u), alpha);
+    }
+    if view == DEBUG_VIEW_ECLIPSE {
+        if active_light { return vec4<f32>(universe_eclipse(slot, position), alpha); }
+        return vec4<f32>(1.0);
+    }
+    let p = universe.exposure_fill.x;
+    if active_light && !simple_surface && slot != 0u {
+        // Frame colours already contain P; the far model mixes everything before P.
+        // Emissive blocks keep their E2 brightness (§6.5).
+        let cloud = clouds(-to_eye, 0.0);
+        let gain = sky_gain() / p;
+        universe_set_foreground(sky(-to_eye, false) * gain, vec4<f32>(cloud.rgb * gain, cloud.a));
+        let far = universe_far_pixel(slot, position, normal, albedo, albedo * emissive / p);
+        return vec4<f32>(far.rgb * p, far.a);
+    }
     // On a cube body every face has its own up: with the camera's (which also tilts near an
     // edge) the tops of every other face counted as far steps, tilted towards the camera's
     // up, and land and sea of one face disagreed in their light (beauty review E3, round 2).
@@ -1411,7 +1702,10 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
         leaves && dot(sun, up) > -0.05,
     );
     var shadow = 0.0;
-    if (lit > 0.0 && inside < 1.0) || backlight > 0.01 {
+    // Both the reflected and transmitted direct light vanish in a black
+    // umbra. Its ambient and planetshine terms are independent of this march.
+    if (lighting_mode != 2u || any(pixel_eclipse > vec3f(0))) &&
+       ((lit > 0.0 && inside < 1.0) || backlight > 0.01) {
         shadow = sun_visibility(
             position,
             normal,
@@ -1430,7 +1724,11 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // Through the rim of a crown the light comes in full, through its body (the march finds
     // leaves) in part; from the inside of a crown, through one layer of leaves.
     let through = mix(LEAF_THROUGH_CROWN, 1.0, select(shadow, 0.5, foliage_inside));
-    let transmitted = frame.sun_color.rgb * albedo
+    var incident = frame.sun_color.rgb;
+    if active_light {
+        incident = universe_sun(position, normal) * p;
+    }
+    let transmitted = incident * albedo
         * (LEAF_TRANSMISSION / PI * backlight * through * openness);
     // The sun reaches the inside of a crown only through the leaves, and the sky only in part;
     // wood inside a crown is shaded by the leaves around it as well.
@@ -1454,7 +1752,7 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let gloss = select(
         pow(clamp((0.5 - roughness) / 0.5, 0.0, 1.0), 2.0),
         0.0,
-        translucency > 0.0,
+        translucency > 0.0 || simple_surface,
     );
     // The sea of a cube body: rippled, with water's own reflectance and a darker body, so
     // that the near sea is deep and only the far, grazing sea mirrors the sky (see
@@ -1513,13 +1811,21 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     let kept = vec3<f32>(1.0) - mirror;
     let scattered = mix(shadow, 1.0, GLOSSY_SHADOW_FLOOR * gloss);
     let specular = f0 * lobe * (1.0 - gloss) * max(n_dot_l, 0.0);
-    let direct = frame.sun_color.rgb * (diffuse * kept * (lit * scattered) + specular * shadow);
+    let direct = incident * (diffuse * kept * (lit * scattered) + specular * shadow);
     // The sun and the core of its glow in a mirror where the sun reaches the surface; the broad
     // glow around it belongs to the sky that the mirror shows anyway. Shadowed with the rest,
     // the glow drew a bright wedge along the border of the image on water in the shade of a
     // dusk scene, where the shadow march leaves the image and the sun counts as unhidden
     // (beauty review E2, round 6).
-    let glint = sun_core(reflected) * mirror * (shadow * upward);
+    var core: vec3f;
+    if active_light {
+        if !simple_surface && gloss > 0. && shadow * upward > 0. && any(incident > vec3f(0)) {
+            core = incident * mirror_sun_core(position, reflected, mirror_normal, ndc);
+        }
+    } else {
+        core = sun_core(reflected);
+    }
+    let glint = core * mirror * (shadow * upward);
 
     // Ambient: the sky's light from above and the sun's bounce off the ground from below,
     // obscured in creases and corners and under a canopy. The sky's light (frame.sky_light) is
@@ -1585,6 +1891,7 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
         let capped = hemispheres * min(1.0, limit / max(luminance(hemispheres), 1e-6));
         hemispheres = mix(hemispheres, capped, side_weight);
     }
+    if active_light { hemispheres *= universe_ambient(position); }
     let ambient = hemispheres * (frame.light.y * obscurance * canopy);
     // The sky a glossy surface mirrors is not obscured by the screen-space obscurance: water
     // along a shore or the border of the image took on its patches (beauty review E2, round 6).
@@ -1592,19 +1899,23 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     // spread the mirrored direction, so it shows the clouds filtered over that cone instead
     // of one point of them per pixel (which the ripples scattered into hard white and blue
     // cells; beauty review E3, round 4).
-    var mirrored_sky = glossy_sky(sky_reflected, false, select(0.0, RIPPLE_RMS + smear, sea));
-    if cube_body() {
-        // The clouds are a layer over the camera's face. A sea that mirrors them at a grazing
-        // angle of its own face, or the sea of another face, stretched them into white
-        // streaks that ran towards the vanishing point like speed lines (beauty review E3,
-        // round 3): there the mirror shows the sky without them.
-        let risen = smoothstep(MIRROR_CLOUD_RISE.x, MIRROR_CLOUD_RISE.y, dot(reflected, up));
-        let own = smoothstep(MIRROR_CLOUD_FACE.x, MIRROR_CLOUD_FACE.y, dot(up, frame.up.xyz));
-        mirrored_sky = mix(sky(sky_reflected, false) * sky_gain(), mirrored_sky, risen * own);
+    var mirrored = vec3f(0);
+    if !simple_surface {
+        var mirrored_sky = glossy_sky(sky_reflected, false, select(0.0, RIPPLE_RMS + smear, sea));
+        if cube_body() {
+            // The clouds are a layer over the camera's face. A sea that mirrors them at a grazing
+            // angle of its own face, or the sea of another face, stretched them into white
+            // streaks that ran towards the vanishing point like speed lines (beauty review E3,
+            // round 3): there the mirror shows the sky without them.
+            let risen = smoothstep(MIRROR_CLOUD_RISE.x, MIRROR_CLOUD_RISE.y, dot(reflected, up));
+            let own = smoothstep(MIRROR_CLOUD_FACE.x, MIRROR_CLOUD_FACE.y, dot(up, frame.up.xyz));
+            mirrored_sky = mix(sky(sky_reflected, false) * sky_gain(), mirrored_sky, risen * own);
+        }
+        mirrored = (mirrored_sky + sun_halo(reflected) * sky_gain()) * mirror * upward;
     }
-    let mirrored = (mirrored_sky + sun_halo(reflected) * sky_gain()) * mirror * upward;
     var color = direct + transmitted + kept * albedo * (1.0 - 0.5 * metallic) * ambient
         + mirrored + glint + albedo * emissive;
+    if active_light { color += universe_extra(position, normal, albedo) * p; }
 
     var fog = fog_amount(position, distance) * air();
     if cube_body() {
@@ -1616,5 +1927,5 @@ fn fs_lighting(v: FullscreenVertex) -> @location(0) vec4<f32> {
     if cube_body() {
         color = thin_air(color, position, -to_eye, distance);
     }
-    return vec4<f32>(color, 1.0);
+    return vec4<f32>(color, alpha);
 }

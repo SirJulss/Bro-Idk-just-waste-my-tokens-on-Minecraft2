@@ -1,0 +1,175 @@
+#include "sky/solar.wgsl"
+#include "common/octahedral.wgsl"
+
+struct PanoramaVertex {
+    @builtin(position) position: vec4f,
+    @location(0) galactic_ray: vec3f,
+    @location(1) height: f32,
+}
+
+@vertex
+fn panorama_vertex(@builtin(vertex_index) v: u32) -> PanoramaVertex {
+    let clip = fullscreen_position(v);
+    let ray = (sky.clip_to_render * clip).xyz;
+    let gal = (transpose(sky.galaxy_to_render) * vec4f(ray, 0.)).xyz;
+    return PanoramaVertex(clip, gal, dot(ray, sky.up_column.xyz));
+}
+
+// With no visible sun and no volume the remaining ray transforms are linear.
+// Interpolate the unnormalised ray across the triangle and normalise at the sample.
+@fragment
+fn panorama_fragment(in: PanoramaVertex) -> @location(0) vec4f {
+    let t = transmittance(vec2i(in.position.xy));
+    if t == 0. { return vec4f(0); }
+    let inv_length = inverseSqrt(dot(in.galactic_ray, in.galactic_ray));
+    let uv = octahedral_encode(in.galactic_ray.xzy * inv_length);
+    let diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb;
+    let hdr = diffuse * (sky.viewport.w * t) * extinction_at_sine(in.height * inv_length);
+    return vec4f(clamp(hdr, vec3f(0), vec3f(60000)), 0);
+}
+
+// Schedule 16 independent trilinear loads before consuming any of them. A
+// fetch followed immediately by the early-out serialises the entire ray on Pascal.
+fn galaxy_samples(uvw: vec3f, du: vec3f) -> mat4x2f {
+    return mat4x2f(textureSampleLevel(volume, linear_sampler, uvw, 0.).rg,
+                   textureSampleLevel(volume, linear_sampler, uvw + du, 0.).rg,
+                   textureSampleLevel(volume, linear_sampler, uvw + 2. * du, 0.).rg,
+                   textureSampleLevel(volume, linear_sampler, uvw + 3. * du, 0.).rg);
+}
+
+// Four original midpoint samples, composed front to back. Return radiance and
+// remaining transmission. Mask individual contributions at the original cutoff.
+fn galaxy_accumulate(samples: mat4x2f, step: f32, incoming: vec2f) -> vec2f {
+    let dust = vec4f(samples[0].y, samples[1].y, samples[2].y, samples[3].y) * sky.volume_scale.y;
+    let emit = vec4f(samples[0].x, samples[1].x, samples[2].x, samples[3].x) * sky.volume_scale.x;
+    let tau = dust * step;
+    let t = exp(-tau);
+    let integral = select(step * (1. - 0.5 * tau), (1. - t) / max(dust, vec4f(1e-30)), tau > vec4f(0.001));
+    let entry = incoming.y * vec4f(1., t.x, t.x * t.y, t.x * t.y * t.z);
+    let weight = select(vec4f(0), entry, entry >= vec4f(0.001));
+    return vec2f(incoming.x + dot(weight, emit * integral), entry.w * t.w);
+}
+
+// Slab intersection in home-relative parsecs: catalogue support is 20 kpc by
+// 2.5 kpc (half extents). March the intersected chord, even for an external eye.
+fn galaxy(dir: vec3<f32>) -> f32 {
+    let half_size = vec3<f32>(20000.0, 2500.0, 20000.0);
+    let origin = -sky.volume_centre_steps.xyz;
+    let safe_dir = select(vec3<f32>(1e-20), dir, abs(dir)>vec3<f32>(1e-20));
+    let a = (-half_size - origin) / safe_dir;
+    let b = (half_size - origin) / safe_dir;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    let start = max(0.0, max(lo.x, max(lo.y, lo.z)));
+    let end = min(hi.x, min(hi.y, hi.z));
+    if end <= start {
+        return 0.0;
+    }
+    let steps = sky.volume_centre_steps.w;
+    let step = (end - start) / steps;
+    if sky.volume_scale.z > 0. {
+        let dust = sky.volume_scale.y;
+        let tau = dust * (end - start);
+        var chord = end - start;
+        if tau > 6.90775528 {
+            chord = step * ceil(6.90775528 / (dust * step));
+        }
+        let depth = dust * chord;
+        let integral = select(chord * (1. - 0.5 * depth),
+                              (1. - exp(-depth)) / max(dust, 1e-30), depth > 0.001);
+        return sky.volume_scale.x * integral;
+    }
+    var uvw = 0.5 + (origin + (start + 0.5 * step) * dir) / (2.0 * half_size);
+    let du = dir * step / (2.0 * half_size);
+    var transfer = vec2f(0, 1);
+    // Both quality tiers (32 and 64) contain whole batches.
+    for (var i = 0u; i < u32(steps); i += 16u) {
+        let a = galaxy_samples(uvw, du);
+        let b = galaxy_samples(uvw + 4. * du, du);
+        let c = galaxy_samples(uvw + 8. * du, du);
+        let d = galaxy_samples(uvw + 12. * du, du);
+        transfer = galaxy_accumulate(a, step, transfer);
+        transfer = galaxy_accumulate(b, step, transfer);
+        transfer = galaxy_accumulate(c, step, transfer);
+        transfer = galaxy_accumulate(d, step, transfer);
+        if transfer.y < 0.001 { break; }
+        uvw += 16. * du;
+    }
+    return transfer.x;
+}
+
+// Solar RGB is unattenuated incident flux. Foreground geometry and points
+// cover only faces behind them; the integrated CPU visibility is for splats.
+fn sunlight(ray: vec3f, pixel: vec2f, t: f32) -> vec4f {
+    if sky.solar.params.x == 0. || length(ray - sky.solar.source.xyz) > sky.solar.source.w {
+        return vec4f(0);
+    }
+    var core = 0.;
+    var coverage = 0.;
+    if solar_core_possible(pixel) {
+        let scene = textureLoad(depth, vec2i(pixel), 0);
+        for (var i = 0u; i < 3u; i++) {
+            if i >= u32(sky.solar.params.x) { break; }
+            let integrate = sky.solar.sampling.y < 25.;
+            let hit = solar_footprint(i, pixel, integrate);
+            if hit.z <= 0. {
+                continue;
+            }
+            let depth_sun = solar_depth(i, hit.xy);
+            var transmit = select(t, 1., scene > 0. && depth_sun > scene);
+            for (var j = 0u; j < u32(sky.stars.w); j++) {
+                let body = sky.points[j];
+                let clip = sky.render_to_clip * vec4f(body.direction, 0);
+                if clip.w > 0. && body.depth > depth_sun * clip.w {
+                    let d = pixel - pixel_from_ndc(clip.xy / clip.w);
+                    transmit *= 1. - body.weight * 0.442097 * exp(-dot(d, d) / 0.72);
+                }
+            }
+            core += select(hit.z * solar_profile(i, hit.xy, ray), hit.w, integrate) * transmit;
+            coverage += hit.z;
+        }
+    }
+    coverage = clamp(coverage, 0., 1.);
+    if sky.solar.sampling.z > 0. {
+        return vec4f(0, 0, 0, coverage);
+    }
+    var radiance = core * sky.solar.params.z;
+    if coverage < 1. && t > 0. {
+        radiance += (1. - coverage) * t * sky.solar.params.w * exp(-corona_distance(ray) / sky.solar.flux_width.w);
+    }
+    return vec4f(sky.solar.flux_width.rgb * (sky.viewport.w * radiance) * extinction(ray), coverage);
+}
+
+@fragment
+fn background(in:FullscreenVertex) -> @location(0) vec4<f32> {
+    return sky_background(in.position.xy, true);
+}
+
+@fragment
+fn diffuse_background(in:FullscreenVertex) -> @location(0) vec4<f32> {
+    return sky_background(in.position.xy, false);
+}
+
+fn sky_background(pixel: vec2f, resolved_sun: bool) -> vec4f {
+    let t = transmittance(vec2<i32>(pixel));
+    if t == 0.0 && (!resolved_sun || !solar_core_possible(pixel)) {
+        return vec4<f32>(0.0);
+    }
+    let ndc = (pixel / sky.viewport.xy - 0.5) * vec2<f32>(2.0, -2.0);
+    let world = (sky.clip_to_render * vec4<f32>(ndc, 0.0, 1.0)).xyz;
+    let ray = normalize(world);
+    let gal = (transpose(sky.galaxy_to_render) * vec4<f32>(ray, 0.0)).xyz;
+    let weight = sky.stars.z;
+    var diffuse = vec3<f32>(0.0);
+    if weight < 1.0 {
+        let uv = octahedral_encode(gal.xzy);
+        diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.0).rgb * sky.glow_scale.rgb * (1.0 - weight);
+    }
+    if weight > 0.0 {
+        diffuse += vec3<f32>(galaxy(gal) * weight);
+    }
+    var solar = vec4f(0);
+    if resolved_sun { solar = sunlight(ray,pixel,t); }
+    let hdr = diffuse * (sky.viewport.w * t * (1.-solar.a)) * extinction(ray) + solar.rgb;
+    return vec4<f32>(clamp(hdr, vec3<f32>(0.0), vec3<f32>(60000.0)), 0.0);
+}

@@ -5,6 +5,7 @@
 //! (contract §2.2). Absolute positions stay in `f64` until they are relative to an integer
 //! anchor voxel next to the camera; only the small remainder reaches an `f32`.
 
+use cp_core::frames::RelativeTransform;
 use cp_core::math::{
     DMat3, DMat4, DQuat, DVec3, DVec4, IAabb, IVec3, Mat4, Vec3, Z_NEAR,
     perspective_infinite_reverse_rh,
@@ -29,6 +30,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Express this view in the target frame of an old-to-new rigid transform.
+    #[must_use]
+    pub fn rebased(&self, change: &RelativeTransform) -> Self {
+        Self {
+            position: change.transform_point(self.position),
+            orientation: change.rotation * self.orientation,
+            fov_y: self.fov_y,
+        }
+    }
+
     /// A camera at `position` looking at `target`, with `up` (not parallel to the view
     /// direction) giving the screen's up side.
     #[must_use]
@@ -83,6 +94,15 @@ impl Default for GridPose {
 }
 
 impl GridPose {
+    /// Express the grid origin and axes in the target frame, entirely in f64.
+    #[must_use]
+    pub fn rebased(&self, change: &RelativeTransform) -> Self {
+        Self {
+            translation: change.transform_point(self.translation),
+            rotation: change.rotation * self.rotation,
+        }
+    }
+
     /// The grid's axes and origin are the frame's (a body seen from its own frame).
     pub const IDENTITY: Self = Self {
         rotation: DQuat::IDENTITY,

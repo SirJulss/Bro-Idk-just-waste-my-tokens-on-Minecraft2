@@ -1,0 +1,4 @@
+{
+  "schema":3,"route":"transfer","mode":"route","complete_route":true,
+  "frames":{"frame_ms":{"count":12273,"p99":23.1094,"max":77.5997}}
+}

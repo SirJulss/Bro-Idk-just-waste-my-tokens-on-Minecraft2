@@ -40,7 +40,7 @@
     "warm_up_frames": 60,
     "frame_hz": 60,
     "max_in_flight": 2,
-    "disk_cache": "fresh C:\\Users\\schwulz\\AppData\\Local\\Temp\\cpe-mesh-cache-14332-1795927072708342100"
+    "disk_cache": "fresh <lokal>"
   },
   "method": "paced real time: frame n starts at t0 + n * 16.667 ms with the camera at route time n / 60 s, after Settle at the route's start and 60 warm-up frames, followed by 3 unmeasured frames; at most two frames in flight, no wait for the GPU per frame; frame_ms = max(CPU wall time of the frame, GPU total of the same frame index), where the frame's timestamps did not arrive (cp-render keeps the newest frame's only) its GPU latency instead: from no later than its submission to the poll that saw it finished, polled every 0.5 ms while frames wait for their start (an upper bound of its GPU time); statistics are mean and nearest-rank percentiles over the measured frames",
   "settle": {

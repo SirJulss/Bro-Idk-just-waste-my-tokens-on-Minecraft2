@@ -1,0 +1,29 @@
+{
+  "schema": 3,
+  "probe": "shimmer",
+  "data": {
+    "zenith_radiance": 0.0000000019467960576946552,
+    "zenith_tick": 4675636,
+    "zenith_sun_elevation_deg": -20.000495232414714,
+    "planetary_point_tick": 214800,
+    "planetary_points": [
+      {
+        "body": 7,
+        "source_contrast_codes": 254,
+        "still_std": 0,
+        "pan_relative_std": 0.004798183901106132
+      }
+    ],
+    "night_detections": 1166,
+    "noon_detections": 0,
+    "night_candidate_peaks": 1167,
+    "noon_candidate_peaks": 32,
+    "catalogue_on_off_min_display_codes": 8,
+    "catalogue_magnitude_limit": 6.5,
+    "matching_radius_px": 0.75,
+    "pan_display_relative_std_max": 0.08683977766312975,
+    "still_std_max": 0.001399611290575249,
+    "pan_relative_std_max": 0.017477381872730968,
+    "pan_tracks": 1151
+  }
+}

@@ -1,0 +1,210 @@
+{
+  "schema": 3,
+  "probe": "positions",
+  "data": {
+    "poses": [
+      {
+        "body": 2,
+        "tick": 0,
+        "reference_pixels": 2983,
+        "pixels": 3098,
+        "area_relative_error": 0.03855179349648008,
+        "centroid_error_px": 0.13142800515038133,
+        "depth_jitter_px": [
+          0,
+          -0.1666666716337204
+        ],
+        "unjittered_reference_error_px": 0.2342764870155461
+      },
+      {
+        "body": 2,
+        "tick": 36000,
+        "reference_pixels": 3195,
+        "pixels": 3367,
+        "area_relative_error": 0.05383411580594677,
+        "centroid_error_px": 0.07591079883703845,
+        "depth_jitter_px": [
+          -0.4375,
+          0.3888888955116272
+        ],
+        "unjittered_reference_error_px": 0.6664335827053329
+      },
+      {
+        "body": 2,
+        "tick": 72000,
+        "reference_pixels": 3028,
+        "pixels": 3192,
+        "area_relative_error": 0.05416116248348746,
+        "centroid_error_px": 0.024214890656633847,
+        "depth_jitter_px": [
+          0.4375,
+          -0.24074074625968933
+        ],
+        "unjittered_reference_error_px": 0.4773619600939508
+      },
+      {
+        "body": 2,
+        "tick": 108000,
+        "reference_pixels": 3230,
+        "pixels": 3399,
+        "area_relative_error": 0.05232198142414868,
+        "centroid_error_px": 0.19703873816779982,
+        "depth_jitter_px": [
+          0.25,
+          -0.3888888955116272
+        ],
+        "unjittered_reference_error_px": 0.6115791692390894
+      },
+      {
+        "body": 2,
+        "tick": 144000,
+        "reference_pixels": 2871,
+        "pixels": 3027,
+        "area_relative_error": 0.05433646812957149,
+        "centroid_error_px": 0.20173981346245395,
+        "depth_jitter_px": [
+          -0.1875,
+          -0.12962962687015533
+        ],
+        "unjittered_reference_error_px": 0.23339685843334193
+      },
+      {
+        "body": 2,
+        "tick": 180000,
+        "reference_pixels": 2383,
+        "pixels": 2501,
+        "area_relative_error": 0.04951741502308016,
+        "centroid_error_px": 0.2560968466366847,
+        "depth_jitter_px": [
+          -0.0625,
+          0.31481480598449707
+        ],
+        "unjittered_reference_error_px": 0.40984848342790015
+      },
+      {
+        "body": 1,
+        "tick": 216000,
+        "reference_pixels": 157289,
+        "pixels": 158529,
+        "area_relative_error": 0.007883577363960503,
+        "centroid_error_px": 0.8230882020400018,
+        "depth_jitter_px": [
+          -0.25,
+          0.1666666716337204
+        ],
+        "unjittered_reference_error_px": 1.0219025101058792
+      },
+      {
+        "body": 1,
+        "tick": 252000,
+        "reference_pixels": 174268,
+        "pixels": 174445,
+        "area_relative_error": 0.0010156770032363482,
+        "centroid_error_px": 0.15614073117824934,
+        "depth_jitter_px": [
+          0.0625,
+          -0.46296295523643494
+        ],
+        "unjittered_reference_error_px": 0.5087754452839204
+      }
+    ],
+    "points": [
+      {
+        "body": 3,
+        "site": 1,
+        "tick": 0,
+        "peak_linear_radiance": 0.005628142545026832,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 8,
+        "site": 1,
+        "tick": 0,
+        "peak_linear_radiance": 0.010846298221894202,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 3,
+        "site": 1,
+        "tick": 36000,
+        "peak_linear_radiance": 0.006521831824259056,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 8,
+        "site": 1,
+        "tick": 36000,
+        "peak_linear_radiance": 0.00978311155468603,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 3,
+        "site": 1,
+        "tick": 72000,
+        "peak_linear_radiance": 0.1878128108499597,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 3,
+        "site": 1,
+        "tick": 108000,
+        "peak_linear_radiance": 0.17956664345722206,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 7,
+        "site": 1,
+        "tick": 108000,
+        "peak_linear_radiance": 0.043627074570764535,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 7,
+        "site": 1,
+        "tick": 144000,
+        "peak_linear_radiance": 0.0023842859793092863,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 7,
+        "site": 1,
+        "tick": 180000,
+        "peak_linear_radiance": 0.0022408019774808885,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 3,
+        "site": 2,
+        "tick": 216000,
+        "peak_linear_radiance": 0.23378376946863533,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 7,
+        "site": 2,
+        "tick": 216000,
+        "peak_linear_radiance": 0.0525731033288821,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      },
+      {
+        "body": 7,
+        "site": 2,
+        "tick": 252000,
+        "peak_linear_radiance": 0.051307766992024995,
+        "detected": true,
+        "brightest_error_px": 0.7071067811865476
+      }
+    ]
+  }
+}

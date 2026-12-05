@@ -49,11 +49,17 @@ pub enum DebugView {
     /// Holes: path A without Hi-Z, every opaque and fluid item drawn from both sides; a back
     /// face that wins the depth test is pure magenta `(1, 0, 1)`, the rest unlit albedo.
     Holes = 13,
+    /// Per-object light slot decoded from the G-buffer.
+    BodySlot = 14,
+    /// RGB visibility of the sun through the receiver's occluders.
+    Eclipse = 15,
+    /// Transmission to the sky layer (zero on active geometry).
+    Transmittance = 16,
 }
 
 impl DebugView {
     /// Every view, ordered by number.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::Off,
         Self::Albedo,
         Self::Normal,
@@ -68,6 +74,9 @@ impl DebugView {
         Self::Occlusion,
         Self::LodLag,
         Self::Holes,
+        Self::BodySlot,
+        Self::Eclipse,
+        Self::Transmittance,
     ];
 
     /// The number the shaders compare with the `DEBUG_VIEW_*` constants.
@@ -84,7 +93,7 @@ impl DebugView {
 
     /// Stable lower-case name for command lines and reports: `off`, `albedo`, `normal`,
     /// `depth`, `lod_level`, `overdraw`, `chunk_bounds`, `draw_path`, `fade`, `residency`,
-    /// `walls`, `occlusion`, `lod_lag`, `holes`.
+    /// `walls`, `occlusion`, `lod_lag`, `holes`, `body_slot`, `eclipse`, `transmittance`.
     pub const fn id(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -101,6 +110,9 @@ impl DebugView {
             Self::Occlusion => "occlusion",
             Self::LodLag => "lod_lag",
             Self::Holes => "holes",
+            Self::BodySlot => "body_slot",
+            Self::Eclipse => "eclipse",
+            Self::Transmittance => "transmittance",
         }
     }
 
@@ -126,6 +138,9 @@ impl DebugView {
             Self::Occlusion => "late Hi-Z draws cyan",
             Self::LodLag => "LOD lag per chunk",
             Self::Holes => "holes: back faces magenta",
+            Self::BodySlot => "body light slot",
+            Self::Eclipse => "solar visibility",
+            Self::Transmittance => "sky layer transmission",
         }
     }
 
@@ -271,7 +286,10 @@ mod tests {
     #[test]
     fn numbers_and_ids_are_stable_and_unique() {
         let numbers = DebugView::ALL.map(DebugView::shader_value);
-        assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        assert_eq!(
+            numbers,
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        );
         let ids = DebugView::ALL.map(DebugView::id);
         assert_eq!(
             ids,
@@ -289,7 +307,10 @@ mod tests {
                 "walls",
                 "occlusion",
                 "lod_lag",
-                "holes"
+                "holes",
+                "body_slot",
+                "eclipse",
+                "transmittance"
             ]
         );
         for view in DebugView::ALL {
@@ -302,7 +323,7 @@ mod tests {
             assert!(!view.description().is_empty());
         }
         assert_eq!(DebugView::from_id("Albedo"), None);
-        assert_eq!(DebugView::from_shader_value(14), None);
+        assert_eq!(DebugView::from_shader_value(17), None);
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::LodLevel.wgsl_constant(), "DEBUG_VIEW_LOD_LEVEL");
     }

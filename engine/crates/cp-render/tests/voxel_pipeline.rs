@@ -17,6 +17,7 @@ use cp_core::face::{Face, Orientation};
 use cp_core::ids::MaterialId;
 use cp_core::math::{DQuat, DVec3, IAabb, IVec3};
 use cp_core::quad::PackedQuad;
+use cp_render::RenderError;
 use cp_render::debug_view::DebugView;
 use cp_render::gpu::{BACKEND_ENV, GpuContext, GpuError, GpuOptions};
 use cp_render::headless::{HeadlessTarget, RgbaImage};
@@ -1032,48 +1033,76 @@ fn a_chunk_3000_km_from_the_origin_renders_like_one_at_the_origin() {
 // Pipelines, statistics, uploads
 // ---------------------------------------------------------------------------------------------
 
+type Constructor = fn(
+    &GpuContext,
+    &VoxelRendererConfig,
+    MaterialTable,
+    TextureArray,
+) -> Result<VoxelRenderer, RenderError>;
+
+/// Both production renderers on every backend: the E4 renderer with the universe hooks
+/// present and inactive, and the E2/E3 renderer of the fixed scenes (`new_legacy`, built
+/// from the legacy shader library without the 7 universe pipelines). Both must draw the
+/// same image on every draw path.
 #[test]
 fn every_voxel_pipeline_is_created_and_draws_on_each_backend() {
     let test = "every_voxel_pipeline_is_created_and_draws_on_each_backend";
+    let constructors: [(&str, Constructor, usize); 2] = [
+        ("new", VoxelRenderer::new, PIPELINE_COUNT),
+        ("new_legacy", VoxelRenderer::new_legacy, PIPELINE_COUNT - 7),
+    ];
     for gpu in contexts_per_backend(test) {
         let backend = gpu.caps.adapter.backend;
         for format in [
             wgpu::TextureFormat::Rgba8UnormSrgb,
             wgpu::TextureFormat::Bgra8Unorm,
         ] {
-            let materials = MaterialTable::new(&gpu, &world_materials()).unwrap();
-            let mut renderer = VoxelRenderer::new(
-                &gpu,
-                &config(format),
-                materials,
-                texture_array(&gpu, &world_textures()),
-            )
-            .unwrap_or_else(|error| panic!("{backend} {format:?}: {error}"));
-            assert_eq!(renderer.pipeline_count(), PIPELINE_COUNT);
-            let camera = build_world(&mut renderer);
-            let target = HeadlessTarget::new(&gpu, 64, 48, format).unwrap();
-            let lighting = Lighting::default();
-            let modes = renderer.available_draw_modes().to_vec();
-            let mut images = Vec::new();
-            for &mode in &modes {
-                renderer.set_draw_mode(mode).unwrap();
-                // 16 frames per mode: the compared last frames share the rotation of the
-                // cross-fade dither (period 16).
-                let mut last = None;
-                for _ in 0..16 {
-                    let (image, stats) = render(&mut renderer, &gpu, &target, &camera, &lighting);
-                    assert!(stats.draw_items > 0);
-                    last = Some(image);
+            let mut finals: Vec<(&str, RgbaImage)> = Vec::new();
+            for (name, construct, pipelines) in constructors {
+                let what = format!("{backend} {format:?} {name}");
+                let materials = MaterialTable::new(&gpu, &world_materials()).unwrap();
+                let mut renderer = construct(
+                    &gpu,
+                    &config(format),
+                    materials,
+                    texture_array(&gpu, &world_textures()),
+                )
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+                assert_eq!(renderer.pipeline_count(), pipelines, "{what}");
+                let camera = build_world(&mut renderer);
+                let target = HeadlessTarget::new(&gpu, 64, 48, format).unwrap();
+                let lighting = Lighting::default();
+                let modes = renderer.available_draw_modes().to_vec();
+                let mut images = Vec::new();
+                for &mode in &modes {
+                    renderer.set_draw_mode(mode).unwrap();
+                    // 16 frames per mode: the compared last frames share the rotation of
+                    // the cross-fade dither (period 16).
+                    let mut last = None;
+                    for _ in 0..16 {
+                        let (image, stats) =
+                            render(&mut renderer, &gpu, &target, &camera, &lighting);
+                        assert!(stats.draw_items > 0);
+                        last = Some(image);
+                    }
+                    images.push(last.expect("16 frames were rendered"));
                 }
-                images.push(last.expect("16 frames were rendered"));
+                for image in &images[1..] {
+                    assert_identical(&images[0], image, &what);
+                }
+                log::info!(
+                    "{test}: {what}: {pipelines} pipelines in {:.1} ms, modes {:?}",
+                    renderer.startup_ms(),
+                    modes.iter().map(|mode| mode.id()).collect::<Vec<_>>()
+                );
+                finals.push((name, images.swap_remove(0)));
             }
-            for image in &images[1..] {
-                assert_identical(&images[0], image, &format!("{backend} {format:?}"));
-            }
-            log::info!(
-                "{test}: {backend} {format:?}: {PIPELINE_COUNT} pipelines in {:.1} ms, modes {:?}",
-                renderer.startup_ms(),
-                modes.iter().map(|mode| mode.id()).collect::<Vec<_>>()
+            // U11: the inactive universe hooks leave the E2/E3 image unchanged.
+            let (reference, other) = (&finals[0], &finals[1]);
+            assert_identical(
+                &reference.1,
+                &other.1,
+                &format!("{backend} {format:?}: {} against {}", other.0, reference.0),
             );
         }
     }

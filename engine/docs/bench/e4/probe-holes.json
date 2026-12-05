@@ -1,0 +1,36 @@
+{
+  "schema": 3,
+  "probe": "holes",
+  "data": {
+    "routes": [
+      {
+        "route": "Kiesel",
+        "checks": {
+          "validated_frames": 5263,
+          "invalid_frames": 0,
+          "first_error": null,
+          "depth_frames": 176,
+          "magenta_pixels": 0,
+          "enclosed_pixels": 33,
+          "enclosed_cutout_pixels": 44385,
+          "stream_invariant_failures": 0,
+          "walk_mismatches": 0
+        }
+      },
+      {
+        "route": "Thalassa",
+        "checks": {
+          "validated_frames": 6952,
+          "invalid_frames": 0,
+          "first_error": null,
+          "depth_frames": 232,
+          "magenta_pixels": 0,
+          "enclosed_pixels": 0,
+          "enclosed_cutout_pixels": 0,
+          "stream_invariant_failures": 0,
+          "walk_mismatches": 0
+        }
+      }
+    ]
+  }
+}

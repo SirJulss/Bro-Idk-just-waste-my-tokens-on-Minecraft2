@@ -54,6 +54,8 @@ impl VisibleCounts {
 pub struct FrameStats {
     /// The frame's index (counted by the frame graph from 0).
     pub frame: u64,
+    /// This frame started a fresh TAA history. False when temporal AA is disabled.
+    pub taa_cut: bool,
     /// The draw path used.
     pub mode: DrawMode,
     /// Live objects.

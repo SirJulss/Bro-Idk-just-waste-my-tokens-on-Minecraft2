@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use cp_core::coords::{CHUNK_SIZE, MAX_LOD_LEVEL, VOXEL_LIMIT};
+use cp_core::frames::RelativeTransform;
 use cp_core::math::IVec3;
 use cp_core::quad::PackedQuad;
 
@@ -152,6 +153,9 @@ pub(crate) struct ObjectEntry {
     pub(crate) prev_pose: GridPose,
     /// The lattice centre `o` (level-0 voxels, every axis); 0 by default.
     pub(crate) lattice_centre: i32,
+    pub(crate) flags: u32,
+    /// Bounds of items that move to the cutout class while this object fades.
+    opaque_draw_bound: u64,
     chunks: u32,
 }
 
@@ -359,11 +363,24 @@ impl SceneState {
     }
 
     fn count_item(&mut self, item: &GpuDrawItem, add: bool) {
-        let bound = &mut self.draw_bounds[item.draw_class() as usize];
+        let draws = u64::from(item_draw_bound(item));
+        let mut class = item.draw_class();
+        if class == 0 {
+            let object = self.objects[item.object as usize]
+                .as_mut()
+                .expect("resident grid");
+            if add {
+                object.opaque_draw_bound += draws;
+            } else {
+                object.opaque_draw_bound -= draws;
+            }
+            class = u32::from(super::layout::object_fade_level(object.flags) < 16);
+        }
+        let bound = &mut self.draw_bounds[class as usize];
         if add {
-            *bound += u64::from(item_draw_bound(item));
+            *bound += draws;
         } else {
-            *bound -= u64::from(item_draw_bound(item));
+            *bound -= draws;
         }
     }
 
@@ -395,6 +412,8 @@ impl SceneState {
             desc,
             prev_pose: desc.pose,
             lattice_centre: 0,
+            flags: 0,
+            opaque_draw_bound: 0,
             chunks: 0,
         });
         self.live_objects += 1;
@@ -402,7 +421,7 @@ impl SceneState {
         Ok(ObjectId(slot as u32))
     }
 
-    fn object_mut(&mut self, id: ObjectId) -> Result<&mut ObjectEntry, VoxelError> {
+    pub(super) fn object_mut(&mut self, id: ObjectId) -> Result<&mut ObjectEntry, VoxelError> {
         self.objects
             .get_mut(id.0 as usize)
             .and_then(Option::as_mut)
@@ -422,6 +441,37 @@ impl SceneState {
         pose: GridPose,
     ) -> Result<(), VoxelError> {
         self.object_mut(id)?.desc.pose = pose;
+        Ok(())
+    }
+
+    pub(crate) fn set_object_light(&mut self, id: ObjectId, slot: u8) -> Result<(), VoxelError> {
+        let object = self.object_mut(id)?;
+        if slot > 15 {
+            return Err(VoxelError::InvalidObjectField {
+                field: "light slot",
+                value: slot,
+            });
+        }
+        object.flags = (object.flags & !15) | u32::from(slot);
+        Ok(())
+    }
+
+    pub(crate) fn set_object_fade(&mut self, id: ObjectId, level: u8) -> Result<(), VoxelError> {
+        let object = self.object_mut(id)?;
+        if level > 16 {
+            return Err(VoxelError::InvalidObjectField {
+                field: "fade level",
+                value: level,
+            });
+        }
+        let old_class = usize::from(super::layout::object_fade_level(object.flags) < 16);
+        let new_class = usize::from(level < 16);
+        object.flags = (object.flags & !(31 << 8)) | (u32::from(16 - level) << 8);
+        if old_class != new_class {
+            let bound = object.opaque_draw_bound;
+            self.draw_bounds[old_class] -= bound;
+            self.draw_bounds[new_class] += bound;
+        }
         Ok(())
     }
 
@@ -455,6 +505,13 @@ impl SceneState {
             .rposition(Option::is_some)
             .map_or(0, |last| last + 1);
         &self.objects[..len]
+    }
+
+    /// Maps the last rendered poses from old F to new F before this frame's poses arrive.
+    pub(super) fn rebase_previous_poses(&mut self, change: &RelativeTransform) {
+        for entry in self.objects.iter_mut().flatten() {
+            entry.prev_pose = entry.prev_pose.rebased(change);
+        }
     }
 
     /// Makes the current poses the previous ones (after a frame was rendered).

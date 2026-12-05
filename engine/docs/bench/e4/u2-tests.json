@@ -1,0 +1,20 @@
+[
+  {
+    "command": "cargo test --offline -p cp-universe --release --test soi_home -- --test-threads=1 --nocapture --include-ignored",
+    "exit_code": 0,
+    "tests": 4,
+    "status": "pass",
+    "output": [
+      "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --test home_system periods_spheres -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    ]
+  }
+]

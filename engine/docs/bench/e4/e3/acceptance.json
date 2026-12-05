@@ -1,0 +1,1144 @@
+{
+  "schema": 2,
+  "tool": "cpe bench",
+  "scene": "cube",
+  "mode": "acceptance",
+  "frames_limit": null,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "summary": {
+    "pass": 10,
+    "fail": 5,
+    "reported": 0,
+    "not_run": 5
+  },
+  "gates": [
+    {
+      "id": "A1",
+      "name": "seamless",
+      "status": "FAIL",
+      "note": "on flight, lowpass, descent and edge (14 K3): enclosed background pixels are holes unless their line of sight passed through cutout geometry (reported apart); every invariant failure of --check fails, its settle included; the lines of sight of the holes of --check are traced through the shown cut as a diagnosis (sight.solid: a drawn surface lies on them, a crack; sight.clear: none does, sky through a gap); binds only once cp-render's Holes test shows 0 magenta pixels on a watertight scene and more on a cracked one (WP-F)",
+      "missing": [],
+      "checks": [
+        {
+          "what": "holes-flight: totals.magenta_pixels",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "holes-flight: totals.enclosed_background_pixels",
+          "value": 243,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "holes-flight: totals.enclosed_cutout_pixels",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: validation.invariant_failures",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-flight: validation.removed_while_drawn",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-flight: background.enclosed_pixels",
+          "value": 248,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "check-flight: background.enclosed_cutout_pixels",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: background.sight.solid",
+          "value": 6,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: background.sight.unsealed",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: background.sight.clear",
+          "value": 242,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: background.sight.clear_under_leaf",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-flight: background.sight.clear_no_lid",
+          "value": 242,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "holes-lowpass: totals.magenta_pixels",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "holes-lowpass: totals.enclosed_background_pixels",
+          "value": 201,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "holes-lowpass: totals.enclosed_cutout_pixels",
+          "value": 6,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: validation.invariant_failures",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-lowpass: validation.removed_while_drawn",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-lowpass: background.enclosed_pixels",
+          "value": 206,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "check-lowpass: background.enclosed_cutout_pixels",
+          "value": 5,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: background.sight.solid",
+          "value": 7,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: background.sight.unsealed",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: background.sight.clear",
+          "value": 199,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: background.sight.clear_under_leaf",
+          "value": 12,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-lowpass: background.sight.clear_no_lid",
+          "value": 187,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "holes-descent: totals.magenta_pixels",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "holes-descent: totals.enclosed_background_pixels",
+          "value": 301,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "holes-descent: totals.enclosed_cutout_pixels",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: validation.invariant_failures",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-descent: validation.removed_while_drawn",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-descent: background.enclosed_pixels",
+          "value": 301,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "check-descent: background.enclosed_cutout_pixels",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: background.sight.solid",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: background.sight.unsealed",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: background.sight.clear",
+          "value": 301,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: background.sight.clear_under_leaf",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-descent: background.sight.clear_no_lid",
+          "value": 301,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "holes-edge: totals.magenta_pixels",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "holes-edge: totals.enclosed_background_pixels",
+          "value": 359,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "holes-edge: totals.enclosed_cutout_pixels",
+          "value": 91,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: validation.invariant_failures",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-edge: validation.removed_while_drawn",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-edge: background.enclosed_pixels",
+          "value": 381,
+          "limit": "= 0",
+          "pass": false
+        },
+        {
+          "what": "check-edge: background.enclosed_cutout_pixels",
+          "value": 53,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: background.sight.solid",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: background.sight.unsealed",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: background.sight.clear",
+          "value": 381,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: background.sight.clear_under_leaf",
+          "value": 10,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "check-edge: background.sight.clear_no_lid",
+          "value": 369,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "holes-no-walls: cracks found with the test switch (magenta + enclosed)",
+          "value": 2880,
+          "limit": ">= 1",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "name": "chunk budgets",
+      "status": "pass",
+      "note": "",
+      "missing": [],
+      "checks": [
+        {
+          "what": "flight: stream.resident.max",
+          "value": 4007,
+          "limit": "<= 5500",
+          "pass": true
+        },
+        {
+          "what": "flight: stream.in_frustum.max",
+          "value": 1108,
+          "limit": "<= 1400",
+          "pass": true
+        },
+        {
+          "what": "flight: stream.budget_limited_share",
+          "value": 0.001291463,
+          "limit": "<= 0.02",
+          "pass": true
+        },
+        {
+          "what": "flight: stream.refusals.sink_total",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "flight: stream.bias.share_at_most_1_2",
+          "value": 1,
+          "limit": ">= 0.9",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.resident.max",
+          "value": 4080,
+          "limit": "<= 5500",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.in_frustum.max",
+          "value": 1071,
+          "limit": "<= 1400",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.budget_limited_share",
+          "value": 0.001428231,
+          "limit": "<= 0.02",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.refusals.sink_total",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.bias.share_at_most_1_2",
+          "value": 1,
+          "limit": ">= 0.9",
+          "pass": true
+        },
+        {
+          "what": "descent: stream.resident.max",
+          "value": 2699,
+          "limit": "<= 5500",
+          "pass": true
+        },
+        {
+          "what": "descent: stream.in_frustum.max",
+          "value": 781,
+          "limit": "<= 1400",
+          "pass": true
+        },
+        {
+          "what": "descent: stream.budget_limited_share",
+          "value": 0,
+          "limit": "<= 0.02",
+          "pass": true
+        },
+        {
+          "what": "descent: stream.refusals.sink_total",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "descent: stream.bias.share_at_most_1_2",
+          "value": 1,
+          "limit": ">= 0.9",
+          "pass": true
+        },
+        {
+          "what": "edge: stream.resident.max",
+          "value": 3667,
+          "limit": "<= 5500",
+          "pass": true
+        },
+        {
+          "what": "edge: stream.in_frustum.max",
+          "value": 1230,
+          "limit": "<= 1400",
+          "pass": true
+        },
+        {
+          "what": "edge: stream.budget_limited_share",
+          "value": 0.005739678,
+          "limit": "<= 0.02",
+          "pass": true
+        },
+        {
+          "what": "edge: stream.refusals.sink_total",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "edge: stream.bias.share_at_most_1_2",
+          "value": 0.90927606,
+          "limit": ">= 0.9",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "name": "throughput",
+      "status": "pass",
+      "note": "non-empty meshes accepted per second",
+      "missing": [],
+      "checks": [
+        {
+          "what": "throughput: saturated.count",
+          "value": 1,
+          "limit": ">= 1",
+          "pass": true
+        },
+        {
+          "what": "throughput: saturated.mean",
+          "value": 3247,
+          "limit": ">= 1500",
+          "pass": true
+        },
+        {
+          "what": "throughput: saturated.min",
+          "value": 3247,
+          "limit": ">= 1200",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "name": "no LOD lag at 321 m/s",
+      "status": "pass",
+      "note": "the run must hold 60 Hz: a late frame still moves the camera by 1/60 s, which lowers the speed the stream has to keep up with; the refine latency P99 is taken over the refinements whose leaf had e_eye > 1 in a frame (14 K3, the contract's population); the P99 over every refinement (0 for one that never lagged) is reported",
+      "missing": [],
+      "checks": [
+        {
+          "what": "lowpass: stream.lag.share_p99",
+          "value": 0,
+          "limit": "<= 0.01",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.lag.share_max",
+          "value": 0,
+          "limit": "<= 0.03",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.lag.e_eye_max",
+          "value": 1.037344387,
+          "limit": "<= 1.5",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.lag.refine_ms_lagging_p99",
+          "value": 166,
+          "limit": "<= 250",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.lag.refine_ms_max",
+          "value": 167,
+          "limit": "<= 500",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.lag.refinements",
+          "value": 8174,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lowpass: stream.lag.refinements_lagging",
+          "value": 73,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lowpass: stream.lag.refine_ms_p99",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lowpass: fast fades / transitions of the measured frames",
+          "value": 0.007744315,
+          "limit": "<= 0.02",
+          "pass": true
+        },
+        {
+          "what": "lowpass: stream.frame_instant_switches",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "lowpass: frames.late_share",
+          "value": 0,
+          "limit": "<= 0.01",
+          "pass": true
+        },
+        {
+          "what": "lowpass: frames.late_ms_max",
+          "value": 0.083201,
+          "limit": "<= 16.666666666666668",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "name": "frame time while streaming",
+      "status": "FAIL",
+      "note": "valid only on an idle machine (contract §10 rule 8); a frame whose GPU timestamps did not arrive counts with the CPU's upper bound of its GPU time (bounded_frames), one with neither is unknown and fails",
+      "missing": [],
+      "checks": [
+        {
+          "what": "descent: frames.frame_ms.p99",
+          "value": 6.586528,
+          "limit": "< 16.6",
+          "pass": true
+        },
+        {
+          "what": "descent: frames.over_20",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "descent: frames.unknown_frames",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "descent: frames.late_share",
+          "value": 0.008708273,
+          "limit": "<= 0.01",
+          "pass": true
+        },
+        {
+          "what": "descent: frames.late_ms_max",
+          "value": 25.594683,
+          "limit": "<= 16.666666666666668",
+          "pass": false
+        },
+        {
+          "what": "flight: frames.frame_ms.p99",
+          "value": 6.805952,
+          "limit": "< 16.6",
+          "pass": true
+        },
+        {
+          "what": "flight: frames.over_20",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "flight: frames.unknown_frames",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "flight: frames.late_share",
+          "value": 0,
+          "limit": "<= 0.01",
+          "pass": true
+        },
+        {
+          "what": "flight: frames.late_ms_max",
+          "value": 0.21252,
+          "limit": "<= 16.666666666666668",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A6",
+      "name": "frame-thread CPU",
+      "status": "pass",
+      "note": "",
+      "missing": [],
+      "checks": [
+        {
+          "what": "flight: cpu.selection_us.p99",
+          "value": 454,
+          "limit": "<= 500",
+          "pass": true
+        },
+        {
+          "what": "flight: cpu.items_and_uploads_us.p99",
+          "value": 724.6,
+          "limit": "<= 800",
+          "pass": true
+        },
+        {
+          "what": "flight: frames.cpu_frame_ms.p99",
+          "value": 1.9454,
+          "limit": "<= 4",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A7",
+      "name": "visibility GPU",
+      "status": "FAIL",
+      "note": "on flight with Hi-Z off and on; P99 over every measured frame, frames without GPU timestamps counted as the slowest (missing when they reach the 99th percentile); the G-buffer P99 is reported against contract §7's 1.9 ms; above it is a recorded deviation, not a fail",
+      "missing": [],
+      "checks": [
+        {
+          "what": "flight: drawn on path A",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "flight: gpu_ms.visibility.p99_all",
+          "value": 0.098304,
+          "limit": "<= 0.25",
+          "pass": true
+        },
+        {
+          "what": "flight: gpu_ms.gbuffer_both.p99_all",
+          "value": 1.270784,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "flight-hiz: drawn on path A",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "flight-hiz: gpu_ms.visibility.p99_all",
+          "value": 0.278496,
+          "limit": "<= 0.25",
+          "pass": false
+        },
+        {
+          "what": "flight-hiz: gpu_ms.gbuffer_both.p99_all",
+          "value": 1.317888,
+          "limit": "reported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "id": "A8",
+      "name": "Hi-Z",
+      "status": "pass",
+      "note": "the zero-fragment test of culled items is cp-render's; the route frames come from two sessions that replay lowpass deterministically, one with Hi-Z on throughout; the integrator flips the default iff every GPU P95 difference is <= 0",
+      "missing": [],
+      "checks": [
+        {
+          "what": "hiz-images: images.max_share",
+          "value": 0,
+          "limit": "<= 0.00005",
+          "pass": true
+        },
+        {
+          "what": "hiz-images: images.blocks",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "hiz-images: route_frames.hiz_culled_items",
+          "value": 7078,
+          "limit": ">= 1",
+          "pass": true
+        },
+        {
+          "what": "hiz-images: route_frames.replays_identical",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "flight: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
+          "value": 0.118272,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lowpass: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
+          "value": 0.215168,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "descent: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
+          "value": 0.018272,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "edge: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
+          "value": 0.119776,
+          "limit": "reported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "id": "A9",
+      "name": "exact fades",
+      "status": "FAIL",
+      "note": "the route criterion on flight, lowpass, descent and edge, their families pooled: per family the largest per-frame luminance step after TAA (over its ramp and 8 frames after it, net of the change the camera's motion brings) as a share of the luminance it shows at the end of a 32-frame tail must be <= 0.25 in 99 % of at least 200 measured families; four lockstep replays per route (the fade and its start state with the route's history, start and end state as single jittered frames), in episodes after which both histories start anew; the overdraw and partition criteria are cp-render's GPU test and cp-stream's partition test",
+      "missing": [],
+      "checks": [
+        {
+          "what": "fade: summary.families_measured",
+          "value": 400,
+          "limit": ">= 200",
+          "pass": true
+        },
+        {
+          "what": "fade: summary.share_within_limit",
+          "value": 0.725,
+          "limit": ">= 0.99",
+          "pass": false
+        },
+        {
+          "what": "fade: summary.replays_identical",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "fade: summary.max_step.p99",
+          "value": 2.364867078,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.max_step.max",
+          "value": 4.91242736,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.below_resolution",
+          "value": 443,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.released_unseen",
+          "value": 565,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.above_limit.families",
+          "value": 110,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.above_limit.largest_in_ramp_end_frame",
+          "value": 85,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.fast_fades",
+          "value": 19,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.projection_max_step.share_within_limit",
+          "value": 0.795,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "fade: summary.stray_pixels",
+          "value": 33374,
+          "limit": "reported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "id": "A10",
+      "name": "silhouette deviation",
+      "status": "FAIL",
+      "note": "the displacement is the distance between the two skylines as curves in the image (14 K3); the row difference of one column (reported) counts a sideways step of a tower, a cliff or the limb as its whole height; the bias probe runs with the caps lifted and a camera passes only at the effective biases 1.15 and 1.00 with the levers idle",
+      "missing": [],
+      "checks": [
+        {
+          "what": "pop: summary.families",
+          "value": 206,
+          "limit": ">= 200",
+          "pass": true
+        },
+        {
+          "what": "pop: summary.displacement_cells.p95",
+          "value": 0.5630695,
+          "limit": "<= 0.5",
+          "pass": false
+        },
+        {
+          "what": "pop: summary.displacement_cells.max",
+          "value": 1.424586451,
+          "limit": "<= 1",
+          "pass": false
+        },
+        {
+          "what": "pop: summary.row_difference_cells.p95",
+          "value": 0.570662362,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "pop: summary.row_difference_cells.max",
+          "value": 32.692159331,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "pop-flat: summary.analytic.columns",
+          "value": 8006,
+          "limit": ">= 1",
+          "pass": true
+        },
+        {
+          "what": "pop-flat: summary.analytic.max_error_px",
+          "value": 0,
+          "limit": "<= 0.5",
+          "pass": true
+        },
+        {
+          "what": "silhouette: share of cameras comparing bias 1.15 with 1.00 within p95 <= 6 px and max <= 12 px",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "silhouette: summary.cameras_comparing_the_biases",
+          "value": 12,
+          "limit": "reported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "id": "A11",
+      "name": "edits",
+      "status": "pass",
+      "note": "a group's meshes become visible in one frame by construction (RenderSink::apply_group)",
+      "missing": [],
+      "checks": [
+        {
+          "what": "edits: stream.receipts",
+          "value": 21,
+          "limit": ">= 1",
+          "pass": true
+        },
+        {
+          "what": "edits: stream.group_frames_max",
+          "value": 1,
+          "limit": "<= 2",
+          "pass": true
+        },
+        {
+          "what": "edits: edit groups applied minus receipts",
+          "value": 0,
+          "limit": ">= 0",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A12",
+      "name": "generator",
+      "status": "not run",
+      "note": "cp-worldgen cube tests",
+      "missing": [],
+      "checks": []
+    },
+    {
+      "id": "A13",
+      "name": "precision and six faces",
+      "status": "pass",
+      "note": "the corner shot at lattice 21,845 against its identical copy moved to the origin (equal bytes; both drawn from the streamed chunks of the shot in one insertion order, the streamed image and the draw-order ties reported) and the temporal stability are cpe's; the six-face test is cp-render's",
+      "missing": [],
+      "checks": [
+        {
+          "what": "lattice: identical",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "lattice: copy_corner_lattice",
+          "value": -11,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lattice: chunks_copied",
+          "value": 23,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lattice: stream_vs_shot_at_offset.pixels",
+          "value": 0,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "lattice: draw_order_sensitivity.pixels",
+          "value": 113,
+          "limit": "reported",
+          "pass": null
+        },
+        {
+          "what": "stability: stable_share",
+          "value": 0.999999518,
+          "limit": ">= 0.999",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A14",
+      "name": "disk mesh cache",
+      "status": "pass",
+      "note": "200 random entries of the cache after the second flight against fresh builds, key and value; the torn-tail, corruption and lock tests are cp-save's and cp-stream's",
+      "missing": [],
+      "checks": [
+        {
+          "what": "flight-warm: disk hits among level >= 3 lookups",
+          "value": 0.996120054,
+          "limit": ">= 0.9",
+          "pass": true
+        },
+        {
+          "what": "cache-entries: sampled",
+          "value": 200,
+          "limit": ">= 200",
+          "pass": true
+        },
+        {
+          "what": "cache-entries: sampled entries not byte-equal to a fresh build",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "cache-entries: within_budget",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "cache-entries: byte_equal_void_records",
+          "value": 66,
+          "limit": "reported",
+          "pass": null
+        }
+      ]
+    },
+    {
+      "id": "A15",
+      "name": "simulation residency",
+      "status": "not run",
+      "note": "cp-stream test",
+      "missing": [],
+      "checks": []
+    },
+    {
+      "id": "A16",
+      "name": "determinism",
+      "status": "pass",
+      "note": "the identical sink command logs of Inline runs are cp-stream's test",
+      "missing": [],
+      "checks": [
+        {
+          "what": "determinism: identical",
+          "value": 1,
+          "limit": "= 1",
+          "pass": true
+        },
+        {
+          "what": "check-flight: validation.walk_mismatches",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-lowpass: validation.walk_mismatches",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-descent: validation.walk_mismatches",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        },
+        {
+          "what": "check-edge: validation.walk_mismatches",
+          "value": 0,
+          "limit": "= 0",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A17",
+      "name": "budget forecast",
+      "status": "not run",
+      "note": "cp-stream Heimat test",
+      "missing": [],
+      "checks": []
+    },
+    {
+      "id": "A18",
+      "name": "E2 unchanged",
+      "status": "not run",
+      "note": "hills and structures shots against the pre-E3 images and the calib bench",
+      "missing": [],
+      "checks": []
+    },
+    {
+      "id": "A19",
+      "name": "memory",
+      "status": "pass",
+      "note": "",
+      "missing": [],
+      "checks": [
+        {
+          "what": "flight: vram.total",
+          "value": 284994064,
+          "limit": "< 3221225472",
+          "pass": true
+        },
+        {
+          "what": "flight: pool.use_max_share",
+          "value": 0.091888428,
+          "limit": "<= 0.6",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "A20",
+      "name": "beauty",
+      "status": "not run",
+      "note": "the E3 beauty review",
+      "missing": [],
+      "checks": []
+    }
+  ],
+  "reports": {
+    "flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight.json",
+    "lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-lowpass.json",
+    "descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-descent.json",
+    "edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-edge.json",
+    "edits": "\\\\?\\docs\\bench\\e4\\e3\\e3-edits.json",
+    "flight-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight-hiz.json",
+    "lowpass-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-lowpass-hiz.json",
+    "descent-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-descent-hiz.json",
+    "edge-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-edge-hiz.json",
+    "check-flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-flight.json",
+    "check-lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-lowpass.json",
+    "check-descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-descent.json",
+    "check-edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-edge.json",
+    "holes-flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-flight.json",
+    "holes-lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-lowpass.json",
+    "holes-descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-descent.json",
+    "holes-edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-edge.json",
+    "holes-no-walls": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-no-walls.json",
+    "pop": "\\\\?\\docs\\bench\\e4\\e3\\e3-pop.json",
+    "pop-flat": "\\\\?\\docs\\bench\\e4\\e3\\e3-pop-flat.json",
+    "silhouette": "\\\\?\\docs\\bench\\e4\\e3\\e3-silhouette.json",
+    "fade": "\\\\?\\docs\\bench\\e4\\e3\\e3-fade.json",
+    "throughput": "\\\\?\\docs\\bench\\e4\\e3\\e3-throughput.json",
+    "hiz-images": "\\\\?\\docs\\bench\\e4\\e3\\e3-hiz-images.json",
+    "determinism": "\\\\?\\docs\\bench\\e4\\e3\\e3-determinism.json",
+    "stability": "\\\\?\\docs\\bench\\e4\\e3\\e3-stability.json",
+    "lattice": "\\\\?\\docs\\bench\\e4\\e3\\e3-lattice.json",
+    "flight-warm": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight-warm.json",
+    "cache-entries": "\\\\?\\docs\\bench\\e4\\e3\\e3-cache-entries.json"
+  },
+  "wall_seconds": 4640.5342599
+}

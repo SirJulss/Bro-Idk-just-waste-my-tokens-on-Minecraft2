@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "mode": "determinism",
+  "route": "lowpass",
+  "time": 42,
+  "identical": true,
+  "bytes": [
+    1783937,
+    1783937
+  ]
+}

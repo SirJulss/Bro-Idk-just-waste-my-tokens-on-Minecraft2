@@ -264,6 +264,7 @@ Der Owner ist Regisseur, nicht Handwerker: Er entscheidet Geschichte, Stimmung u
 **Fortschritt:** sichtbarer Tech-Baum; Knoten kosten **Abgaben**, teils zusätzlich eine **Entdeckung** (Probe) oder **Leistung** (Flughöhe, Orbit).
 
 ### Sonnensystem (Arbeitstitel)
+Auch die Sonne ist ein Würfel (Entscheidung vom 30.11.). Aus dem All sieht man einen glühenden, langsam rotierenden Würfel, am Himmel von Heimat ein kleines, helles Quadrat.
 
 | Körper | Charakter | Gefahr (tötet, zerstört nichts) | Schutz | Schlüsselrohstoff | Stufe |
 |---|---|---|---|---|---|

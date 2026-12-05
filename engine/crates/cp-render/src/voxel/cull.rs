@@ -214,9 +214,14 @@ impl DrawList {
         self.states.clear();
         let mut segment_draws = [0_u32; SEGMENTS as usize];
         for item in items {
-            let object = objects
-                .get(item.object as usize)
-                .filter(|_| item.fade().keeps_any(params.clock_ms));
+            let object = objects.get(item.object as usize).filter(|object| {
+                let level = super::layout::object_fade_level(object.flags);
+                let fade = item.fade();
+                level > 0
+                    && fade.keeps_any(params.clock_ms)
+                    && (fade.role() != super::layout::FadeRole::Parent
+                        || fade.level_at(params.clock_ms) < level)
+            });
             let state = match object {
                 Some(object) => {
                     let (visible, nonempty, in_frustum) =
@@ -227,7 +232,12 @@ impl DrawList {
                         self.visible_quads += u64::from(visible_quads(item, visible));
                         self.drawn_items += 1;
                     }
-                    (visible, draws, item.segment())
+                    let segment = if super::layout::object_fade_level(object.flags) < 16 {
+                        LOD_LEVELS + u32::from(item.level())
+                    } else {
+                        item.segment()
+                    };
+                    (visible, draws, segment)
                 }
                 None => (0, 0, item.segment()),
             };

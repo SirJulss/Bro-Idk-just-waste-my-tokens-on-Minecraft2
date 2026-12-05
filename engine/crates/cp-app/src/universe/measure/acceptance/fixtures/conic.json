@@ -1,0 +1,5 @@
+[
+    {"command":"conic_reference including cost","tests":6,"exit_code":0,"status":"pass"},
+    {"command":"conic unit tests","tests":6,"exit_code":0,"status":"pass"},
+    {"command":"sixteen pinned states","tests":1,"exit_code":0,"status":"pass"}
+]

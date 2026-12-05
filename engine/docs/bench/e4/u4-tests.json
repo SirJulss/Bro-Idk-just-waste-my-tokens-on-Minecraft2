@@ -1,0 +1,20 @@
+[
+  {
+    "command": "cargo test --offline -p cp-universe --release --test e4_home u4_ -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --release --lib gravity:: -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 12,
+    "status": "pass",
+    "output": [
+      "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 0.17s"
+    ]
+  }
+]

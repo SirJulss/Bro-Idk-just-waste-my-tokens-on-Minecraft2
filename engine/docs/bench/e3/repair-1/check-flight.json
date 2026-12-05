@@ -40,7 +40,7 @@
     "warm_up_frames": 60,
     "frame_hz": 60,
     "max_in_flight": 2,
-    "disk_cache": "fresh C:\\Users\\schwulz\\AppData\\Local\\Temp\\cpe-mesh-cache-25652-1795945557016340200"
+    "disk_cache": "fresh <lokal>"
   },
   "method": "untimed replay in Deterministic mode (results of frame n applied at n + 4, clock floor(n * 1000 / 60) ms) after a deterministic settle at the route's start, without temporal anti-aliasing; cp-stream validates its invariants after every update of the settle and of the replay (invariant_failures counts both, first_error names the first with its stream frame) and compares the incremental walk with a full walk every 64th frame; every 30th frame is rendered and its full depth read back: background pixels not connected to the image border through background pixels (4-neighbourhood) are enclosed. While a family fades the frame is rendered once per dither threshold, all pixels using that threshold, and a pixel counts once when it is a hole in at least one of the sixteen images. An enclosed pixel is a hole unless its line of sight passed through cutout (leaf) geometry (STREAMING.md 14 K3): the same frame and threshold rendered in the Overdraw view, which counts every front face without the alpha test, covers it (a depth-0 pixel has no opaque front face, so what covers it there is an alpha-tested cutout fragment); those are reported as enclosed_cutout_pixels",
   "settle": {

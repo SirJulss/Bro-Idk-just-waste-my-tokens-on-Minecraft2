@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use cp_core::coords::LodKey;
 use cp_core::det;
 use cp_core::hash::Rng;
-use cp_core::math::DVec3;
+use cp_core::math::{DVec3, IVec3};
 use cp_stream::{FADE_LEVELS, FadeCmd, FadeRamp, FadeRole, FamilyId, StreamMode, ramp_level};
 
-use crate::mock::{GRID, Harness, Setup, WorldSpec};
+use crate::mock::{GRID, Harness, Setup, WorldSpec, lock};
 
 /// The fade the sink shows for `key`, if held.
 fn fade_of(h: &Harness, key: LodKey) -> Option<(FadeCmd, bool, u32)> {
@@ -327,4 +327,64 @@ impl Harness {
         check_families(self);
         report
     }
+}
+
+#[test]
+fn merge_waits_for_a_walls_only_child_to_be_resident() {
+    let spec = WorldSpec::small();
+    let mut h = Harness::single(
+        StreamMode::Realtime,
+        Setup {
+            job_delay: (0, 12),
+            residency: (0, 8),
+            ..Setup::default()
+        },
+    );
+    lock(&h.ctl).frame_results = Some((0, 4));
+    // On the pump test's flight this solid leaf below the +Z surface meets a coarser
+    // neighbour. Its wall upload overlaps the preparation of its parent's merge.
+    let child = LodKey::new(0, IVec3::new(-23, -20, 30));
+    let parent = child.parent().expect("a level-1 parent");
+    let mut waited = false;
+    for i in 0..600 {
+        let s = f64::from(i) / 600.0;
+        h.camera(
+            spec.above(-800.0 + 1600.0 * s, -300.0 + 600.0 * s, 25.0),
+            DVec3::new(1.0, 0.4, -0.3),
+            DVec3::new(160.0, 60.0, 0.0),
+        );
+        // update() sees the uploads completed by the preceding flush.
+        let flushes = h.sink.flushes;
+        h.step();
+        let Some(wall) = h.sink.items.values().find(|item| item.key.lod == child) else {
+            continue;
+        };
+        if wall.display.walls.is_empty() {
+            continue;
+        }
+        assert_eq!(wall.mesh.regular, 0);
+        if matches!(
+            wall.display.fade,
+            FadeCmd::Ramp {
+                role: FadeRole::Child,
+                ramp: FadeRamp::Down,
+                ..
+            }
+        ) {
+            assert!(
+                wall.resident_at <= flushes,
+                "merge started before the wall upload completed"
+            );
+            assert!(waited, "the parent was ready while its child was uploading");
+            return;
+        }
+        if wall.resident_at > flushes {
+            waited |= h.sink.items.values().any(|item| {
+                item.key.lod == parent
+                    && item.display.fade == FadeCmd::Hidden
+                    && item.resident_at <= flushes
+            });
+        }
+    }
+    panic!("the merge did not start after the wall became resident");
 }

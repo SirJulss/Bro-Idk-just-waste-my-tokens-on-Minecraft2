@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use cp_core::det;
+use cp_core::frames::RelativeTransform;
 use thiserror::Error;
 
 use super::camera::{Camera, FrameCamera, Lighting, cloud_anchor};
@@ -25,9 +26,11 @@ use super::pipelines::{
 };
 use super::scene::{SceneLimits, VoxelError, VoxelScene, pool_quads_for_bytes};
 use super::stats::{CountersReadback, FrameStats, VisibleCounts};
-use super::taa::{CUT_DISTANCE, GpuTaa, History, is_cut, jitter_ndc};
+use super::taa::{CUT_DISTANCE, GpuTaa, GpuTaaFrame, History, is_cut, jitter_ndc};
+use crate::bodies::{MAX_LIGHT_SLOTS, MAX_OCCLUDERS, UniverseData};
 use crate::debug_view::{DebugView, DebugViewSet, DebugViewState};
 use crate::error::RenderError;
+use crate::extension::{ExtrasContext, FrameExtras};
 use crate::frame_graph::{FrameGraph, FrameTimings};
 use crate::gpu::{DrawPath, GpuCaps, GpuContext, QualityTier};
 use crate::material::MaterialTable;
@@ -35,6 +38,14 @@ use crate::overlay::{Overlay, OverlayRenderer};
 use crate::scope::capture;
 use crate::shader::ShaderLibrary;
 use crate::texture::{TextureArray, TextureArrayKind};
+
+#[cfg(test)]
+#[path = "hook_tests.rs"]
+mod hook_tests;
+
+#[cfg(test)]
+#[path = "universe_tests.rs"]
+mod universe_tests;
 
 /// How the voxel quads are submitted. All three use the same shaders and produce the same
 /// image (contract §9, E2).
@@ -186,6 +197,9 @@ pub struct VoxelRenderer {
     graph: FrameGraph,
     ids: GraphIds,
     pipelines: Pipelines,
+    has_eclipse: bool,
+    #[cfg(test)]
+    reference_lighting: bool,
     layouts: Layouts,
     buffers: FrameBuffers,
     scratch: ScratchLayout,
@@ -208,6 +222,8 @@ pub struct VoxelRenderer {
     debug: DebugViewState,
     readback: CountersReadback,
     previous: Option<FrameCamera>,
+    pre_exposure: f32,
+    history_exposure: f32,
     /// Distance the camera moved between the last two frames (m, its frame's coordinates).
     camera_travel: f32,
     /// [`Self::set_still_travel`].
@@ -264,13 +280,46 @@ impl VoxelRenderer {
         materials: MaterialTable,
         albedo: TextureArray,
     ) -> Result<Self, RenderError> {
+        Self::with_universe(gpu, config, materials, albedo, true)
+    }
+
+    /// Constructs the fixed E2/E3 renderer, with static geometry and no universe passes.
+    ///
+    /// # Errors
+    /// Returns the same configuration, shader and device errors as [`Self::new`].
+    pub fn new_legacy(
+        gpu: &GpuContext,
+        config: &VoxelRendererConfig,
+        materials: MaterialTable,
+        albedo: TextureArray,
+    ) -> Result<Self, RenderError> {
+        Self::with_universe(gpu, config, materials, albedo, false)
+    }
+
+    fn with_universe(
+        gpu: &GpuContext,
+        config: &VoxelRendererConfig,
+        materials: MaterialTable,
+        albedo: TextureArray,
+        universe: bool,
+    ) -> Result<Self, RenderError> {
         let started = Instant::now();
         let limits = check_config(&gpu.caps, config, &albedo)?;
         let scene = VoxelScene::new(gpu, limits, config.upload_budget_bytes)?;
         let class_capacity = MAX_ITEM_DRAWS * config.max_draw_items;
         let scratch = ScratchLayout::new(config.max_draw_items);
-        let buffers = create_buffers(gpu, class_capacity, &scratch, config.max_draw_items)?;
-        let library = ShaderLibrary::builtin();
+        let buffers = create_buffers(
+            gpu,
+            class_capacity,
+            &scratch,
+            config.max_draw_items,
+            universe,
+        )?;
+        let library = if universe {
+            ShaderLibrary::builtin()
+        } else {
+            ShaderLibrary::legacy_voxel()
+        };
         let cull_module = library.create_module(gpu, "voxel/cull.wgsl")?;
         let hiz_module = library.create_module(gpu, "voxel/hiz.wgsl")?;
         let gbuffer_module = library.create_module(gpu, "voxel/gbuffer.wgsl")?;
@@ -288,13 +337,19 @@ impl VoxelRenderer {
             bounds: &bounds_module,
         };
         let created = capture(gpu, "voxel pipelines", |device| {
-            create_pipelines(device, &modules, config.target_format, config.anisotropy)
+            create_pipelines(
+                device,
+                &modules,
+                config.target_format,
+                config.anisotropy,
+                universe,
+            )
         })?;
         let overlay = OverlayRenderer::new(gpu, config.target_format)?;
-        let (graph_desc, ids) = graph_desc();
+        let (graph_desc, ids) = graph_desc(universe);
         let graph = FrameGraph::new(gpu, graph_desc, (1, 1))?;
         let ground = capture(gpu, "voxel ground map", |device| {
-            GroundTexture::new(device, &gpu.queue, &GroundMap::empty())
+            GroundTexture::new(device, &gpu.queue, &GroundMap::empty(), universe)
         })?;
         let (cull_bind_group, geometry_bind_group, texture_bind_group) =
             capture(gpu, "voxel bind groups", |device| {
@@ -345,6 +400,9 @@ impl VoxelRenderer {
             graph,
             ids,
             pipelines: created.pipelines,
+            has_eclipse: false,
+            #[cfg(test)]
+            reference_lighting: false,
             layouts: created.layouts,
             buffers,
             scratch,
@@ -366,6 +424,8 @@ impl VoxelRenderer {
             debug: DebugViewState::new(DebugViewSet::ALL),
             readback,
             previous: None,
+            pre_exposure: 1.0,
+            history_exposure: 1.0,
             camera_travel: 0.0,
             still_travel: None,
             history: None,
@@ -388,8 +448,9 @@ impl VoxelRenderer {
             pending_depth: None,
         };
         log::info!(
-            "voxel renderer: {PIPELINE_COUNT} pipelines in {:.1} ms, pool {} MiB ({} quads), \
+            "voxel renderer: {} pipelines in {:.1} ms, pool {} MiB ({} quads), \
              {} draw items, draw mode {} (available: {:?})",
+            renderer.pipeline_count(),
             renderer.startup_ms,
             (renderer.scene.limits().pool_quads * QUAD_BYTES) >> 20,
             renderer.scene.limits().pool_quads,
@@ -438,7 +499,10 @@ impl VoxelRenderer {
     /// ranges, [`RenderError::Wgpu`] when the GPU refuses the texture.
     pub fn set_ground_map(&mut self, gpu: &GpuContext, map: &GroundMap) -> Result<(), RenderError> {
         map.validate()?;
-        self.bind_ground(gpu, |device| GroundTexture::new(device, &gpu.queue, map))
+        let universe = self.pipelines.universe.is_some();
+        self.bind_ground(gpu, |device| {
+            GroundTexture::new(device, &gpu.queue, map, universe)
+        })
     }
 
     /// Replaces the ground map by the per-face maps of a cube body (docs/STREAMING.md §6.8):
@@ -454,8 +518,34 @@ impl VoxelRenderer {
         gpu: &GpuContext,
         maps: &FaceGroundMaps,
     ) -> Result<(), RenderError> {
-        maps.validate()?;
-        self.bind_ground(gpu, |device| GroundTexture::faces(device, &gpu.queue, maps))
+        self.set_body_ground_maps(gpu, std::slice::from_ref(maps))
+    }
+
+    /// Uploads 1–16 sets of six face maps. Each set retains its texel scale and world extent.
+    pub fn set_body_ground_maps(
+        &mut self,
+        gpu: &GpuContext,
+        maps: &[FaceGroundMaps],
+    ) -> Result<(), RenderError> {
+        if !(1..=16).contains(&maps.len()) {
+            return Err(VoxelError::InvalidGroundMap {
+                reason: "expected 1 to 16 sets of face maps",
+            }
+            .into());
+        }
+        for map in maps {
+            map.validate()?;
+        }
+        let universe = self.pipelines.universe.is_some();
+        if !universe && maps.len() > 1 {
+            return Err(VoxelError::InvalidGroundMap {
+                reason: "multiple ground-map sets require the universe renderer",
+            }
+            .into());
+        }
+        self.bind_ground(gpu, |device| {
+            GroundTexture::faces(device, &gpu.queue, maps, universe)
+        })
     }
 
     fn bind_ground(
@@ -718,8 +808,16 @@ impl VoxelRenderer {
         MemoryReport {
             pool: self.scene.pool_buffer().size(),
             items: self.scene.items_buffer().size() + lists,
-            objects: self.scene.objects_buffer().size() + uniforms,
-            targets: self.graph.pool_stats().bytes,
+            objects: self.scene.objects_buffer().size()
+                + uniforms
+                + self.ground.sets.as_ref().map_or(0, wgpu::Buffer::size),
+            targets: self.graph.pool_stats().bytes
+                + self.transient_bindings.as_ref().map_or(0, |b| {
+                    b.coverage
+                        .as_ref()
+                        .map_or(0, |v| texture_bytes(v.texture()))
+                        + b.eclipse.as_ref().map_or(0, |t| t.buffer.size())
+                }),
             history: self.history.as_ref().map_or(0, History::bytes),
             hiz: self.hiz.as_ref().map_or(0, |hiz| hiz.bytes) + hiz_history,
             textures: texture_bytes(self.albedo.texture()) + self.materials.buffer().size(),
@@ -769,7 +867,11 @@ impl VoxelRenderer {
 
     /// Render and compute pipelines created at start-up: [`PIPELINE_COUNT`].
     pub fn pipeline_count(&self) -> usize {
-        PIPELINE_COUNT
+        if self.pipelines.universe.is_some() {
+            PIPELINE_COUNT
+        } else {
+            PIPELINE_COUNT - 7
+        }
     }
 
     /// CPU time [`Self::new`] took, shader compilation and pipeline creation included, in
@@ -834,7 +936,151 @@ impl VoxelRenderer {
         gpu: &GpuContext,
         input: &FrameInput<'_>,
     ) -> Result<FrameStats, RenderError> {
+        self.render_with(gpu, input, None)
+    }
+
+    /// Expresses the last rendered camera and object poses in the new render frame.
+    /// Supply old F → new F at the previous frame's instant, then submit this frame's
+    /// camera and object poses in new F. The TAA history and its jitter stay valid.
+    pub fn rebase(&mut self, change: RelativeTransform) {
+        if let Some(previous) = &mut self.previous {
+            previous.camera = previous.camera.rebased(&change);
+        }
+        self.scene.rebase_previous_poses(&change);
+    }
+
+    /// Uploads the 8 KiB body-light table for the displayed eye (§6.7). Supply one
+    /// record per drawn slot. `None` and an all-zero table restore legacy lighting.
+    /// Invalid lengths, headers or occluder lists leave the current table in effect.
+    pub fn set_universe(
+        &mut self,
+        gpu: &GpuContext,
+        data: Option<&[u8]>,
+    ) -> Result<(), RenderError> {
+        let Some(bytes) = data else {
+            self.has_eclipse = false;
+            self.scene.universe_lighting = false;
+            return Ok(());
+        };
+        let invalid = |reason| VoxelError::InvalidConfig { reason };
+        let table = bytemuck::try_pod_read_unaligned::<UniverseData>(bytes)
+            .map_err(|_| invalid("universe table must be 8192 bytes"))?;
+        let [active, slots, count, map] = table.header;
+        if active == 0 {
+            if bytes.iter().any(|&b| b != 0) {
+                return Err(invalid("inactive universe table must be zero").into());
+            }
+        } else {
+            if active != 1
+                || slots >> MAX_LIGHT_SLOTS != 0
+                || count > MAX_OCCLUDERS as u32
+                || map > 1
+            {
+                return Err(invalid("invalid universe header").into());
+            }
+            let exposure = table.exposure_fill[0];
+            if !exposure.is_finite() || exposure <= 0. {
+                return Err(invalid("universe pre-exposure must be finite and positive").into());
+            }
+            for (slot, light) in table.lights.iter().enumerate() {
+                if slots & (1 << slot) != 0 {
+                    let [n, first, second, _] = light.occluders;
+                    if n > 2 || (n >= 1 && first >= count) || (n == 2 && second >= count) {
+                        return Err(invalid("invalid universe occluder list").into());
+                    }
+                }
+            }
+        }
+        // The legacy pipeline has no shader reads of binding 5. The next
+        // active frame supplies its complete table before drawing.
+        if active != 0 {
+            let buffer = self
+                .buffers
+                .universe
+                .as_ref()
+                .ok_or_else(|| invalid("active lighting requires the universe renderer"))?;
+            gpu.queue.write_buffer(buffer, 0, bytes);
+        }
+        self.has_eclipse = active != 0
+            && table
+                .lights
+                .iter()
+                .enumerate()
+                .any(|(slot, light)| slots & (1 << slot) != 0 && light.occluders[0] != 0);
+        self.scene.universe_lighting = active != 0;
+        Ok(())
+    }
+
+    /// Records the finite positive multiplier already applied to this frame's radiance (§6.5).
+    /// Invalid values leave the previous setting in effect.
+    pub fn set_pre_exposure(&mut self, p: f32) {
+        if p.is_finite() && p > 0.0 {
+            self.pre_exposure = p;
+        }
+    }
+
+    /// Linear scene and sky consumed by the last universe composite, their scene
+    /// depth and pre-exposure. Sample after `render_sky_and_map`, before another frame.
+    pub fn universe_radiance(
+        &self,
+    ) -> Option<(
+        &wgpu::TextureView,
+        &wgpu::TextureView,
+        &wgpu::TextureView,
+        f32,
+    )> {
+        let history = self.history.as_ref()?;
+        let bindings = self.transient_bindings.as_ref()?;
+        bindings.sky.as_ref()?;
+        let written = if self.config.temporal_aa {
+            history.next ^ 1
+        } else {
+            history.next
+        };
+        Some((
+            &history.views[written],
+            bindings.views.get(6)?,
+            bindings.views.get(3)?,
+            self.pre_exposure,
+        ))
+    }
+
+    /// Renders a frame with optional HDR, sky and depth-tested output passes (§6.7).
+    pub fn render_with(
+        &mut self,
+        gpu: &GpuContext,
+        input: &FrameInput<'_>,
+        extras: Option<&mut dyn FrameExtras>,
+    ) -> Result<FrameStats, RenderError> {
+        self.render_passes(gpu, input, extras, false)
+    }
+
+    /// Renders the built-in post-TAA sky and map. The sky's background and additive
+    /// splat footprints already clamp their HDR output; neither drawer touches scene HDR.
+    pub fn render_sky_and_map(
+        &mut self,
+        gpu: &GpuContext,
+        input: &FrameInput<'_>,
+        sky: &mut crate::sky::SkyRenderer,
+        map: &mut crate::map::MapOverlay,
+    ) -> Result<FrameStats, RenderError> {
+        self.render_passes(gpu, input, Some(&mut (sky, map)), true)
+    }
+
+    fn render_passes(
+        &mut self,
+        gpu: &GpuContext,
+        input: &FrameInput<'_>,
+        extras: Option<&mut dyn FrameExtras>,
+        built_in_sky: bool,
+    ) -> Result<FrameStats, RenderError> {
         let started = Instant::now();
+        if extras.is_some() && self.pipelines.universe.is_none() {
+            return Err(VoxelError::InvalidConfig {
+                reason: "frame extras require the universe renderer",
+            }
+            .into());
+        }
         let size = (input.target_size.0.max(1), input.target_size.1.max(1));
         if self.graph.output_size() != size {
             self.graph.resize(size.0, size.1);
@@ -846,6 +1092,7 @@ impl VoxelRenderer {
         let debug = self.debug.current();
         let frame_index = self.graph.frames_begun();
         let temporal = self.config.temporal_aa;
+        let resolve = temporal || extras.is_some();
         let now = FrameCamera {
             camera: *input.camera,
             aspect,
@@ -867,7 +1114,7 @@ impl VoxelRenderer {
         // Whether this frame starts the TAA history anew (docs/STREAMING.md §3.3): what
         // `is_taa_cut` told the caller, a reset_temporal_history() since the last frame included.
         let mut taa_cut = false;
-        if temporal {
+        if resolve {
             let resized = self
                 .history
                 .as_ref()
@@ -878,10 +1125,11 @@ impl VoxelRenderer {
             if view_changed || camera_cut {
                 self.reset_temporal_history();
             }
-            taa_cut = self
-                .history
-                .as_ref()
-                .is_some_and(|history| history.frames.is_none());
+            taa_cut = temporal
+                && self
+                    .history
+                    .as_ref()
+                    .is_some_and(|history| history.frames.is_none());
         }
         self.last_view = Some(debug);
         let mode = self.mode;
@@ -950,17 +1198,36 @@ impl VoxelRenderer {
         gpu.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&uniform));
         if let Some(history) = &self.history
-            && temporal
+            && resolve
         {
-            let taa = GpuTaa::new(&now, &prev, history.frames);
-            gpu.queue
-                .write_buffer(&self.buffers.taa, 0, bytemuck::bytes_of(&taa));
+            let base = GpuTaa::new(&now, &prev, history.frames);
+            if self.pipelines.universe.is_some() {
+                let moving = self
+                    .scene
+                    .objects_cpu()
+                    .iter()
+                    .any(|o| o.flags & (1 << 4) != 0);
+                let ratio = det::min(
+                    f64::from(self.pre_exposure) / f64::from(self.history_exposure),
+                    f64::from(f32::MAX),
+                ) as f32;
+                let taa = GpuTaaFrame {
+                    base,
+                    exposure: [ratio, f32::from(moving), 0., 0.],
+                };
+                gpu.queue
+                    .write_buffer(&self.buffers.taa, 0, bytemuck::bytes_of(&taa));
+            } else {
+                gpu.queue
+                    .write_buffer(&self.buffers.taa, 0, bytemuck::bytes_of(&base));
+            }
         }
         if let Some(overlay) = input.overlay {
             self.overlay.prepare(gpu, overlay, size)?;
         }
 
         let ids = self.ids;
+        let universe = self.pipelines.universe.as_ref();
         let mut frame = self.graph.begin_frame(gpu)?;
         let mut views: Vec<wgpu::TextureView> = [
             ids.albedo,
@@ -970,9 +1237,12 @@ impl VoxelRenderer {
             ids.overdraw,
             ids.hdr,
         ]
+        .into_iter()
+        .chain(ids.sky)
+        .chain(ids.velocity)
         .map(|id| frame.view(id))
-        .to_vec();
-        if let Some(history) = self.history.as_ref().filter(|_| temporal) {
+        .collect();
+        if let Some(history) = self.history.as_ref().filter(|_| resolve) {
             views.extend(history.views.iter().cloned());
         }
         if self
@@ -985,6 +1255,7 @@ impl VoxelRenderer {
                 &self.layouts,
                 &ScreenUniforms {
                     frame: &self.buffers.frame,
+                    universe: self.buffers.universe.as_ref(),
                     taa: &self.buffers.taa,
                 },
                 views.clone(),
@@ -992,10 +1263,87 @@ impl VoxelRenderer {
         }
         let bindings = self
             .transient_bindings
-            .as_ref()
+            .as_mut()
             .expect("the transient bind groups were created above");
+        #[cfg(test)]
+        let reference = self.reference_lighting;
+        #[cfg(not(test))]
+        let reference = false;
+        let layered = self.scene.universe_lighting && !reference;
+        if layered && bindings.coverage.is_none() {
+            bindings.coverage = Some(capture(gpu, "universe lighting coverage", |device| {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("universe lighting coverage"),
+                        size: wgpu::Extent3d {
+                            width: size.0,
+                            height: size.1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Depth16Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default())
+            })?);
+        }
+        if self.has_eclipse && bindings.eclipse.is_none() {
+            bindings.eclipse = Some(capture(gpu, "eclipse tiles", |device| {
+                let tiles = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("8x8 eclipse tiles"),
+                    size: 32 * u64::from(size.0.div_ceil(8)) * u64::from(size.1.div_ceil(8)),
+                    usage: if cfg!(test) {
+                        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC
+                    } else {
+                        wgpu::BufferUsages::STORAGE
+                    },
+                    mapped_at_creation: false,
+                });
+                let group = |layout| {
+                    bind_group(
+                        device,
+                        "eclipse tiles",
+                        layout,
+                        &[tiles.as_entire_binding()],
+                    )
+                };
+                super::pipelines::EclipseTiles {
+                    write: group(&self.layouts.eclipse_output),
+                    read: group(&self.layouts.eclipse_tiles),
+                    buffer: tiles,
+                }
+            })?);
+        }
         let [albedo, normal, material, depth, overdraw, hdr] =
             [0, 1, 2, 3, 4, 5].map(|k| &views[k]);
+        let mut extras = extras.map(|extra| {
+            let history = self
+                .history
+                .as_ref()
+                .expect("frames with extras resolve to history");
+            let ctx = ExtrasContext {
+                gpu,
+                camera: input.camera,
+                aspect,
+                size,
+                render_to_clip: input.camera.render_to_clip(aspect),
+                jitter_ndc: now.jitter,
+                frame_index,
+                clock_ms: self.clock_ms,
+                depth,
+                resolved: &history.views[history.next],
+            };
+            (extra, ctx)
+        });
+        if let Some((extra, ctx)) = &mut extras
+            && let Err(error) = extra.prepare(gpu, ctx)
+        {
+            self.hiz_reset = true;
+            return Err(error);
+        }
 
         let mut readback_slot = None;
         if mode == DrawMode::A {
@@ -1050,6 +1398,7 @@ impl VoxelRenderer {
                     Some(color(albedo)),
                     Some(color(normal)),
                     Some(color(material)),
+                    universe.map(|_| color(&views[7])),
                 ],
                 wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
@@ -1071,7 +1420,7 @@ impl VoxelRenderer {
             let mut pass = frame.begin_render_pass(
                 ids.gbuffer,
                 &wgpu::RenderPassDescriptor {
-                    color_attachments: &colors,
+                    color_attachments: &colors[..3 + usize::from(universe.is_some())],
                     depth_stencil_attachment: Some(depth_attachment),
                     ..Default::default()
                 },
@@ -1115,7 +1464,7 @@ impl VoxelRenderer {
             let mut pass = frame.begin_render_pass(
                 ids.gbuffer_late,
                 &wgpu::RenderPassDescriptor {
-                    color_attachments: &colors,
+                    color_attachments: &colors[..3 + usize::from(universe.is_some())],
                     depth_stencil_attachment: Some(depth_attachment),
                     ..Default::default()
                 },
@@ -1150,25 +1499,82 @@ impl VoxelRenderer {
                 }
             }
         }
+        let eclipse_groups = bindings.eclipse.as_ref().filter(|_| self.has_eclipse);
+        if let Some(tiles) = eclipse_groups {
+            let mut pass = frame.begin_compute_pass(ids.eclipse.expect("universe pass"))?;
+            pass.set_pipeline(&universe.expect("universe pass").eclipse);
+            pass.set_bind_group(0, &bindings.lighting, &[]);
+            pass.set_bind_group(1, &tiles.write, &[]);
+            pass.dispatch_workgroups(size.0.div_ceil(64), size.1.div_ceil(64), 1);
+        }
         {
+            let mut output = cleared(hdr);
+            output.ops.load = wgpu::LoadOp::Clear(wgpu::Color {
+                r: 60_000.,
+                g: 60_000.,
+                b: 60_000.,
+                a: 0.,
+            });
             let mut pass = frame.begin_render_pass(
                 ids.lighting,
                 &wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(cleared(hdr))],
+                    color_attachments: &[Some(output)],
+                    depth_stencil_attachment: bindings.coverage.as_ref().filter(|_| layered).map(
+                        |view| wgpu::RenderPassDepthStencilAttachment {
+                            view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.),
+                                store: wgpu::StoreOp::Discard,
+                            }),
+                            stencil_ops: None,
+                        },
+                    ),
                     ..Default::default()
                 },
             )?;
-            pass.set_pipeline(&self.pipelines.lighting);
+            let lighting = if self.has_eclipse {
+                &universe.expect("universe pass").lighting_eclipse
+            } else if self.scene.universe_lighting {
+                &universe.expect("universe pass").lighting_active
+            } else {
+                &self.pipelines.lighting
+            };
+            if layered {
+                pass.set_pipeline(
+                    &universe.expect("universe pass").simple_lighting
+                        [usize::from(self.has_eclipse)],
+                );
+            } else {
+                pass.set_pipeline(lighting);
+            }
             pass.set_bind_group(0, &bindings.lighting, &[]);
+            if let Some(tiles) = eclipse_groups {
+                pass.set_bind_group(2, &tiles.read, &[]);
+            }
             // The relief of the ground map.
             pass.set_bind_group(1, &self.texture_bind_group, &[]);
             pass.draw(0..3, 0..1);
+            if layered {
+                pass.set_pipeline(lighting);
+                pass.draw(0..3, 0..1);
+            }
         }
         // Temporal anti-aliasing: resolve into the history texture `next`, which the composite
         // pass then tone-maps.
+        if !built_in_sky && let Some((extra, ctx)) = &mut extras {
+            let mut pass = frame.begin_render_pass(
+                ids.after_lighting.expect("universe pass"),
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(loaded(hdr))],
+                    ..Default::default()
+                },
+            )?;
+            extra.record_after_lighting(&mut pass, ctx);
+            limit_hdr(&mut pass, &universe.expect("universe pass").limit_hdr, size);
+        }
         let mut composite_group = &bindings.composite;
         let resolved = match (&self.history, &bindings.temporal) {
-            (Some(history), Some(groups)) if temporal => {
+            (Some(history), Some(groups)) if resolve => {
                 let written = history.next;
                 let (resolve, composite) = &groups[written];
                 let mut pass = frame.begin_render_pass(
@@ -1186,6 +1592,19 @@ impl VoxelRenderer {
             }
             _ => false,
         };
+        if let Some((extra, ctx)) = &mut extras {
+            let mut pass = frame.begin_render_pass(
+                ids.sky_layer.expect("universe pass"),
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(cleared(&views[6]))],
+                    ..Default::default()
+                },
+            )?;
+            extra.record_sky(&mut pass, ctx);
+            if !built_in_sky {
+                limit_hdr(&mut pass, &universe.expect("universe pass").limit_hdr, size);
+            }
+        }
         {
             let mut pass = frame.begin_render_pass(
                 ids.composite,
@@ -1194,7 +1613,18 @@ impl VoxelRenderer {
                     ..Default::default()
                 },
             )?;
-            pass.set_pipeline(&self.pipelines.composite);
+            // These diagnostics already contain the receiver value or background T.
+            // Adding the sky would paint stars and the sun into the diagnostic itself.
+            let universe_debug = matches!(
+                debug,
+                DebugView::BodySlot | DebugView::Eclipse | DebugView::Transmittance
+            );
+            if extras.is_some() && !universe_debug {
+                pass.set_pipeline(&universe.expect("universe pass").composite_sky);
+                pass.set_bind_group(1, bindings.sky.as_ref().expect("universe sky"), &[]);
+            } else {
+                pass.set_pipeline(&self.pipelines.composite);
+            }
             pass.set_bind_group(0, composite_group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -1209,6 +1639,21 @@ impl VoxelRenderer {
             pass.set_pipeline(&self.pipelines.bounds);
             pass.set_bind_group(0, &self.geometry_bind_group, &[]);
             pass.draw(0..24, 0..item_count);
+        }
+        if let Some((extra, ctx)) = extras {
+            let mut pass = frame.begin_render_pass(
+                ids.overlay_3d.expect("universe pass"),
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(loaded(input.target))],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: depth,
+                        depth_ops: None,
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                },
+            )?;
+            extra.record_overlay_3d(&mut pass, &ctx);
         }
         if input.overlay.is_some() {
             let mut pass = frame.begin_render_pass(
@@ -1233,8 +1678,12 @@ impl VoxelRenderer {
         if let Some(slot) = readback_slot {
             self.readback.submitted(slot, frame_index);
         }
-        if resolved && let Some(history) = &mut self.history {
+        if resolved
+            && temporal
+            && let Some(history) = &mut self.history
+        {
             history.advance();
+            self.history_exposure = self.pre_exposure;
         }
         self.previous = Some(now);
         self.scene.commit_poses();
@@ -1254,6 +1703,7 @@ impl VoxelRenderer {
         };
         Ok(FrameStats {
             frame: frame_index,
+            taa_cut,
             mode,
             objects: scene.objects,
             chunks: scene.chunks,
@@ -1305,8 +1755,8 @@ impl VoxelRenderer {
             clip_to_render: clip_to_render.as_mat4().to_cols_array_2d(),
             sun_direction: [sun.x, sun.y, sun.z, det::cos(light.sun_angular_radius)],
             sun_color: rgbw(light.sun_color, self.cloud_opacity),
-            sky_zenith: rgb(light.sky_zenith),
-            sky_horizon: rgb(light.sky_horizon),
+            sky_zenith: rgbw(light.sky_zenith, now.jitter[0]),
+            sky_horizon: rgbw(light.sky_horizon, now.jitter[1]),
             ground: rgb(light.ground),
             up: rgbw(up, if hiz { 1.0 } else { 0.0 }),
             tints: light.tints.map(rgb),
@@ -1633,18 +2083,15 @@ fn texture_bind_group(
     [block_sampler, ground_sampler]: [&wgpu::Sampler; 2],
     ground: &GroundTexture,
 ) -> wgpu::BindGroup {
-    bind_group(
-        device,
-        "voxel textures",
-        layout,
-        &[
-            wgpu::BindingResource::TextureView(albedo.view()),
-            wgpu::BindingResource::Sampler(block_sampler),
-            wgpu::BindingResource::TextureView(&ground.view),
-            wgpu::BindingResource::Sampler(ground_sampler),
-            wgpu::BindingResource::TextureView(&ground.relief_view),
-        ],
-    )
+    let mut resources = vec![
+        wgpu::BindingResource::TextureView(albedo.view()),
+        wgpu::BindingResource::Sampler(block_sampler),
+        wgpu::BindingResource::TextureView(&ground.view),
+        wgpu::BindingResource::Sampler(ground_sampler),
+        wgpu::BindingResource::TextureView(&ground.relief_view),
+    ];
+    resources.extend(ground.sets.as_ref().map(wgpu::Buffer::as_entire_binding));
+    bind_group(device, "voxel textures", layout, &resources)
 }
 
 fn cleared(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
@@ -1657,6 +2104,13 @@ fn cleared(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
             store: wgpu::StoreOp::Store,
         },
     }
+}
+
+fn limit_hdr(pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, size: (u32, u32)) {
+    pass.set_viewport(0., 0., size.0 as f32, size.1 as f32, 0., 1.);
+    pass.set_scissor_rect(0, 0, size.0, size.1);
+    pass.set_pipeline(pipeline);
+    pass.draw(0..3, 0..1);
 }
 
 fn loaded(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {

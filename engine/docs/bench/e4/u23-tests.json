@@ -1,0 +1,30 @@
+[
+  {
+    "command": "cargo test --offline -p cp-universe --release --test universe_golden -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 2,
+    "status": "pass",
+    "output": [
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-universe --test universe_golden -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 2,
+    "status": "pass",
+    "output": [
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s"
+    ]
+  },
+  {
+    "command": "cargo test --offline -p cp-app --release --test universe transfer_repeat -- --test-threads=1 --nocapture",
+    "exit_code": 0,
+    "tests": 1,
+    "status": "pass",
+    "output": [
+      "U23: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 9.77s"
+    ]
+  }
+]

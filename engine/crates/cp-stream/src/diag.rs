@@ -214,12 +214,6 @@ pub fn forecast(
         .collect();
     let shape = snapshot.shape();
     let occluder = Occluder::new(shape.as_ref(), desc.roots.level, snapshot);
-    let mut occlusion_views = 0;
-    for (i, view) in params.iter().enumerate().take(32) {
-        if view.is_omni() && !occluder.contains(view.eye) {
-            occlusion_views |= 1 << i;
-        }
-    }
     let ctx = MetricCtx {
         views: &params,
         tau: config.tau_px,
@@ -228,7 +222,7 @@ pub fn forecast(
         skyline_gain: 1.0,
         cube: desc.cube.as_ref(),
         occluder: &occluder,
-        occlusion_views,
+        occlusion_views: occluder.view_mask(&params, config.frustum_core_occlusion),
     };
     let primary = params.iter().find(|v| v.kind == ViewKind::Primary);
     let empty_below = |key: LodKey| snapshot.quick_subtree_empty(key) || subtree_empty(key);

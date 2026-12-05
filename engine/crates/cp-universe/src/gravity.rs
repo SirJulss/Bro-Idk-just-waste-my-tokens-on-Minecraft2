@@ -65,6 +65,40 @@ pub enum GravityField {
 }
 
 impl GravityField {
+    /// Radius (m) outside which the inverse-square law holds in every direction.
+    pub fn kepler_radius(&self) -> f64 {
+        match self {
+            Self::Cube(c) => c.kepler_radius(),
+            Self::Sphere(s) => s.radius(),
+        }
+    }
+
+    /// Half edge or stellar radius, in metres.
+    pub fn reference_radius(&self) -> f64 {
+        match self {
+            Self::Cube(c) => c.half_edge(),
+            Self::Sphere(s) => s.radius(),
+        }
+    }
+
+    /// Equipotential level of a body-fixed position, in metres.
+    pub fn level(&self, position: DVec3) -> f64 {
+        match self {
+            Self::Cube(c) => c.level(position),
+            Self::Sphere(_) => position.length(),
+        }
+    }
+
+    /// Height above the reference equipotential, in metres.
+    pub fn altitude(&self, position: DVec3) -> f64 {
+        self.level(position) - self.reference_radius()
+    }
+
+    /// Outward local vertical, or zero at the centre.
+    pub fn up(&self, position: DVec3) -> DVec3 {
+        -self.field(position).acceleration.normalize_or_zero()
+    }
+
     /// The field of `body`: the blended cube potential with the default
     /// [`CubeGravityShape::for_half_edge`] for planets and moons, a uniform sphere for stars.
     ///
@@ -383,9 +417,12 @@ impl CubeGravity {
         )
     }
 
-    /// Potential and acceleration at `position` (body frame, metres from the cube centre).
-    #[must_use]
-    pub fn field(&self, position: DVec3) -> FieldSample {
+    /// Blended equipotential level in metres.
+    pub fn level(&self, position: DVec3) -> f64 {
+        self.blended_distance(position).value
+    }
+
+    fn blended_distance(&self, position: DVec3) -> Dual {
         let r = position.length();
         let cube = self.cube_distance(position);
         let height = Dual {
@@ -407,7 +444,7 @@ impl CubeGravity {
             value: r - self.shift,
             grad: radial,
         };
-        let rho = if outer.value >= 1.0 {
+        if outer.value >= 1.0 {
             spherical
         } else if inner.value >= 1.0 {
             inner_sphere
@@ -415,7 +452,12 @@ impl CubeGravity {
             cube.mix(inner_sphere, inner)
         } else {
             cube.mix(spherical, outer)
-        };
+        }
+    }
+
+    /// Potential and acceleration at a body-fixed position in metres.
+    pub fn field(&self, position: DVec3) -> FieldSample {
+        let rho = self.blended_distance(position);
         let (potential, slope) = self.profile(rho.value);
         FieldSample {
             potential,

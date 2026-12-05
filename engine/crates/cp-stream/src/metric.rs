@@ -69,7 +69,7 @@ pub(crate) struct MetricCtx<'a> {
     pub cube: Option<&'a CubeFrame>,
     /// The grid's occluder.
     pub occluder: &'a Occluder,
-    /// Bit i: occlusion applies to view i (an omni view whose eye is outside the occluder).
+    /// Bit i: occlusion applies to view i from outside the grid's core.
     pub occlusion_views: u32,
 }
 
@@ -141,7 +141,21 @@ pub(crate) fn evaluate(ctx: &MetricCtx<'_>, node: NodeInput) -> Eval {
     for (i, view) in ctx.views.iter().enumerate() {
         let d_eye = distance_to_box(view.eye, &bounds);
         let d_ahead = distance_to_box(view.ahead, &bounds);
-        let d = det::max(MIN_DISTANCE_M, det::min(d_eye, d_ahead));
+        let distance = det::min(d_eye, d_ahead);
+        // A box in range has every ancestor in range. Keep split parents through
+        // the usual merge margin, and revisit when either eye can cross the boundary.
+        if let Some(radius) = view.detail_radius {
+            let boundary = if node.split {
+                radius * ctx.merge_factor
+            } else {
+                radius
+            };
+            eval.slack = det::min(eval.slack, (distance - boundary).abs());
+            if distance > boundary {
+                continue;
+            }
+        }
+        let d = det::max(MIN_DISTANCE_M, distance);
         let inside = match view.kind {
             ViewKind::Frustum => view
                 .demand
@@ -241,13 +255,14 @@ pub(crate) fn priority(ctx: &MetricCtx<'_>, key: LodKey, skyline: bool) -> (f64,
     let mut in_frustum = false;
     let mut in_primary = false;
     for view in ctx.views {
-        let d = det::max(
-            MIN_DISTANCE_M,
-            det::min(
-                distance_to_box(view.eye, &bounds),
-                distance_to_box(view.ahead, &bounds),
-            ),
+        let distance = det::min(
+            distance_to_box(view.eye, &bounds),
+            distance_to_box(view.ahead, &bounds),
         );
+        if view.detail_radius.is_some_and(|radius| distance > radius) {
+            continue;
+        }
+        let d = det::max(MIN_DISTANCE_M, distance);
         if view.kind == ViewKind::Frustum
             && !view
                 .demand
@@ -420,5 +435,37 @@ mod tests {
         assert_eq!(queue_key(0.0), 1 << 24);
         assert_eq!(queue_key(1.0), 1 << 23);
         assert!(queue_key(1e30) < 2);
+    }
+
+    #[test]
+    fn bounded_omni_keeps_near_detail_and_leaves_other_views_in_control_outside() {
+        let occluder = no_occluder();
+        let key = LodKey::new(3, IVec3::ZERO);
+        let error = |distance: f64, split, other: Option<ViewParams>, velocity| {
+            let mut omni = primary(DVec3::new(-distance, 10.0, 10.0), velocity);
+            omni.kind = ViewKind::Omni;
+            omni.frustum = None;
+            omni.detail_radius = Some(312.0);
+            let mut views = vec![omni];
+            views.extend(other);
+            evaluate(
+                &ctx(&views, &occluder),
+                NodeInput {
+                    key,
+                    split,
+                    skyline: false,
+                    occlusion_memo: None,
+                },
+            )
+        };
+        assert!(error(312.0, false, None, DVec3::ZERO).e > 1.0);
+        let outside = error(320.0, false, None, DVec3::ZERO);
+        assert_eq!(outside.e, 0.0);
+        assert!((outside.slack - 8.0).abs() < 1e-5);
+        assert!(error(320.0, true, None, DVec3::ZERO).e > 1.0);
+        assert_eq!(error(360.0, true, None, DVec3::ZERO).e, 0.0);
+        assert!(error(320.0, false, None, 20.0 * DVec3::X).e > 1.0);
+        let player = primary(DVec3::splat(1.0), DVec3::ZERO);
+        assert!(error(1000.0, false, Some(player), DVec3::ZERO).e > 1.0);
     }
 }

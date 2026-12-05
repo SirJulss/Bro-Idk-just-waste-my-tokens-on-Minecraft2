@@ -1,0 +1,90 @@
+{
+  "schema": 3,
+  "probe": "switch",
+  "data": {
+    "routes": [
+      {
+        "route": "Kiesel",
+        "frames": 5263,
+        "events": [
+          {
+            "t": 26.233333333333334,
+            "F": "Body(BodyId(2))",
+            "N": 2,
+            "scene": "Body(BodyId(1))",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 0.0008854166666666666,
+            "preceding_median": 0.012843605324074074,
+            "image_pass": true
+          },
+          {
+            "t": 29.416666666666668,
+            "F": "Body(BodyId(2))",
+            "N": 2,
+            "scene": "Body(BodyId(2))",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 1.1712268518518518,
+            "preceding_median": 1.2281143904320988,
+            "image_pass": true
+          }
+        ],
+        "non_subject_samples": 5047,
+        "non_subject_max_px": 0.020461651085972275
+      },
+      {
+        "route": "Thalassa",
+        "frames": 6952,
+        "events": [
+          {
+            "t": 10.816666666666666,
+            "F": "System",
+            "N": null,
+            "scene": "Body(BodyId(1))",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 0.07972993827160493,
+            "preceding_median": 0.07322193287037038,
+            "image_pass": true
+          },
+          {
+            "t": 12.016666666666667,
+            "F": "System",
+            "N": null,
+            "scene": "System",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 0.007512056327160494,
+            "preceding_median": 0.003848861882716049,
+            "image_pass": true
+          },
+          {
+            "t": 13.266666666666667,
+            "F": "System",
+            "N": null,
+            "scene": "Body(BodyId(5))",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 0.31318431712962963,
+            "preceding_median": 0.2799238040123457,
+            "image_pass": true
+          },
+          {
+            "t": 13.95,
+            "F": "Body(BodyId(5))",
+            "N": 5,
+            "scene": "Body(BodyId(5))",
+            "taa_cut": false,
+            "instant_switches": 0,
+            "image_step": 0.10005353009259259,
+            "preceding_median": 0.14126615547839505,
+            "image_pass": true
+          }
+        ],
+        "non_subject_samples": 6419,
+        "non_subject_max_px": 0.03143331560609472
+      }
+    ]
+  }
+}

@@ -34,12 +34,16 @@
 [system]
 key = "cubeplanet:home"
 display_name = "Heimatsystem"
+distance_scale = 18_261.46
+galactic_tilt_deg = 60.2
 
 # ---------------------------------------------------------------------------------------------
 [[body]]
 key = "cubeplanet:sonne"
 display_name = "Sonne"
 kind = "star"
+temperature_k = 5772.0
+luminosity_solar = 1.0
 # 70 km: from Heimat's 8192 km the sun spans 0.98°, about twice the real sun, for big sunsets;
 # from Cinder it spans 2.7°, from Relikt 0.4°.
 radius_m = 70_000.0
@@ -56,6 +60,8 @@ axial_tilt_deg = 0.0
 # ---------------------------------------------------------------------------------------------
 [[body]]
 key = "cubeplanet:heimat"
+albedo = 0.30
+tint = "#6f8f6a"
 display_name = "Heimat"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -85,6 +91,11 @@ rotation_phase_deg = 135.0
 # equatorial faces stay temperate; seasons last 12 hours of play.
 axial_tilt_deg = 23.5
 
+[body.atmosphere]
+surface_density_kg_m3 = 1.225
+scale_height_m = 2_500.0
+extinction = [0.075, 0.14, 0.30]
+
 [body.orbit]
 # 400 half edges, the prototype's distance. Year 172 800 s = 48 h (see the sun's gravity);
 # orbital speed 298 m/s; sphere of influence 1036 km.
@@ -102,6 +113,8 @@ mean_anomaly_deg = 270.0
 # ---------------------------------------------------------------------------------------------
 [[body]]
 key = "cubeplanet:kiesel"
+albedo = 0.12
+tint = "#8e8a84"
 display_name = "Kiesel"
 kind = "moon"
 parent = "cubeplanet:heimat"
@@ -128,6 +141,11 @@ tidally_locked = true
 # far side from the orbit's, as the Moon's does. Heimat therefore wobbles up to 7.5° north and
 # south in the near side's sky, and up to 2.3° east and west with the eccentricity.
 axial_tilt_deg = 7.5
+
+[body.generator_params]
+relief_scale = 0.5
+tree_density = 0.0
+palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:gravel", sand = "cubeplanet:gravel", snow = "cubeplanet:gravel", stone = "cubeplanet:basalt", water = "cubeplanet:basalt" }
 
 [body.orbit]
 # SPIELPLAN: about 120 km. Period 4066 s = 68 min, faster than Heimat turns (inside the
@@ -156,6 +174,8 @@ mean_anomaly_deg = 270.0
 
 [[body]]
 key = "cubeplanet:cinder"
+albedo = 0.10
+tint = "#5a514b"
 display_name = "Cinder"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -174,6 +194,10 @@ generator = "cubeplanet:cube_hills"
 rotation_period_s = 28_800.0
 axial_tilt_deg = 0.5
 
+[body.generator_params]
+tree_density = 0.0
+palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:gravel", sand = "cubeplanet:gravel", snow = "cubeplanet:gravel", stone = "cubeplanet:slate", water = "cubeplanet:basalt" }
+
 [body.orbit]
 # Year 38 401 s = 10.7 h; sphere of influence 90 km. From Heimat at least 5192 km (24 min at
 # 1 g), a bright point of 0.12° at most, never far from the sun.
@@ -188,6 +212,8 @@ mean_anomaly_deg = 0.0
 
 [[body]]
 key = "cubeplanet:ignis"
+albedo = 0.15
+tint = "#8a5a3c"
 display_name = "Ignis"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -205,6 +231,15 @@ generator = "cubeplanet:cube_hills"
 rotation_period_s = 14_400.0
 axial_tilt_deg = 4.0
 
+[body.atmosphere]
+surface_density_kg_m3 = 2.0
+scale_height_m = 1_200.0
+extinction = [0.25, 0.30, 0.40]
+
+[body.generator_params]
+tree_density = 0.05
+palette = { grass = "cubeplanet:basalt", dirt = "cubeplanet:gravel", water = "cubeplanet:lava" }
+
 [body.orbit]
 # Year 68 154 s = 18.9 h; sphere of influence 348 km. From Heimat at least 3792 km (21 min at
 # 1 g), up to 0.33°; it meets Heimat every 31 h.
@@ -218,6 +253,8 @@ mean_anomaly_deg = 240.0
 
 [[body]]
 key = "cubeplanet:thalassa"
+albedo = 0.25
+tint = "#4f6f9a"
 display_name = "Thalassa"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -237,6 +274,14 @@ generator = "cubeplanet:cube_hills"
 rotation_period_s = 5400.0
 axial_tilt_deg = 12.0
 
+[body.atmosphere]
+surface_density_kg_m3 = 1.6
+scale_height_m = 3_000.0
+extinction = [0.12, 0.20, 0.35]
+
+[body.generator_params]
+continent_offset_m = 38.0
+
 [body.orbit]
 # Heimat's inner neighbour: year 108 379 s = 30.1 h, sphere of influence 691 km. At closest
 # 2192 km from Heimat, 1.0° wide (twice the Moon in Earth's sky; 16 min at 1 g); they meet
@@ -251,6 +296,8 @@ mean_anomaly_deg = 207.0
 
 [[body]]
 key = "cubeplanet:glacia"
+albedo = 0.60
+tint = "#d8e4ee"
 display_name = "Glacia"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -269,6 +316,16 @@ rotation_period_s = 10_800.0
 # Strong seasons: long polar nights breed the blizzards.
 axial_tilt_deg = 35.0
 
+[body.atmosphere]
+surface_density_kg_m3 = 0.6
+scale_height_m = 1_500.0
+extinction = [0.05, 0.08, 0.14]
+
+[body.generator_params]
+snow_line_m = -200.0
+tree_density = 0.2
+palette = { grass = "cubeplanet:snow", dirt = "cubeplanet:snow", water = "cubeplanet:ice" }
+
 [body.orbit]
 # Heimat's outer neighbour: year 269 465 s = 74.9 h, sphere of influence 766 km. At closest
 # 2808 km, 0.47° wide (18 min at 1 g); they meet every 134 h.
@@ -282,6 +339,8 @@ mean_anomaly_deg = 320.0
 
 [[body]]
 key = "cubeplanet:zephyr"
+albedo = 0.40
+tint = "#a7b59a"
 display_name = "Zephyr"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -299,6 +358,14 @@ generator = "cubeplanet:cube_hills"
 rotation_period_s = 3600.0
 axial_tilt_deg = 8.0
 
+[body.atmosphere]
+surface_density_kg_m3 = 1.0
+scale_height_m = 2_000.0
+extinction = [0.08, 0.14, 0.26]
+
+[body.generator_params]
+tree_density = 0.5
+
 [body.orbit]
 # Year 407 976 s = 113 h, sphere of influence 693 km. At closest 6308 km from Heimat (27 min
 # at 1 g), a point of 0.17°.
@@ -312,6 +379,8 @@ mean_anomaly_deg = 0.0
 
 [[body]]
 key = "cubeplanet:relikt"
+albedo = 0.15
+tint = "#7a6a5c"
 display_name = "Relikt"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -330,6 +399,15 @@ generator = "cubeplanet:cube_hills"
 rotation_period_s = 18_000.0
 # Strange skies: the sun circles high over the polar faces for half the year.
 axial_tilt_deg = 62.0
+
+[body.atmosphere]
+surface_density_kg_m3 = 0.2
+scale_height_m = 800.0
+extinction = [0.02, 0.03, 0.05]
+
+[body.generator_params]
+tree_density = 0.0
+palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:clay", stone = "cubeplanet:slate", water = "cubeplanet:ice" }
 
 [body.orbit]
 # The outermost: year 636 206 s = 177 h (7.4 days), sphere of influence 1050 km. At closest

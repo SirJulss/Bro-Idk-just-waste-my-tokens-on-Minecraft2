@@ -1,0 +1,2802 @@
+{
+  "schema": 3,
+  "tool": "cpe universe bench --acceptance",
+  "timings_provisional": true,
+  "all_pass": false,
+  "gates": [
+    {
+      "id": "U1",
+      "name": "Conic",
+      "threshold": "position ≤ 1e-9·max(r, q) + 1e-7 m, velocity ≤ 1e-9·v + 1e-9 m/s; near-parabolic band: energy and h ≤ 1e-12 relative, `from_state(state_at(T))` back at the epoch ≤ 1e-9 relative, v against central differences ≤ 1e-6 relative; home orbits ≤ 1e-6 m over [0, 1e7 s]; branches agree at e = 0.95 within 1e-9 relative; exactly 12 universal steps (counter); 16 pinned states bit-identical; never NaN or ∞; encode/decode bit-exact, malformed input an error; crossings tick-exact; PHYSIK 22 rails part: 100 periods back to start within 1e-6 m; PHYSIK 23 set-up (2·v_esc radial from r_K): open conic whose Exit tick equals brute force; `state_at` ≤ 0.25 µs elliptic, ≤ 1.0 µs universal (A)",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test conic_reference -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test conic_reference -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 6,
+            "status": "pass",
+            "output": [
+              "e=0.8, 102.5 ns/state",
+              "e=1.2, 600.9 ns/state",
+              "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib conic:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib conic:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 6,
+            "status": "pass",
+            "output": [
+              "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test universe_golden pinned_sixteen -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test universe_golden pinned_sixteen -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U2",
+      "name": "SOI table and events",
+      "threshold": "radii equal the Laplace pins (`cp-universe/tests/home_system.rs:88, 115, 149-156`); r_K of the 8 bodies within 0.1 m of §2.4; `scene_of(margin 0, None)` equals `dominant_body_in` with root → System on 100,000 points at 0.5–2 SOI; root scene id = `FrameId::System(HOME_SYSTEM_ID)`; ≤ 1 change over 1,000 cycles of ±0.25·margin·R; same tick and kind in 100 %; `Undecided` only with reached > from; hand-over jump ≤ 1e-6 m and ≤ 1e-9 m/s",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test soi_home -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test soi_home -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 4,
+            "status": "pass",
+            "output": [
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test home_system periods_spheres -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test home_system periods_spheres -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U3",
+      "name": "atmosphere density",
+      "threshold": "ρ0 at a = 0 within 1e-12 relative; at the geometric edge midpoint and corner of each body with air, absolute error in ρ_air/ρ0 against §3.6’s independent rounded-level profile < 1e-13 (use the loaded H, including Relikt before and after C1); non-increasing along 10,000 outward rays; C¹: one-sided derivatives at the taper start and at the top differ ≤ 1e-9·ρ0/H; exactly 0 for a ≥ top; equal bits for equal level; reach pinned per body (Heimat 41,308 ± 1 m) and ≤ 0.9·r_K; airless bodies 0; validation rejects `R + top ≥ r_K`",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test e4_home u3_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test e4_home u3_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib atmosphere:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib atmosphere:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.01s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U4",
+      "name": "r_K and altitude",
+      "threshold": "`kepler_radius` = √3·1.375·R pinned, = radius for the star; beyond r_K the field equals −μp/r³ within 1e-14 relative on 10,000 points per body (extends `cp-universe/src/gravity/tests.rs:147-177`); at 0.99·r_K over a corner it differs by > 1e-6; altitude above face centres = geometric height exactly; potential strictly monotone in level on 100,000 points; `field` bit-identical (existing pins)",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test e4_home u4_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test e4_home u4_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.08s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib gravity:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib gravity:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 12,
+            "status": "pass",
+            "output": [
+              "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 0.17s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U5",
+      "name": "frames, time, placement",
+      "threshold": "`convert_state` round trips over all ordered pairs of {System, Body(b), Inertial(b)} at 1,000 ticks within 2·SOI ≤ 1e-6 m and ≤ 1e-9 m/s; `frames_at(SimTime::at(T))` == `frames(T.seconds())` bit for bit; placement round trip ≤ 0.12 mm within 1e8 m; home placement id and position equal the catalogue home entry (`catalogue.rs:335-343`)",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test e4_home u5_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test e4_home u5_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib refframe:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib refframe:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 2,
+            "status": "pass",
+            "output": [
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.04s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U6",
+      "name": "photometry, eclipses, insolation, stars",
+      "threshold": "`irradiance` at Heimat's distance = 1,361.2 ± 0.1 W/m², inverse square; sun from Heimat m = −26.74 ± 0.01, full Kiesel −16.9 ± 0.1; `lambert_cube_flux` vs 1e6-sample integration ≤ 0.5 % on 1,000 geometries; at fixed observer distance, unoccluded irradiance bit-identical over 64 spin phases; `sun_silhouette_visibility` vs independent stratified first-hit ray/box integration in the §3.7 plane (≥ 1e6 samples) ≤ 1e-3 absolute on 2,000 poses including square and hexagonal sources, partial, grazing, overlapping and behind-source boxes; empty/full cover exactly 1/0; Kiesel's centre visibility ≤ 0.01 at the first lunar-eclipse tick (search of `home_system.rs:318-354`); `sun_events` matches every tick and kind of an independent eight-corner horizon and eclipse tick scan (including a grazing rise/set within one coarse bracket) on 1,000 points over one Heimat year (172,800 s); `ColorLut` within 1e-3 of `blackbody_color`; `sky_stars` equals a brute-force magnitude filter of `stars_within` sorted by magnitude, then id (§3.8; same ids, same order); catalogue digest unchanged; naked-eye count (m ≤ 6.5) reported",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test e4_home u6_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test e4_home u6_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 4,
+            "status": "pass",
+            "output": [
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 100.51s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib u6_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib u6_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 4,
+            "status": "pass",
+            "output": [
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 1.27s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib catalogue:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib catalogue:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 10,
+            "status": "pass",
+            "output": [
+              "thread 'catalogue::tests::stars_within_rejects_huge_radii' (7856) panicked at crates\\cp-universe\\src\\catalogue.rs:447:9:",
+              "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.01s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "catalogue stars at magnitude <= 6.5",
+          "value": 10788,
+          "threshold": "count reported",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U7",
+      "name": "schema, identity, data not code",
+      "threshold": "every new key parses with file:line errors; `home.toml` loads unchanged and keeps every pinned number, and with C1's values too; `ParamTable` hash independent of key order; `canonical_hash` stable under reordering of tables and sensitive to every field; `BodyTable` round trip, remap after an inserted body, corrupt input an error; both tightenings act (a fixture between the old and new reach is rejected); a fixture system with an extra moon loads, validates and streams every grid for 120 headless frames without code changes; a changed generator parameter changes `macro_hash` and the generated chunks",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test load -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test load -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 4,
+            "status": "pass",
+            "output": [
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib schema:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib schema:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 10,
+            "status": "pass",
+            "output": [
+              "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --release --lib identity:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --lib identity:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 3,
+            "status": "pass",
+            "output": [
+              "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 0.00s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-app --release --lib factories_and_transfer_periapsis -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --lib factories_and_transfer_periapsis -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.31s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-app --release --test universe additional_moon_streams -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --test universe additional_moon_streams -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 5.33s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U8",
+      "name": "sky layer",
+      "threshold": "splat sum = flux × (1 ± 1e-3) at 1,000 sub-pixel positions; still frames bit-identical; 64-frame pan at 0.3 px per frame: per-star summed flux std ≤ 0.5 %; T-weighted star behind a static edge: temporal std ≤ 1/255; a point nearer than geometry: full flux ± 1 %; behind geometry: ≤ 1/255; cube-sun checks below (L11); no value above 60,000",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_sky -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_sky -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 12,
+            "status": "pass",
+            "output": [
+              "test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.39s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U9",
+      "name": "body light",
+      "threshold": "slot-1 face luminance = ρ/π·E·cos θ ± 2 %; planetshine ± 2 %; no sky or ground term on slot ≥ 1; slot 0's own face equals E2's daylight sun within 1/255 at 6 elevations; faces with the sun > 1° below their plane and self-shadowed cuts get 0 direct light, risers included; grazing sun across an edge: adjacent-pixel step across the diagonal ownership plane ≤ 2/255; slot-0 ambient on a night face seen from orbit ≤ 5 % of the day face's; universe inactive: pixel-identical to legacy",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_light u9_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_light u9_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 2,
+            "status": "pass",
+            "output": [
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 3.57s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U10",
+      "name": "eclipse factor",
+      "threshold": "geometric factor before umbral glow: mean absolute error ≤ 0.02 after 32 TAA frames; exactly 0 in the umbra and 1 outside the penumbra",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_light u10_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_light u10_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.50s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U11",
+      "name": "E2 and E3 unchanged",
+      "threshold": "≤ 0.05 % differing pixels (`STREAMING.md:1475`); E3 A1–A19 pass or, if also failing at d4f65059 in the same session, are no worse than that baseline (L15)",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "hills-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-3: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-4: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-5: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-6: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-7: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-0: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-1: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-2: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-3: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-4: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-5: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-6: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-7: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-8: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-9: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-10: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-11: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-12: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-13: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-14: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-15: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-16: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-17: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-18: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-19: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 137.92s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-3 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-4 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-5 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-6 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 hills-7 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 structures-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 structures-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A18 structures-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "A1 holes-flight: totals.enclosed_background_pixels",
+          "value": {
+            "head": 243,
+            "baseline": 243
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 check-flight: background.enclosed_pixels",
+          "value": {
+            "head": 248,
+            "baseline": 248
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 holes-lowpass: totals.enclosed_background_pixels",
+          "value": {
+            "head": 201,
+            "baseline": 201
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 check-lowpass: background.enclosed_pixels",
+          "value": {
+            "head": 206,
+            "baseline": 206
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 holes-descent: totals.enclosed_background_pixels",
+          "value": {
+            "head": 301,
+            "baseline": 301
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 check-descent: background.enclosed_pixels",
+          "value": {
+            "head": 301,
+            "baseline": 301
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 holes-edge: totals.enclosed_background_pixels",
+          "value": {
+            "head": 359,
+            "baseline": 359
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A1 check-edge: background.enclosed_pixels",
+          "value": {
+            "head": 381,
+            "baseline": 381
+          },
+          "threshold": "= 0, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A2",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "A3",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "A4",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "A5 descent: frames.late_ms_max old-1/new-1",
+          "value": {
+            "head": 25.594683,
+            "baseline": 0.459076,
+            "paired_baseline": 0.499065,
+            "paired_head": 0.502424
+          },
+          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
+          "pass": true
+        },
+        {
+          "metric": "A5 descent: frames.late_ms_max old-2/new-2",
+          "value": {
+            "head": 25.594683,
+            "baseline": 0.459076,
+            "paired_baseline": 0.428616,
+            "paired_head": 0.174002
+          },
+          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
+          "pass": true
+        },
+        {
+          "metric": "A6",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-1/new-1",
+          "value": {
+            "head": 0.278496,
+            "baseline": 0.180384,
+            "paired_baseline": 0.181664,
+            "paired_head": 0.173408
+          },
+          "threshold": "<= 0.25, or no worse in this L15 pair",
+          "pass": true
+        },
+        {
+          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-2/new-2",
+          "value": {
+            "head": 0.278496,
+            "baseline": 0.180384,
+            "paired_baseline": 0.17856,
+            "paired_head": 0.176608
+          },
+          "threshold": "<= 0.25, or no worse in this L15 pair",
+          "pass": true
+        },
+        {
+          "metric": "A8",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-render --release --test voxel_streaming a_parent_and_a_child_cover_every_pixel_once -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test voxel_streaming a_parent_and_a_child_cover_every_pixel_once -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 2.68s"
+            ],
+            "gate": "A9"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-stream --release --test stream ramps_partition_every_threshold -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-stream --release --test stream ramps_partition_every_threshold -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.98s"
+            ],
+            "gate": "A9"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A9 fade: summary.share_within_limit",
+          "value": {
+            "head": 0.725,
+            "baseline": 0.725
+          },
+          "threshold": ">= 0.99, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A10 pop: summary.displacement_cells.p95",
+          "value": {
+            "head": 0.5630695,
+            "baseline": 0.5630695
+          },
+          "threshold": "<= 0.5, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A10 pop: summary.displacement_cells.max",
+          "value": {
+            "head": 1.424586451,
+            "baseline": 1.424586451
+          },
+          "threshold": "<= 1, or no worse than the L15 baseline",
+          "pass": true
+        },
+        {
+          "metric": "A11",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-worldgen --release --test worldgen cube_ -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-worldgen --release --test worldgen cube_ -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 20,
+            "status": "pass",
+            "output": [
+              "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 27.39s"
+            ],
+            "gate": "A12"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A13",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-save --release --test pack -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-save --release --test pack -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 17,
+            "status": "pass",
+            "output": [
+              "test identical_put_sequences_give_byte_identical_files ... ok",
+              "test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 25.73s"
+            ],
+            "gate": "A14"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-stream --release --test stream disk_cache:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-stream --release --test stream disk_cache:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 4,
+            "status": "pass",
+            "output": [
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.49s"
+            ],
+            "gate": "A14"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A14",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-stream --release --test stream sim:: -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-stream --release --test stream sim:: -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 3,
+            "status": "pass",
+            "output": [
+              "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 1.31s"
+            ],
+            "gate": "A15"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A16",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-stream --release --test stream heimat_forecast_fits_the_caps -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-stream --release --test stream heimat_forecast_fits_the_caps -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 94.08s"
+            ],
+            "gate": "A17"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-render --release --test voxel_bench calibration_bench -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test voxel_bench calibration_bench -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.32s"
+            ],
+            "gate": "A18",
+            "calibration": [
+              {
+                "draws": 5000,
+                "gbuffer_ms": 0.914,
+                "cull_ms": 0.0358
+              },
+              {
+                "draws": 20000,
+                "gbuffer_ms": 1.054,
+                "cull_ms": 0.0514
+              }
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "A19",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U12",
+      "name": "positions and sizes",
+      "threshold": "bodies ≥ 4 px: silhouette centroid within 1 px of the analytic projection, area within 10 % of the projected reference cube (relief included, A); points: brightest pixel within 0.75 px; in the 1° view every in-frame stellar edge lies within 0.5 px of the independently projected eight-corner hull (pan across the edges if cropped); in full and partial occultations, zero farther-body samples inside the stellar core and all unoccluded samples outside it visible, excluding the 1 px AA band",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "0.area_relative_error",
+          "value": 0.03855179349648008,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "0.centroid_error_px",
+          "value": 0.13142800515038133,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "1.area_relative_error",
+          "value": 0.05383411580594677,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "1.centroid_error_px",
+          "value": 0.07591079883703845,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "2.area_relative_error",
+          "value": 0.05416116248348746,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "2.centroid_error_px",
+          "value": 0.024214890656633847,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "3.area_relative_error",
+          "value": 0.05232198142414868,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "3.centroid_error_px",
+          "value": 0.19703873816779982,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "4.area_relative_error",
+          "value": 0.05433646812957149,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "4.centroid_error_px",
+          "value": 0.20173981346245395,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "5.area_relative_error",
+          "value": 0.04951741502308016,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "5.centroid_error_px",
+          "value": 0.2560968466366847,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "6.area_relative_error",
+          "value": 0.007883577363960503,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "6.centroid_error_px",
+          "value": 0.8230882020400018,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "7.area_relative_error",
+          "value": 0.0010156770032363482,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "7.centroid_error_px",
+          "value": 0.15614073117824934,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.brightest_error_px",
+          "value": 0.7071067811865476,
+          "threshold": "<= 0.75",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_sky u12_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_sky u12_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 2,
+            "status": "pass",
+            "output": [
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.77s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U13",
+      "name": "phases",
+      "threshold": "Kiesel's lit fraction within ±0.05 of the analytic Lambert cube; visible face luminance ratios within 10 %; Thalassa 0.5 ± 0.08",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "0.lit_fraction_error",
+          "value": 0.3597217294739605,
+          "threshold": "<= 0.05",
+          "pass": false
+        },
+        {
+          "metric": "illuminated face ratio.relative_error",
+          "value": 0.09222072394979941,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "1.lit_fraction_error",
+          "value": 0.261921715679371,
+          "threshold": "<= 0.05",
+          "pass": false
+        },
+        {
+          "metric": "illuminated face ratio.relative_error",
+          "value": 0.05826029235490826,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "2.lit_fraction_error",
+          "value": 0.17981159043266642,
+          "threshold": "<= 0.05",
+          "pass": false
+        },
+        {
+          "metric": "illuminated face ratio.relative_error",
+          "value": 0.02896629388591032,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "3.lit_fraction_error",
+          "value": 0.07055760795809847,
+          "threshold": "<= 0.05",
+          "pass": false
+        },
+        {
+          "metric": "illuminated face ratio.relative_error",
+          "value": 0.005960503989138721,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "4.lit_fraction_error",
+          "value": 0,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "5.lit_fraction_error",
+          "value": 0,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "6.lit_fraction_error",
+          "value": 0,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "7.lit_fraction_error",
+          "value": 0,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.lit_fraction",
+          "value": 0.4860692553719676,
+          "threshold": "[0.42, 0.58]",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U14",
+      "name": "eclipses",
+      "threshold": "from 60 km: umbra centroid within 3 % of the umbra width of the §3.7 polygon-shadow prediction at that tick, area within 15 % of its predicted area; on the ground at the umbra centre: direct light ≤ 5 % of uneclipsed and sky-layer sun ≤ 1/255; lunar: Kiesel's mean luminance ≤ 10 % of uneclipsed",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "orbit.area_relative_error",
+          "value": 0.04054054054054057,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "orbit.centroid_width_error",
+          "value": 0.0021857620809139205,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "ground.ground_direct_ratio",
+          "value": 0,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "ground.ground_sky_sun_max",
+          "value": 0,
+          "threshold": "<= 0.00392156862745098",
+          "pass": true
+        },
+        {
+          "metric": "lunar.lunar_luminance_ratio",
+          "value": 0.002001797493192678,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_light u14_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_light u14_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 1.37s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-render --release --test universe_sky u14_ -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-render --release --test universe_sky u14_ -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.43s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U15",
+      "name": "hand-over brightness",
+      "threshold": "integrated flux within ±15 % of `lambert_cube_flux` in every frame; frame-to-frame change ≤ 3 %",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "receding bodies",
+          "value": 3,
+          "threshold": "3 x 300 frames",
+          "pass": true
+        },
+        {
+          "metric": "flux.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "flux.relative_flux_error_max",
+          "value": 0.8742726701674739,
+          "threshold": "<= 0.15",
+          "pass": false
+        },
+        {
+          "metric": "flux.relative_step_max",
+          "value": 0.5937993041556511,
+          "threshold": "<= 0.03",
+          "pass": false
+        },
+        {
+          "metric": "flux.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "flux.relative_flux_error_max",
+          "value": 0.7794329292377237,
+          "threshold": "<= 0.15",
+          "pass": false
+        },
+        {
+          "metric": "flux.relative_step_max",
+          "value": 0.17680955081559868,
+          "threshold": "<= 0.03",
+          "pass": false
+        },
+        {
+          "metric": "flux.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "flux.relative_flux_error_max",
+          "value": 0.9650451867584636,
+          "threshold": "<= 0.15",
+          "pass": false
+        },
+        {
+          "metric": "flux.relative_step_max",
+          "value": 0.5658956305951393,
+          "threshold": "<= 0.03",
+          "pass": false
+        }
+      ]
+    },
+    {
+      "id": "U16",
+      "name": "no shimmer; day and night",
+      "threshold": "still: star pixel temporal std ≤ 1/255 over 32 frames; pan: per-star 5 × 5 summed std/mean ≤ 2 %; points the same; night: zenith radiance before pre-exposure ≤ 1e-8 lighting units and ≥ 300 stars detected (A); noon: 0 stars detected",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "night.still_std_max",
+          "value": 0.001399611290575249,
+          "threshold": "<= 0.00392156862745098",
+          "pass": true
+        },
+        {
+          "metric": "pan.pan_display_relative_std_max",
+          "value": 0.08683977766312975,
+          "threshold": "<= 0.02",
+          "pass": false
+        },
+        {
+          "metric": "noon.noon_detections",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "night_detections",
+          "value": 1166,
+          "threshold": "[300, 2073600]",
+          "pass": true
+        },
+        {
+          "metric": "night.zenith_radiance",
+          "value": 0.0000000019467960576946552,
+          "threshold": "<= 0.00000001",
+          "pass": true
+        },
+        {
+          "metric": "planetary point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "point.still_std",
+          "value": 0,
+          "threshold": "<= 0.00392156862745098",
+          "pass": true
+        },
+        {
+          "metric": "point.pan_relative_std",
+          "value": 0.004798183901106132,
+          "threshold": "<= 0.02",
+          "pass": true
+        }
+      ],
+      "diagnostics": [
+        {
+          "metric": "pan.pan_relative_std_max",
+          "value": 0.017477381872730968,
+          "note": "isolated linear star renders, not the shot; not gated (proposed L25)"
+        },
+        {
+          "metric": "night.planet_free_zenith_radiance",
+          "value": null,
+          "note": "first -20° crossing with every reflecting body down; not gated (proposed L25)"
+        }
+      ]
+    },
+    {
+      "id": "U17",
+      "name": "fly there without loading",
+      "threshold": "exactly one Settle (scene start); P99 frame < 16.6 ms, no frame > 20 ms; 0 magenta and 0 enclosed background pixels; `validate()` clean every frame; resident ≤ 5,500 and in-frustum ≤ 1,400 every frame; `budget_limited` ≤ 2 %; 0 sink refusals; lag share P99 ≤ 1 %, max ≤ 3 % (E3 A4 definition over all drawn grids, displayed view, `STREAMING.md:1461`); `e_eye` ≤ 1.5; refine latency P99 ≤ 250 ms, max ≤ 500 ms; 0 undeclared TAA cuts; 0 instant LOD switches",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "kiesel.frame_ms.p99",
+          "value": 5.931328000000001,
+          "threshold": "< 16.6 ms",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.frames.frame_ms.max",
+          "value": 10.9571,
+          "threshold": "<= 20",
+          "pass": true
+        },
+        {
+          "metric": "settle_count",
+          "value": 1,
+          "threshold": "[1, 1]",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.resident.max",
+          "value": 2801,
+          "threshold": "<= 5500",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.in_frustum.max",
+          "value": 678,
+          "threshold": "<= 1400",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.budget_limited_share",
+          "value": 0,
+          "threshold": "<= 0.02",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.refusals.sink_total",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.lag.share_p99",
+          "value": 0,
+          "threshold": "<= 0.01",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.lag.share_max",
+          "value": 0,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.lag.e_eye_max",
+          "value": 0.9981858054867025,
+          "threshold": "<= 1.5",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.lag.refine_ms_lagging_p99",
+          "value": 0,
+          "threshold": "<= 250",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.lag.refine_ms_max",
+          "value": 0,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.universe.undeclared_cuts",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.stream.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.checks.invalid_frames",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.checks.stream_invariant_failures",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.checks.walk_mismatches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.checks.magenta_pixels",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.checks.enclosed_pixels",
+          "value": 33,
+          "threshold": "<= 0",
+          "pass": false
+        },
+        {
+          "metric": "validated every frame",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "depth readbacks",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.frame_ms.p99",
+          "value": 5.527392,
+          "threshold": "< 16.6 ms",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.frames.frame_ms.max",
+          "value": 10.9794,
+          "threshold": "<= 20",
+          "pass": true
+        },
+        {
+          "metric": "settle_count",
+          "value": 1,
+          "threshold": "[1, 1]",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.resident.max",
+          "value": 3501,
+          "threshold": "<= 5500",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.in_frustum.max",
+          "value": 23,
+          "threshold": "<= 1400",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.budget_limited_share",
+          "value": 0,
+          "threshold": "<= 0.02",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.refusals.sink_total",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.lag.share_p99",
+          "value": 0,
+          "threshold": "<= 0.01",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.lag.share_max",
+          "value": 0,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.lag.e_eye_max",
+          "value": 0.09792940159664854,
+          "threshold": "<= 1.5",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.lag.refine_ms_lagging_p99",
+          "value": 234,
+          "threshold": "<= 250",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.lag.refine_ms_max",
+          "value": 234,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.universe.undeclared_cuts",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.stream.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.checks.invalid_frames",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.checks.stream_invariant_failures",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.checks.walk_mismatches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.checks.magenta_pixels",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.checks.enclosed_pixels",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "validated every frame",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "depth readbacks",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U18",
+      "name": "patched-conic transfer",
+      "threshold": "U17's seamless conditions; hand-over at `next_event`'s tick with a jump ≤ 1e-6 m and ≤ 1e-9 m/s; capture periapsis in [7.5, 10] km (relaxation to [7.0, 11.0] km recorded, R17); landing reached",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "transfer.frame_ms.p99",
+          "value": 6.622304,
+          "threshold": "< 16.6 ms",
+          "pass": true
+        },
+        {
+          "metric": "transfer.frames.frame_ms.max",
+          "value": 8.139871999999999,
+          "threshold": "<= 20",
+          "pass": true
+        },
+        {
+          "metric": "settle_count",
+          "value": 1,
+          "threshold": "[1, 1]",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.resident.max",
+          "value": 1690,
+          "threshold": "<= 5500",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.in_frustum.max",
+          "value": 473,
+          "threshold": "<= 1400",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.budget_limited_share",
+          "value": 0,
+          "threshold": "<= 0.02",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.refusals.sink_total",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.lag.share_p99",
+          "value": 0,
+          "threshold": "<= 0.01",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.lag.share_max",
+          "value": 0,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.lag.e_eye_max",
+          "value": 0.9999940248150424,
+          "threshold": "<= 1.5",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.lag.refine_ms_lagging_p99",
+          "value": 100,
+          "threshold": "<= 250",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.lag.refine_ms_max",
+          "value": 100,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "transfer.universe.undeclared_cuts",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.stream.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.checks.invalid_frames",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.checks.stream_invariant_failures",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.checks.walk_mismatches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.checks.magenta_pixels",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "transfer.checks.enclosed_pixels",
+          "value": 96,
+          "threshold": "<= 0",
+          "pass": false
+        },
+        {
+          "metric": "validated every frame",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "depth readbacks",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "capture_periapsis_m",
+          "value": 7611.742349670244,
+          "threshold": "[7500, 10000]",
+          "pass": true
+        },
+        {
+          "metric": "transfer.landing_error_m",
+          "value": 0,
+          "threshold": "<= 0.000001",
+          "pass": true
+        },
+        {
+          "metric": "single hand-over",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "handover.position_jump_m",
+          "value": 0,
+          "threshold": "<= 0.000001",
+          "pass": true
+        },
+        {
+          "metric": "handover.velocity_jump_m_s",
+          "value": 0,
+          "threshold": "<= 0.000000001",
+          "pass": true
+        },
+        {
+          "metric": "next_event tick",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U19",
+      "name": "map zoom",
+      "threshold": "2 m → 2e21 m → 2 m; 0 TAA resets; 0 instant LOD switches; every F change rebased; in 99 % of frames ≤ 1 % of pixels change by > 48/255; every representation band of §7.2 present at 7 checkpoints; P99 < 16.6 ms, no frame > 20 ms; no NaN or ∞ pixel; orbit lines ≤ 1 px from the analytic ellipses; the home star ≤ 1 px from its catalogue projection at 1 kpc and 30 kpc",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "zoom.frame_ms.p99",
+          "value": 10.700544000000002,
+          "threshold": "< 16.6 ms",
+          "pass": true
+        },
+        {
+          "metric": "zoom.frames.frame_ms.max",
+          "value": 10.994623999999998,
+          "threshold": "<= 20",
+          "pass": true
+        },
+        {
+          "metric": "zoom.universe.declared_cuts",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "zoom.universe.undeclared_cuts",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "zoom.stream.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "every frame change rebased",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "zoom.over_limit_share",
+          "value": 0.33940015380671623,
+          "threshold": "<= 0.01",
+          "pass": false
+        },
+        {
+          "metric": "distance_min_m",
+          "value": 2,
+          "threshold": "[2, 2]",
+          "pass": true
+        },
+        {
+          "metric": "distance_end_m",
+          "value": 2,
+          "threshold": "[2, 2]",
+          "pass": true
+        },
+        {
+          "metric": "distance_max_m",
+          "value": 1999999999999996600000,
+          "threshold": "[1999999999998000000000, 2000000000002000200000]",
+          "pass": true
+        },
+        {
+          "metric": "zoom.nonfinite_pixels",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "orbit line.orbit_error_px",
+          "value": 0.01188539268603294,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "orbit line.orbit_error_px",
+          "value": 0.09151050116074858,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "representation band",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "home marker.projection_error_px",
+          "value": 0.013706630091679491,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "home marker.projection_error_px",
+          "value": 0.01881927187167065,
+          "threshold": "<= 1",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U20",
+      "name": "telescope",
+      "threshold": "drawn level at the view centre ≤ 5 (3.5°), ≤ 4 (2°), ≤ 1 (0.25°) within 3 s of an eyepiece change; `e_eye` ≤ 1.5; caps hold; P99 < 16.6 ms, no frame > 20 ms; tracking error ≤ 5 px over 30 s; Kiesel pixels temporal std ≤ 2/255 over 32 tracking frames; after closing: Primary lag share ≤ 1 % within 1 s and ≥ 90 % of its resident chunks kept",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "telescope.frame_ms.p99",
+          "value": 6.409376,
+          "threshold": "< 16.6 ms",
+          "pass": true
+        },
+        {
+          "metric": "telescope.frames.frame_ms.max",
+          "value": 12.1469,
+          "threshold": "<= 20",
+          "pass": true
+        },
+        {
+          "metric": "telescope.stream.lag.e_eye_max",
+          "value": 1.2909257751912928,
+          "threshold": "<= 1.5",
+          "pass": true
+        },
+        {
+          "metric": "telescope.stream.resident.max",
+          "value": 2951,
+          "threshold": "<= 5500",
+          "pass": true
+        },
+        {
+          "metric": "telescope.stream.in_frustum.max",
+          "value": 1194,
+          "threshold": "<= 1400",
+          "pass": true
+        },
+        {
+          "metric": "closing.primary_lag_after_close",
+          "value": 0,
+          "threshold": "<= 0.01",
+          "pass": true
+        },
+        {
+          "metric": "primary_retained_share",
+          "value": 0.9776493256262042,
+          "threshold": "[0.9, 1]",
+          "pass": true
+        },
+        {
+          "metric": "tracking.kiesel_pixel_std_max",
+          "value": 0.0015439215686051345,
+          "threshold": "<= 0.00784313725490196",
+          "pass": true
+        },
+        {
+          "metric": "telescope.levels.0.centre_level",
+          "value": 5,
+          "threshold": "<= 5",
+          "pass": true
+        },
+        {
+          "metric": "telescope.levels.1.centre_level",
+          "value": 4,
+          "threshold": "<= 4",
+          "pass": true
+        },
+        {
+          "metric": "telescope.levels.2.centre_level",
+          "value": 1,
+          "threshold": "<= 1",
+          "pass": true
+        },
+        {
+          "metric": "tracking.observed_frames",
+          "value": 1801,
+          "threshold": "[1801, 1801]",
+          "pass": true
+        },
+        {
+          "metric": "tracking.tracking.max_error_px",
+          "value": 0.5762988883357684,
+          "threshold": "<= 5",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U21",
+      "name": "frame switches",
+      "threshold": "every change of F, N and the camera's scene: 0 TAA resets, 0 instant LOD switches, image change ≤ 2 × the median of the 10 previous frames; drawn non-subject bodies ≥ 16 px move ≤ 0.05 px per frame in render space (analytic, ×1 routes)",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "observed non-subject bodies",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.non_subject_max_px",
+          "value": 0.020461651085972275,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "observed non-subject bodies",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.non_subject_max_px",
+          "value": 0.03143331560609472,
+          "threshold": "<= 0.05",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "no cut at switch",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "image step within 2 x median",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "switch.instant_switches",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U22",
+      "name": "budgets",
+      "threshold": "`sky_layer` P99 ≤ 0.25 ms (`night`); galaxy ray march ≤ 0.6 ms; lighting +0.20 ms (+0.35 ms in eclipse frames); `overlay_3d` ≤ 0.10 ms; E4 frame-thread CPU P99 ≤ 0.5 ms; selection P99 ≤ 0.5 ms with 8 grids (E3 A6); start-up ≤ 3 s off the frame thread (A); VRAM < 3 GB; E4 GPU resources ≤ 96 MB; base caches as configured (443.5 MiB); pipelines < 64",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "kiesel.universe.cpu_us.total.p99",
+          "value": 318,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.cpu.select_us.p99",
+          "value": 418.5,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.universe.startup_ms",
+          "value": 2096.9588,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.017408,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.vram.total",
+          "value": 338517024,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "kiesel.unocculted.p99_all",
+          "value": 0.24064000000000008,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "kiesel lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.universe.cpu_us.total.p99",
+          "value": 493.0999999999999,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.cpu.select_us.p99",
+          "value": 595.1,
+          "threshold": "<= 500",
+          "pass": false
+        },
+        {
+          "metric": "thalassa.universe.startup_ms",
+          "value": 2109.6400000000003,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.018464,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.vram.total",
+          "value": 338517024,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "thalassa.unocculted.p99_all",
+          "value": 0.3686400000000001,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "thalassa lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "transfer.universe.cpu_us.total.p99",
+          "value": 197.2,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "transfer.cpu.select_us.p99",
+          "value": 204.1,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "transfer.universe.startup_ms",
+          "value": 1977.2377,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.022528,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "transfer.vram.total",
+          "value": 339553824,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "transfer.unocculted.p99_all",
+          "value": 1.1550719999999999,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "transfer.eclipse.p99_all",
+          "value": 1.58848,
+          "threshold": "<= 0.35",
+          "pass": false
+        },
+        {
+          "metric": "transfer lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "zoom.universe.cpu_us.total.p99",
+          "value": 307.1,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "zoom.cpu.select_us.p99",
+          "value": 907.1,
+          "threshold": "<= 500",
+          "pass": false
+        },
+        {
+          "metric": "zoom.universe.startup_ms",
+          "value": 2188.0216,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.050176,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "zoom.vram.total",
+          "value": 338517024,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.galaxy_volume.p99_all",
+          "value": 0.740352,
+          "threshold": "<= 0.6",
+          "pass": false
+        },
+        {
+          "metric": "zoom.unocculted.p99_all",
+          "value": 3.1864640000000004,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "zoom lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "night.universe.cpu_us.total.p99",
+          "value": 137.2,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "night.cpu.select_us.p99",
+          "value": 986.9,
+          "threshold": "<= 500",
+          "pass": false
+        },
+        {
+          "metric": "night.universe.startup_ms",
+          "value": 2250.0186,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "night.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "night.vram.total",
+          "value": 339553824,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "night.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.23552,
+          "threshold": "<= 0.25",
+          "pass": true
+        },
+        {
+          "metric": "night.unocculted.p99_all",
+          "value": 0.32767999999999997,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "night.eclipse.p99_all",
+          "value": 0.4536,
+          "threshold": "<= 0.35",
+          "pass": false
+        },
+        {
+          "metric": "night lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "eclipse.universe.cpu_us.total.p99",
+          "value": 410.2,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "eclipse.cpu.select_us.p99",
+          "value": 923.5,
+          "threshold": "<= 500",
+          "pass": false
+        },
+        {
+          "metric": "eclipse.universe.startup_ms",
+          "value": 2203.5928999999996,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "eclipse.vram.total",
+          "value": 339553824,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "eclipse.unocculted.p99_all",
+          "value": 3.658752,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "eclipse.eclipse.p99_all",
+          "value": 2.5220160000000007,
+          "threshold": "<= 0.35",
+          "pass": false
+        },
+        {
+          "metric": "eclipse lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "telescope.universe.cpu_us.total.p99",
+          "value": 310.09999999999997,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "telescope.cpu.select_us.p99",
+          "value": 621,
+          "threshold": "<= 500",
+          "pass": false
+        },
+        {
+          "metric": "telescope.universe.startup_ms",
+          "value": 2207.6757,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.06656,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "telescope.vram.total",
+          "value": 338517024,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "telescope.unocculted.p99_all",
+          "value": 0.173056,
+          "threshold": "<= 0.2",
+          "pass": true
+        },
+        {
+          "metric": "telescope lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "observer.universe.cpu_us.total.p99",
+          "value": 168.20000000000002,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "observer.cpu.select_us.p99",
+          "value": 473.70000000000005,
+          "threshold": "<= 500",
+          "pass": true
+        },
+        {
+          "metric": "observer.universe.startup_ms",
+          "value": 2214.7652,
+          "threshold": "<= 3000",
+          "pass": true
+        },
+        {
+          "metric": "observer.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "threshold": "<= 0.1",
+          "pass": true
+        },
+        {
+          "metric": "observer.vram.total",
+          "value": 338517024,
+          "threshold": "<= 2999999999",
+          "pass": true
+        },
+        {
+          "metric": "observer.unocculted.p99_all",
+          "value": 0.41779200000000016,
+          "threshold": "<= 0.2",
+          "pass": false
+        },
+        {
+          "metric": "observer lighting samples classified",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "U22.e4_extra_allocated_bytes",
+          "value": 93341200,
+          "threshold": "<= 96000000",
+          "pass": true
+        },
+        {
+          "metric": "U22.live_pipelines",
+          "value": 31,
+          "threshold": "<= 63",
+          "pass": true
+        },
+        {
+          "metric": "base cache 0 bytes",
+          "value": 134217728,
+          "threshold": "134217728",
+          "pass": true
+        },
+        {
+          "metric": "base cache 1 bytes",
+          "value": 33554432,
+          "threshold": "33554432",
+          "pass": true
+        },
+        {
+          "metric": "base cache 2 bytes",
+          "value": 33554432,
+          "threshold": "33554432",
+          "pass": true
+        },
+        {
+          "metric": "base cache 3 bytes",
+          "value": 38720000,
+          "threshold": "38720000",
+          "pass": true
+        },
+        {
+          "metric": "base cache 4 bytes",
+          "value": 115520000,
+          "threshold": "115520000",
+          "pass": true
+        },
+        {
+          "metric": "base cache 5 bytes",
+          "value": 42320000,
+          "threshold": "42320000",
+          "pass": true
+        },
+        {
+          "metric": "base cache 6 bytes",
+          "value": 33554432,
+          "threshold": "33554432",
+          "pass": true
+        },
+        {
+          "metric": "base cache 7 bytes",
+          "value": 33554432,
+          "threshold": "33554432",
+          "pass": true
+        },
+        {
+          "metric": "base cache total equals per-body sum",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U23",
+      "name": "determinism and multiplayer",
+      "threshold": "identical hashes; repeat shots differ in ≤ 0.05 % of pixels with no channel off by > 2/255; report byte identity (L8); the Omni camera's nodes within 312 m reach e ≤ 1 within 3 s while the Primary's lag share stays ≤ 1 %",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-universe --release --test universe_golden -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --release --test universe_golden -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 2,
+            "status": "pass",
+            "output": [
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-universe --test universe_golden -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-universe --test universe_golden -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 2,
+            "status": "pass",
+            "output": [
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "cargo test --offline -p cp-app --release --test universe transfer_repeat -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --test universe transfer_repeat -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "U23: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 9.77s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "occupied observer neighbourhood",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "observer.observer_max_level",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "observer.primary_lag_share_max",
+          "value": 0,
+          "threshold": "<= 0.01",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U24",
+      "name": "multi-body forecast",
+      "threshold": "desired resident ≤ 4,400; Primary in-frustum ≤ 1,120",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "cargo test --offline -p cp-app --release --lib u24_multi_body_forecast -- --test-threads=1 --nocapture",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --lib u24_multi_body_forecast -- --test-threads=1 --nocapture",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 59.33s"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "id": "U25",
+      "name": "beauty",
+      "threshold": "every judge averages ≥ 8.0, no criterion below 7.0; U1–U24 still pass after every fix",
+      "status": "fail",
+      "checks": [
+        {
+          "metric": "three independent reviews",
+          "value": null,
+          "threshold": "true",
+          "pass": null
+        },
+        {
+          "metric": "U1-U24 pass",
+          "value": false,
+          "threshold": "true",
+          "pass": false
+        }
+      ]
+    },
+    {
+      "id": "U26",
+      "name": "workspace",
+      "threshold": "green",
+      "status": "pass",
+      "checks": [
+        {
+          "metric": "check.ps1",
+          "value": {
+            "status": "pass",
+            "exit_code": 0,
+            "command": "check.ps1",
+            "output": [
+              "",
+              "   Doc-tests cp_universe",
+              "",
+              "running 0 tests",
+              "",
+              "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+              "",
+              "   Doc-tests cp_voxel",
+              "",
+              "running 1 test",
+              "test crates\\cp-voxel\\src\\lib.rs - (line 28) ... ok",
+              "",
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+              "",
+              "all doctests ran in 0.38s; merged doctests compilation took 0.32s",
+              "   Doc-tests cp_worldgen",
+              "",
+              "running 0 tests",
+              "",
+              "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+              "",
+              "check.ps1: all checks passed"
+            ]
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        }
+      ]
+    }
+  ],
+  "measurement_errors": {},
+  "e3_baseline_commit": "d4f65059",
+  "reused_existing_reports": true
+}

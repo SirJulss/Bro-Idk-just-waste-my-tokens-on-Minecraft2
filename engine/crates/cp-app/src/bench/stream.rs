@@ -48,7 +48,7 @@ use crate::scene::cube::{
 use crate::scene::generators::CubeGenerator;
 use crate::scene::stream_glue::upload_ranges;
 use crate::shot::SHOT_FORMAT;
-use crate::stage::{Engine, make_renderer, open_headless, renderer_config};
+use crate::stage::{Engine, make_legacy_renderer, open_headless, renderer_config};
 use crate::{Failure, write_file};
 
 /// The frame period of the paced benchmarks: 60 Hz.
@@ -261,7 +261,7 @@ impl CubeSession {
         let gpu = open_headless()?;
         let mut config = renderer_config(&gpu, SHOT_FORMAT);
         config.temporal_aa = options.temporal_aa;
-        let mut renderer = make_renderer(&gpu, &engine.assets, &config)?;
+        let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &config)?;
         if let Some(mode) = options.path {
             renderer
                 .set_draw_mode(mode)

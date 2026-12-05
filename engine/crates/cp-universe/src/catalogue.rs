@@ -29,9 +29,10 @@ use cp_core::hash::{Rng, hash_combine, hash_str};
 use cp_core::ids::SystemId;
 use cp_core::math::DVec3;
 
-/// Version of the generated catalogue; bumped whenever the stars of any cell change. Part of
-/// the cell seed.
-pub const CATALOGUE_VERSION: u32 = 1;
+/// Version of the observable catalogue. V2 includes luminous systems beyond 50 pc.
+pub const CATALOGUE_VERSION: u32 = 2;
+// The observable volume changed; each visitable system keeps its V1 identity.
+const CELL_GENERATOR_VERSION: u32 = 1;
 
 /// Bits of a catalogue cell in galaxy sectors per axis: a cell is 2¹⁶ sectors wide.
 pub const CELL_SECTOR_BITS: u32 = 16;
@@ -177,10 +178,19 @@ const GALAXY_HALF_THICKNESS: f64 = 2_500.0;
 /// (the galaxy model of the catalogue).
 #[must_use]
 pub fn star_density(offset: DVec3) -> f64 {
+    let parts = star_density_parts(offset);
+    parts.disc + parts.bulge
+}
+
+/// Number densities per cubic metre. Preserve v1's rounding of the sum.
+pub fn star_density_parts(offset: DVec3) -> crate::DensityParts {
     let pc = offset / PARSEC;
     let planar = (pc.x * pc.x + pc.z * pc.z).sqrt();
     if planar > GALAXY_RADIUS || pc.y.abs() > GALAXY_HALF_THICKNESS {
-        return 0.0;
+        return crate::DensityParts {
+            disc: 0.0,
+            bulge: 0.0,
+        };
     }
     let disc = LOCAL_DENSITY
         * det::exp((HOME_RADIUS - planar) / DISC_SCALE_LENGTH)
@@ -191,7 +201,22 @@ pub fn star_density(offset: DVec3) -> f64 {
     let arms = 1.0 + ARM_CONTRAST * det::cos(ARM_COUNT * (angle - winding));
     let radius = pc.length();
     let bulge = BULGE_DENSITY * det::exp(-radius / BULGE_SCALE);
-    (disc * arms + bulge) / (PARSEC * PARSEC * PARSEC)
+    let volume = PARSEC * PARSEC * PARSEC;
+    let combined = (disc * arms + bulge) / volume;
+    // The difference from the larger summand is exact (Sterbenz's lemma).
+    if disc * arms >= bulge {
+        let disc = disc * arms / volume;
+        crate::DensityParts {
+            disc,
+            bulge: combined - disc,
+        }
+    } else {
+        let bulge = bulge / volume;
+        crate::DensityParts {
+            disc: combined - bulge,
+            bulge,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -268,7 +293,7 @@ fn main_sequence(mass: f64) -> (f64, f64) {
 /// Temperature (K) and luminosity (solar units) of one star of today's population: a mass from
 /// the initial mass function, then a white dwarf if it has outlived its main-sequence lifetime,
 /// a red giant with [`GIANT_SHARE`], or a main-sequence star.
-fn sample_star(rng: &mut Rng) -> (f64, f64) {
+pub(crate) fn sample_star(rng: &mut Rng) -> (f64, f64) {
     let mass = sample_mass(rng);
     if mass > 1.0 && rng.f64() >= det::powf(mass, LIFETIME_EXPONENT) {
         let temperature = rng.range_f64(5_000.0, 25_000.0);
@@ -351,7 +376,7 @@ impl StarCatalogue {
     }
 
     fn cell_rng(&self, cell: [i64; 3]) -> Rng {
-        let mut hash = hash_combine(self.seed, u64::from(CATALOGUE_VERSION));
+        let mut hash = hash_combine(self.seed, u64::from(CELL_GENERATOR_VERSION));
         for axis in cell {
             hash = hash_combine(hash, axis as u64);
         }

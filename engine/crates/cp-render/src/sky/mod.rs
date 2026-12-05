@@ -1,0 +1,519 @@
+//! Post-TAA sky drawer (UNIVERSUM §§6.4–6.7). All flux inputs are integrated
+//! irradiance in lighting units. The drawer converts to radiance using the
+//! displayed camera's solid angle per output pixel.
+
+mod library;
+mod pipelines;
+mod solar;
+mod textures;
+#[cfg(test)]
+use crate as cp_render;
+#[cfg(test)]
+#[path = "../../tests/common/perf.rs"]
+pub(crate) mod perf;
+#[cfg(test)]
+mod volume_timing;
+
+use bytemuck::{Pod, Zeroable};
+use cp_core::{
+    det,
+    face::Face,
+    math::{DMat4, DQuat, DVec3},
+};
+use std::ops::Range;
+use wgpu::util::DeviceExt;
+
+use crate::{
+    RenderError, WgpuErrorKind,
+    bodies::CameraAir,
+    extension::{ExtrasContext, FrameExtras},
+    gpu::GpuContext,
+    scope::capture,
+};
+use pipelines::Pipelines;
+use textures::Bake;
+
+const MAX_POINTS: usize = 16;
+/// Magnitude-zero irradiance in the E2 SUN_TOP = 4 lighting scale (§2.5).
+pub const MAG_ZERO_FLUX: f32 = 8.054_897e-11; // 4 * 10^(-0.4 * 26.74)
+
+/// Catalogue position in galaxy axes relative to home, in parsecs. RGB is home
+/// irradiance before extinction, pre-exposure and aperture gain (24 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct StarVertex {
+    pub offset_pc: [f32; 3],
+    pub flux_rgb: [f32; 3],
+}
+
+/// Unit direction in render axes, reversed depth 0.1/d, pre-exposed and
+/// extinguished irradiance, and the complementary geometry fade in [0,1].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct SkyPoint {
+    pub direction: [f32; 3],
+    pub depth: f32,
+    pub flux_rgb: [f32; 3],
+    pub weight: f32,
+}
+
+/// Frame inputs for the displayed eye, map or telescope.
+#[derive(Clone, Debug)]
+pub struct SkyFrame {
+    pub galaxy_to_render: DQuat,
+    pub eye_from_home_pc: DVec3,
+    pub points: Vec<SkyPoint>,
+    /// Camera-relative centre in render axes and emitting half edge in metres.
+    pub sun_centre_m: [f32; 3],
+    pub sun_half_edge_m: f32,
+    /// Local-to-render unit quaternion (xyzw) at this frame's SimTime.
+    pub sun_rotation: [f32; 4],
+    /// Full incident flux before occultation, extinction and exposure.
+    pub sun_flux_rgb: [f32; 3],
+    /// Geometric visible fraction used only for the unresolved solar splat.
+    pub sun_visible: f32,
+    pub air: CameraAir,
+    pub exposure: f32,
+    pub aperture_gain: f32,
+    pub magnitude_limit: f32,
+    /// smoothstep(30 pc, 300 pc, map distance), zero in game.
+    pub volume_weight: f32,
+}
+
+/// Instance counts submitted to rasterisation (before clipping and per-star peak rejection).
+#[derive(Default, Debug)]
+pub struct SkyStats {
+    pub stars_drawn: u32,
+    pub points_drawn: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Uniforms {
+    render_to_clip: [[f32; 4]; 4],
+    clip_to_render: [[f32; 4]; 4],
+    galaxy_to_render: [[f32; 4]; 4],
+    eye_hi: [f32; 4],
+    eye_lo: [f32; 4],
+    viewport: [f32; 4],
+    stars: [f32; 4],
+    solar: solar::Solar,
+    air: CameraAir,
+    glow_scale: [f32; 4],
+    volume_scale: [f32; 4],
+    volume_centre_steps: [f32; 4],
+    points: [SkyPoint; MAX_POINTS + 1],
+}
+
+fn invalid(operation: &str, message: &str) -> RenderError {
+    RenderError::Wgpu {
+        operation: operation.into(),
+        kind: WgpuErrorKind::Validation,
+        message: message.into(),
+    }
+}
+
+fn peak(star: &StarVertex) -> f32 {
+    star.flux_rgb.into_iter().fold(0.0, det::max)
+}
+
+impl FrameExtras for (&mut SkyRenderer, &mut crate::map::MapOverlay) {
+    fn prepare(&mut self, g: &GpuContext, c: &ExtrasContext<'_>) -> Result<(), RenderError> {
+        self.0.prepare(g, c)?;
+        self.1.prepare(g, c)
+    }
+    fn record_sky(&mut self, p: &mut wgpu::RenderPass<'_>, c: &ExtrasContext<'_>) {
+        self.0.record_sky(p, c);
+    }
+    fn record_overlay_3d(&mut self, p: &mut wgpu::RenderPass<'_>, c: &ExtrasContext<'_>) {
+        self.1.record_overlay_3d(p, c);
+    }
+    fn pipeline_count(&self) -> usize {
+        self.0.pipeline_count() + self.1.pipeline_count()
+    }
+}
+
+/// Created once per device. The catalogue and bakes survive resize and view changes.
+pub struct SkyRenderer {
+    pipelines: Pipelines,
+    uniform: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    stars: wgpu::Buffer,
+    peaks: Vec<f32>,
+    star_bins: Vec<StarBin>,
+    visible_stars: Vec<Range<u32>>,
+    summed_star_flux: f64,
+    nearest_pc: f64,
+    diffuse_gain: f32,
+    glow: Bake,
+    volume: Bake,
+    frame: Option<SkyFrame>,
+    bindings: Vec<SkyBindings>,
+    active_binding: usize,
+    stats: SkyStats,
+    sun_point: bool,
+    resolved_sun: bool,
+    clamp_splats: bool,
+}
+
+struct SkyBindings {
+    resolved: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    group: wgpu::BindGroup,
+}
+
+struct StarBin {
+    stars: Range<usize>,
+    axis: DVec3,
+    half_angle: f64,
+}
+
+impl SkyRenderer {
+    /// Build all pipelines and black fallback bakes before the first frame.
+    pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
+        let pipelines = Pipelines::new(gpu)?;
+        let (uniform, stars, sampler) = capture(gpu, "sky buffers", |device| {
+            (
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("sky frame"),
+                    size: size_of::<Uniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("empty star catalogue"),
+                    size: size_of::<StarVertex>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                }),
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("sky linear clamp"),
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    ..Default::default()
+                }),
+            )
+        })?;
+        Ok(Self {
+            pipelines,
+            uniform,
+            stars,
+            sampler,
+            peaks: Vec::new(),
+            star_bins: Vec::new(),
+            visible_stars: Vec::new(),
+            summed_star_flux: 0.0,
+            nearest_pc: f64::INFINITY,
+            diffuse_gain: 1.0,
+            glow: Bake::upload(gpu, [1; 3], &[[0.0; 4]])?,
+            volume: Bake::upload(gpu, [1; 3], &[[0.0; 2]])?,
+            frame: None,
+            bindings: Vec::with_capacity(2),
+            active_binding: 0,
+            stats: SkyStats::default(),
+            sun_point: false,
+            resolved_sun: false,
+            clamp_splats: true,
+        })
+    }
+
+    /// Replace the static catalogue. Sort once so a magnitude-limited view submits
+    /// just the bright prefix; the GPU applies parallax and extinction per star.
+    pub fn set_stars(&mut self, gpu: &GpuContext, stars: &[StarVertex]) -> Result<(), RenderError> {
+        if size_of_val(stars) as u64 > gpu.caps.enabled_limits.max_buffer_size
+            || stars.len() > u32::MAX as usize
+        {
+            return Err(invalid("sky catalogue", "too many stars"));
+        }
+        let mut sorted = stars.to_vec();
+        let mut nearest = f64::INFINITY;
+        for star in &sorted {
+            let offset = DVec3::from_array(star.offset_pc.map(f64::from));
+            if !offset.is_finite()
+                || offset == DVec3::ZERO
+                || !star.flux_rgb.iter().all(|v| v.is_finite() && *v >= 0.0)
+            {
+                return Err(invalid(
+                    "sky catalogue",
+                    "invalid home-relative offset or flux",
+                ));
+            }
+            nearest = det::min(nearest, offset.length());
+        }
+        // A quadrant of a cube face bounds each group of home directions.
+        // Magnitude order within the group makes the visible prefix contiguous.
+        let quadrant = |star: &StarVertex| {
+            let d = DVec3::from_array(star.offset_pc.map(f64::from));
+            let face = Face::from_dominant_axis(d);
+            face.index() * 4
+                + usize::from(d[face.u_axis()] >= 0.) * 2
+                + usize::from(d[face.v_axis()] >= 0.)
+        };
+        sorted.sort_by_cached_key(|s| (quadrant(s), std::cmp::Reverse(peak(s).to_bits())));
+        let mut start = 0;
+        let mut bins = Vec::new();
+        for group in sorted.chunk_by(|a, b| quadrant(a) == quadrant(b)) {
+            let direction =
+                |star: &StarVertex| DVec3::from_array(star.offset_pc.map(f64::from)).normalize();
+            let axis = group.iter().map(direction).sum::<DVec3>().normalize();
+            let half_angle = group
+                .iter()
+                .map(|s| axis.angle_between(direction(s)))
+                .fold(0., det::max);
+            bins.push(StarBin {
+                stars: start..start + group.len(),
+                axis,
+                half_angle,
+            });
+            start += group.len();
+        }
+        if !sorted.is_empty() {
+            self.stars = capture(gpu, "upload sky catalogue", |device| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("sky catalogue"),
+                    contents: bytemuck::cast_slice(&sorted),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            })?;
+        }
+        self.peaks = sorted.iter().map(peak).collect();
+        self.star_bins = bins;
+        self.summed_star_flux = self.peaks.iter().map(|&v| f64::from(v)).sum();
+        self.nearest_pc = nearest;
+        Ok(())
+    }
+
+    /// Display gain for diffuse emission on the star map. Catalogue and solar flux
+    /// retain their physical scale. Ordinary viewing uses a gain of one.
+    pub fn set_diffuse_gain(&mut self, gain: f32) {
+        self.diffuse_gain = det::max(gain, 0.0);
+    }
+    /// Upload x-fast octahedral linear radiance, +Y at the centre, (X,Z) in the plane.
+    pub fn set_glow(
+        &mut self,
+        gpu: &GpuContext,
+        size: u32,
+        texels: &[[f32; 4]],
+    ) -> Result<(), RenderError> {
+        self.glow = Bake::upload(gpu, [size, size, 1], texels)?;
+        self.bindings.clear();
+        Ok(())
+    }
+    /// Upload x-fast emission and optical depth per pc. The volume spans the
+    /// catalogue's galactocentric box of ±(20, 2.5, 20) kpc.
+    pub fn set_galaxy_volume(
+        &mut self,
+        gpu: &GpuContext,
+        size: [u32; 3],
+        voxels: &[[f32; 2]],
+    ) -> Result<(), RenderError> {
+        self.volume = Bake::upload(gpu, size, voxels)?;
+        self.bindings.clear();
+        Ok(())
+    }
+    /// Set all CPU inputs for the next prepare. At most sixteen body points.
+    pub fn set_frame(&mut self, frame: &SkyFrame) {
+        self.frame = Some(frame.clone());
+    }
+    /// Counts for the most recent prepare, excluding the analytic sun.
+    pub fn stats(&self) -> &SkyStats {
+        &self.stats
+    }
+
+    fn bind(&self, gpu: &GpuContext, ctx: &ExtrasContext<'_>) -> wgpu::BindGroup {
+        use wgpu::{BindGroupEntry, BindingResource};
+        let view = |binding, texture| BindGroupEntry {
+            binding,
+            resource: BindingResource::TextureView(texture),
+        };
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky frame"),
+            layout: &self.pipelines.layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                view(1, ctx.resolved),
+                view(2, ctx.depth),
+                view(3, &self.glow.view),
+                view(4, &self.volume.view),
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+}
+
+impl FrameExtras for SkyRenderer {
+    fn prepare(&mut self, gpu: &GpuContext, ctx: &ExtrasContext<'_>) -> Result<(), RenderError> {
+        let Some(f) = &self.frame else {
+            return Ok(());
+        };
+        if f.points.len() > MAX_POINTS {
+            return Err(invalid("sky frame", "more than 16 body points"));
+        }
+        let mut u = Uniforms::zeroed();
+        u.render_to_clip = ctx.render_to_clip.as_mat4().to_cols_array_2d();
+        u.clip_to_render = ctx.render_to_clip.inverse().as_mat4().to_cols_array_2d();
+        u.galaxy_to_render = DMat4::from_quat(f.galaxy_to_render)
+            .as_mat4()
+            .to_cols_array_2d();
+        let hi = f.eye_from_home_pc.as_vec3();
+        u.eye_hi = hi.extend(0.0).to_array();
+        u.eye_lo = (f.eye_from_home_pc - hi.as_dvec3())
+            .as_vec3()
+            .extend(0.0)
+            .to_array();
+        let focal = 0.5 * ctx.size.1 as f32 * ctx.camera.projection(ctx.aspect).y_axis.y;
+        let min_flux = MAG_ZERO_FLUX * det::powf(10.0, -0.4 * f64::from(f.magnitude_limit)) as f32;
+        u.viewport = [ctx.size.0 as f32, ctx.size.1 as f32, focal, f.exposure];
+        u.stars = [
+            min_flux,
+            f.aperture_gain,
+            f.volume_weight,
+            f.points.len() as f32,
+        ];
+        u.air = f.air;
+        u.glow_scale = self.glow.scale;
+        for c in &mut u.glow_scale[..3] {
+            *c *= self.diffuse_gain;
+        }
+        u.volume_scale = self.volume.scale;
+        u.volume_scale[0] *= self.diffuse_gain;
+        // Catalogue v1 HOME_POSITION in sectors of 2^40 m, at the sector centre.
+        // Compose the box centre relative to this eye before narrowing to f32.
+        const PC_M: f64 = 149_597_870_700.0 * 648_000.0 / std::f64::consts::PI;
+        let home_pc = DVec3::new(230_000_000.5, 560_000.5, 32_768.5) * (1_099_511_627_776.0 / PC_M);
+        // Full-resolution 32-step fallback of UNIVERSUM §6.4.
+        let steps = 32.0;
+        u.volume_centre_steps = (-home_pc - f.eye_from_home_pc)
+            .as_vec3()
+            .extend(steps)
+            .to_array();
+        u.points[..f.points.len()].copy_from_slice(&f.points);
+        self.sun_point = solar::prepare(f, ctx.render_to_clip, &mut u);
+        self.resolved_sun = u.solar.params[0] != 0.;
+        // Triangle inequality bounds even the nearest catalogue star's brightening.
+        let ratio = det::max(0.0, 1.0 - f.eye_from_home_pc.length() / self.nearest_pc);
+        let home_cut = (f64::from(min_flux) * ratio * ratio) as f32;
+        self.visible_stars.clear();
+        self.stats.stars_drawn = 0;
+        if f.volume_weight < 1.0 {
+            let forward = f.galaxy_to_render.conjugate() * ctx.camera.orientation * DVec3::NEG_Z;
+            // Include the complete glare footprint and the maximum displacement
+            // by parallax. Beyond the nearest star, keep all directional bins.
+            let diagonal = det::hypot(
+                0.5 * f64::from(ctx.size.0) + 18.,
+                0.5 * f64::from(ctx.size.1) + 18.,
+            );
+            let parallax = f.eye_from_home_pc.length() / self.nearest_pc;
+            let view_angle = det::atan(diagonal / f64::from(focal));
+            for bin in &self.star_bins {
+                if parallax < 1.
+                    && bin.axis.angle_between(forward)
+                        > view_angle + det::asin(parallax) + bin.half_angle + 1e-5
+                {
+                    continue;
+                }
+                let count = self.peaks[bin.stars.clone()].partition_point(|p| *p >= home_cut);
+                if count > 0 {
+                    self.visible_stars
+                        .push(bin.stars.start as u32..(bin.stars.start + count) as u32);
+                    self.stats.stars_drawn += count as u32;
+                }
+            }
+        }
+        self.stats.points_drawn = f.points.len() as u32;
+        // Bound even the case where every splat hits one pixel. An additive
+        // binary16 store can round a positive increment up to twice its value.
+        // The extra margin covers subnormal stores and CPU/GPU arithmetic.
+        self.clamp_splats = true;
+        if !self.resolved_sun && !self.sun_point && f.volume_weight == 0.0 && ratio > 0. {
+            let focal = f64::from(focal);
+            let far_x = (0.5 * f64::from(ctx.size.0) + 18.) / focal;
+            let far_y = (0.5 * f64::from(ctx.size.1) + 18.) / focal;
+            let longest_ray = (1. + far_x * far_x + far_y * far_y).sqrt();
+            let inverse_sr = focal * focal * longest_ray * longest_ray * longest_ray;
+            let stars = self.summed_star_flux * f64::from(f.exposure) * f64::from(f.aperture_gain)
+                / (ratio * ratio);
+            let points: f64 = f
+                .points
+                .iter()
+                .map(|p| f64::from(p.flux_rgb.into_iter().fold(0., det::max)) * f64::from(p.weight))
+                .sum();
+            let panorama = u.glow_scale[..3].iter().copied().fold(0., det::max) * f.exposure;
+            let upper = f64::from(panorama) + 2. * inverse_sr * (stars + points);
+            self.clamp_splats = !(0.0..59000.0).contains(&upper);
+        }
+        gpu.queue
+            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        if let Some(index) = self
+            .bindings
+            .iter()
+            .position(|b| &b.resolved == ctx.resolved && &b.depth == ctx.depth)
+        {
+            self.active_binding = index;
+        } else {
+            let group = capture(gpu, "prepare sky bindings", |_| self.bind(gpu, ctx))?;
+            if self.bindings.len() == 2 {
+                self.bindings.swap_remove(1 - self.active_binding);
+            }
+            self.active_binding = self.bindings.len();
+            self.bindings.push(SkyBindings {
+                resolved: ctx.resolved.clone(),
+                depth: ctx.depth.clone(),
+                group,
+            });
+        }
+        Ok(())
+    }
+
+    fn record_sky(&mut self, pass: &mut wgpu::RenderPass<'_>, _ctx: &ExtrasContext<'_>) {
+        let Some(bindings) = self.bindings.get(self.active_binding) else {
+            return;
+        };
+        pass.set_pipeline(if self.resolved_sun {
+            &self.pipelines.background
+        } else if self.frame.as_ref().is_some_and(|f| f.volume_weight == 0.0) {
+            &self.pipelines.panorama
+        } else {
+            &self.pipelines.diffuse
+        });
+        pass.set_bind_group(0, &bindings.group, &[]);
+        pass.draw(0..3, 0..1);
+        // Per-source limits do not bound an additive overlap. A final MIN blend
+        // visits just the splat footprints, without a second full-screen write.
+        for (clamp, stars, points) in [
+            (false, &self.pipelines.stars, &self.pipelines.points),
+            (
+                true,
+                &self.pipelines.clamp_stars,
+                &self.pipelines.clamp_points,
+            ),
+        ] {
+            if clamp && !self.clamp_splats {
+                break;
+            }
+            if self.stats.stars_drawn > 0 {
+                pass.set_pipeline(stars);
+                pass.set_vertex_buffer(0, self.stars.slice(..));
+                for range in &self.visible_stars {
+                    pass.draw(0..4, range.clone());
+                }
+            }
+            if self.stats.points_drawn > 0 || self.sun_point {
+                pass.set_pipeline(points);
+                pass.draw(0..4, 0..self.stats.points_drawn);
+                if self.sun_point {
+                    pass.draw(0..4, MAX_POINTS as u32..MAX_POINTS as u32 + 1);
+                }
+            }
+        }
+    }
+    fn pipeline_count(&self) -> usize {
+        7
+    }
+}

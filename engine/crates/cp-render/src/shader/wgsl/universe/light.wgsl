@@ -1,0 +1,223 @@
+#include "universe/eclipse.wgsl"
+
+// Mirrors bodies.rs, UNIVERSUM §6.7. RGB in this module is before exposure.
+struct CameraAir { up_column: vec4<f32>, extinction_day: vec4<f32> }
+struct LightRecord {
+    centre_radius: vec4<f32>, rotation: vec4<f32>, sun_angle: vec4<f32>, solar_rgb: vec4<f32>,
+    shine_dir: vec4<f32>, shine_rgb: vec4<f32>, extinction_top: vec4<f32>, haze: vec4<f32>,
+    shadow: SelfShadow, occluders: vec4<u32>, reserved: array<vec4<u32>,5>,
+}
+struct UniverseData {
+    header: vec4<u32>, star: vec4<f32>, air: CameraAir, exposure_fill: vec4<f32>,
+    columns: array<vec4<f32>,4>, star_rotation: vec4f, reserved_header: array<vec4<u32>,6>,
+    lights: array<LightRecord,16>, occluders: array<OccluderRecord,8>,
+    reserved_tail: array<vec4<u32>,208>,
+}
+@group(0) @binding(5) var<uniform> universe: UniverseData;
+
+// H-F2 sets these per fragment on the far path. sky(direction,false) already
+// includes air(); clouds(direction,0) supplies straight RGB and coverage.
+// If frame colours carry P, undo it on both RGB inputs before calling.
+var<private> universe_scatter: vec3<f32>;
+var<private> universe_cloud: vec4<f32>;
+fn universe_set_foreground(scatter: vec3<f32>, cloud: vec4<f32>) {
+    universe_scatter = scatter;
+    universe_cloud = cloud;
+}
+
+// 0 legacy, 1 active, 2 tiled eclipse. Standalone probes (3) take the
+// light table directly and retain the independent per-pixel evaluation.
+override lighting_mode: u32 = 3u;
+override simple_surface: bool = false;
+var<private> eclipse_resolved: bool;
+var<private> pixel_eclipse: vec3f = vec3f(1);
+
+fn universe_exact_eclipse(slot: u32, p: vec3<f32>) -> vec3<f32> {
+    let list = universe.lights[slot].occluders;
+    if list.x == 0u {
+        return vec3f(1);
+    }
+    var boxes: array<OccluderRecord, 2>;
+    var glow = vec3f(0);
+    boxes[0] = universe.occluders[list.y];
+    let first = eclipse_candidate(universe.star, p, boxes[0]);
+    var second = false;
+    if first {
+        glow = boxes[0].glow.rgb;
+    }
+    if list.x == 2u {
+        boxes[1] = universe.occluders[list.z];
+        second = eclipse_candidate(universe.star, p, boxes[1]);
+        if second {
+            glow = max(glow, boxes[1].glow.rgb);
+        }
+    }
+    let v = eclipse_visibility(p, universe.star, universe.star_rotation, boxes, vec2<bool>(first, second));
+    return max(vec3f(v), 0.01 * glow);
+}
+
+fn universe_eclipse(slot: u32, p: vec3f) -> vec3f {
+    if lighting_mode < 2u { return vec3f(1); }
+    if lighting_mode == 2u { return pixel_eclipse; }
+    return universe_exact_eclipse(slot,p);
+}
+
+fn universe_air_mass(deg: f32) -> f32 {
+    let e = max(deg,-2.0);
+    return 1.0 / max(sin(radians(e)) + 0.50572*pow(e+6.07995,-1.6364),0.02);
+}
+fn universe_elevation(up: vec3<f32>, dir: vec3<f32>) -> f32 {
+    return asin(clamp(dot(up,dir),-1.0,1.0));
+}
+fn universe_column(altitude: f32, top: f32) -> f32 {
+    if top <= 0.0 { return 0.0; }
+    let t = 15.0 * clamp(altitude/top,0.0,1.0);
+    let i = u32(t);
+    let j = min(i+1u,15u);
+    return mix(universe.columns[i/4u][i%4u], universe.columns[j/4u][j%4u],fract(t));
+}
+
+// Ray interval within the shrunken reference cube, in body axes. Parallel
+// rays on or outside a slab have no interior chord on that axis.
+fn universe_slab(p: vec3<f32>, dir: vec3<f32>, r: f32, softness: f32) -> f32 {
+    if any((abs(dir)<vec3<f32>(1e-12)) & (abs(p)>=vec3<f32>(r))) { return 1.0; }
+    let inv = 1.0/select(dir,vec3<f32>(1e-12),abs(dir)<vec3<f32>(1e-12));
+    let a = (-vec3<f32>(r)-p)*inv;
+    let b = (vec3<f32>(r)-p)*inv;
+    let lo = min(a,b);
+    let hi = max(a,b);
+    let entry = max(0.0,max(lo.x,max(lo.y,lo.z)));
+    let exit = min(hi.x,min(hi.y,hi.z));
+    return 1.0-smoothstep(0.0,softness,max(exit-entry,0.0));
+}
+
+struct BodySurface { local: vec3<f32>, up: vec3<f32>, altitude: f32 }
+fn universe_surface(slot: u32, p: vec3<f32>) -> BodySurface {
+    let q = universe.lights[slot].rotation;
+    let cr = universe.lights[slot].centre_radius;
+    let local = body_unrotate(q,p-cr.xyz);
+    let value = body_level_gradient(local,cr.w,universe.lights[slot].shadow);
+    let up = body_rotate(q,value.xyz/max(length(value.xyz),1e-30));
+    return BodySurface(local, up, value.w-cr.w);
+}
+fn universe_self_shadow(slot: u32, local: vec3<f32>, dir: vec3<f32>) -> f32 {
+    let slab = universe.lights[slot].shadow.inner_slab;
+    return universe_slab(local,body_unrotate(universe.lights[slot].rotation,dir),
+                         universe.lights[slot].centre_radius.w-slab.y, slab.z);
+}
+
+var<private> near_fast: bool;
+var<private> near_altitude: f32;
+var<private> near_curve: vec4f;
+fn universe_clear_sun(position: vec3<f32>) -> vec3<f32> {
+    if simple_surface || near_fast {
+        let air = universe.lights[0].extinction_top;
+        var transmit = vec3f(1);
+        if air.w > 0. {
+            transmit = exp(-air.rgb * (near_curve.y * universe_column(near_altitude, air.w)));
+        }
+        return universe.lights[0].solar_rgb.rgb * transmit * near_curve.x;
+    }
+    let surface = universe_surface(0u,position);
+    let sun = universe.lights[0].sun_angle.xyz;
+    let e = degrees(universe_elevation(surface.up,sun));
+    if e <= -1.0 { return vec3<f32>(0); }
+    let air = universe.lights[0].extinction_top;
+    let column = universe_column(surface.altitude,air.w);
+    let transmit = exp(-air.rgb * (universe_air_mass(e)*column));
+    let dusk = 1.0-smoothstep(0.0,15.0,e);
+    let horizon = universe_self_shadow(0u,surface.local,sun);
+    return universe.lights[0].solar_rgb.rgb * transmit
+         * (smoothstep(-1.0,3.0,e)*(1.0+1.5*dusk)*horizon);
+}
+
+fn universe_sun(position: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let sun = universe_clear_sun(position);
+    if all(sun == vec3f(0)) { return sun; }
+    return sun * universe_eclipse(0u, position);
+}
+
+fn universe_extra(position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+    let source = universe.lights[0].shine_dir.xyz;
+    var irradiance = vec3<f32>(0);
+    if simple_surface || near_fast {
+        irradiance = universe.lights[0].shine_rgb.rgb * (max(dot(source,normal),0.) * near_curve.w);
+    } else if any(universe.lights[0].shine_rgb.rgb > vec3<f32>(0)) {
+        let s = universe_surface(0u,position);
+        let e = degrees(universe_elevation(s.up,source));
+        irradiance = universe.lights[0].shine_rgb.rgb * (max(dot(source,normal),0.0)
+                    * smoothstep(-1.0,3.0,e) * universe_self_shadow(0u,s.local,source));
+    }
+    if universe.header.w != 0u { irradiance += vec3<f32>(universe.exposure_fill.y); }
+    return albedo*irradiance/3.14159265359;
+}
+
+fn universe_ambient(position: vec3<f32>) -> f32 {
+    if simple_surface || near_fast { return near_curve.z; }
+    let up = universe_surface(0u,position).up;
+    let e = degrees(universe_elevation(up,universe.lights[0].sun_angle.xyz));
+    return min(smoothstep(-6.0,20.0,e)/max(universe.air.extinction_day.w,0.05),1.0);
+}
+
+fn universe_far_pixel(slot: u32, position: vec3<f32>, normal: vec3<f32>,
+                      albedo: vec3<f32>, emissive: vec3<f32>) -> vec4<f32> {
+    let s = universe_surface(slot,position);
+    let sun = universe.lights[slot].sun_angle;
+    let e = universe_elevation(s.up,sun.xyz);
+    let horizon = smoothstep(-sun.w,sun.w,e)*universe_self_shadow(slot,s.local,sun.xyz);
+    let direct = universe.lights[slot].solar_rgb.rgb * (max(dot(normal,sun.xyz),0.0)*horizon)
+               * universe_eclipse(slot,position);
+    let shine = universe.lights[slot].shine_rgb.rgb * max(dot(normal,universe.lights[slot].shine_dir.xyz),0.0);
+    var radiance = albedo*(direct+shine)/3.14159265359 + emissive;
+    let view = normalize(position);
+    let air = universe.lights[slot].extinction_top;
+    if air.w > 0.0 {
+        let haze = universe.lights[slot].haze;
+        let transmit = exp(-air.rgb*(haze.w/max(dot(s.up,-view),0.05)));
+        radiance = mix(haze.rgb*sqrt(max(dot(s.up,sun.xyz),0.0)),radiance,transmit);
+    }
+    let camera = universe.air;
+    if camera.up_column.w > 0.0 {
+        let elevation = degrees(universe_elevation(camera.up_column.xyz,view));
+        radiance *= exp(-camera.extinction_day.rgb*(universe_air_mass(elevation)*camera.up_column.w));
+    }
+    return vec4<f32>(mix(radiance+universe_scatter,universe_cloud.rgb,universe_cloud.a),0.0);
+}
+
+struct NearFace {
+    axis: vec4f, // outward body axis; w is zero for a grazing, inward light
+    curve: vec4f, // direct sun, air mass, ambient scale, planetshine horizon
+}
+
+// The fullscreen triangle prepares the daylight curves for the face looking
+// towards the camera. Shading still evaluates the column and eclipse at p.
+fn universe_near_face() -> NearFace {
+    let light = universe.lights[0];
+    let eye = body_unrotate(light.rotation, -light.centre_radius.xyz);
+    var axis = vec3f(sign(eye.x), 0, 0);
+    if abs(eye.y) > abs(eye.x) { axis = vec3f(0, sign(eye.y), 0); }
+    if abs(eye.z) > max(abs(eye.x), abs(eye.y)) { axis = vec3f(0, 0, sign(eye.z)); }
+    let up = body_rotate(light.rotation, axis);
+    let e = degrees(universe_elevation(up, light.sun_angle.xyz));
+    let shine = degrees(universe_elevation(up, light.shine_dir.xyz));
+    let usable = (e >= 0. || e <= -1.) && (shine >= 0. || shine <= -1.);
+    let day = smoothstep(-1., 3., e) * (1. + 1.5 * (1. - smoothstep(0., 15., e)));
+    let ambient = min(smoothstep(-6., 20., e) / max(universe.air.extinction_day.w, 0.05), 1.);
+    return NearFace(vec4f(axis, f32(usable)), vec4f(day, universe_air_mass(e), ambient, smoothstep(-1., 3., shine)));
+}
+
+fn universe_set_near_face(position: vec3f, face: NearFace) {
+    let light = universe.lights[0];
+    let local = body_unrotate(light.rotation, position - light.centre_radius.xyz);
+    let height = dot(local, face.axis.xyz);
+    let other = abs(local) * (1. - abs(face.axis.xyz));
+    let middle = max(other.x, max(other.y, other.z));
+    let altitude = height - light.centre_radius.w;
+    let shape = light.shadow.outer_shape;
+    // On the unrounded face above the shrunken slab, outward rays cannot hit
+    // this body. Edges, risers below the slab and inward grazing rays use §6.2.
+    near_fast = face.axis.w > 0. && height > middle && height - middle >= 1.25 * shape.x &&
+                altitude >= -min(shape.w, light.shadow.inner_slab.y) && altitude <= shape.y;
+    near_altitude = altitude;
+    near_curve = face.curve;
+}

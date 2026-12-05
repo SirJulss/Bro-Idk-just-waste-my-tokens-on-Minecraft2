@@ -818,7 +818,7 @@ pub struct GpuObject {
     pub local_to_render: [[f32; 4]; 4],
     /// Anchor voxel, grid-local.
     pub anchor: [i32; 3],
-    /// Zero; reserved for per-object flags (moving objects that write velocity).
+    /// Universe object flags (§6.7). Zero selects legacy rendering.
     pub flags: u32,
     /// Camera position in local space, metres.
     pub camera_local: [f32; 3],
@@ -829,6 +829,11 @@ pub struct GpuObject {
 }
 
 const _: () = assert!(size_of::<GpuObject>() == 224);
+
+/// Object coverage on the sixteen Bayer thresholds (§6.7). The E3 zero word is full.
+pub(crate) const fn object_fade_level(flags: u32) -> u8 {
+    16 - ((flags >> 8) & 31) as u8
+}
 
 /// The per-frame uniform of every voxel pass, WGSL `Frame`.
 ///
@@ -847,9 +852,9 @@ pub struct GpuFrame {
     /// rgb: sun illuminance colour; w: opacity of the cloud layer (1 by default,
     /// [`super::VoxelRenderer::set_space`]).
     pub sun_color: [f32; 4],
-    /// rgb: sky colour at the zenith.
+    /// rgb: sky colour at the zenith. w: current horizontal projection jitter in NDC.
     pub sky_zenith: [f32; 4],
-    /// rgb: sky colour at the horizon (also the fog colour).
+    /// rgb: sky colour at the horizon (also the fog colour). w: vertical jitter in NDC.
     pub sky_horizon: [f32; 4],
     /// rgb: colour of the ground hemisphere for ambient light.
     pub ground: [f32; 4],

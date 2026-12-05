@@ -6,6 +6,132 @@ use crate::fixtures;
 
 const FILE: &str = "systems/test.toml";
 
+#[test]
+fn u7_new_parameters_are_typed_and_located() {
+    for (after, key, value, item) in [
+        ("[system]", "distance_scale", "0", "system"),
+        ("[system]", "galactic_tilt_deg", "nan", "system"),
+        ("[system]", "galactic_node_deg", "inf", "system"),
+        ("kind = \"star\"", "temperature_k", "499", "body `test:sun`"),
+        (
+            "kind = \"star\"",
+            "luminosity_solar",
+            "nan",
+            "body `test:sun`",
+        ),
+        ("kind = \"planet\"", "albedo", "1.01", "body `test:home`"),
+        (
+            "kind = \"planet\"",
+            "tint",
+            "\"#12é456\"",
+            "body `test:home`",
+        ),
+        ("kind = \"moon\"", "atmosphere", "{}", "body `test:moon`"),
+        (
+            "kind = \"star\"",
+            "generator_params",
+            "{}",
+            "body `test:sun`",
+        ),
+    ] {
+        let marker = format!("{key} = {value}");
+        let text = edited(after, &format!("{after}\n{marker}"));
+        assert_failure(&text, &marker, item, key, "");
+    }
+    for (key, value) in [
+        ("surface_density_kg_m3", "0"),
+        ("scale_height_m", "-1"),
+        ("taper_m", "9000"),
+        ("extinction", "[1,2]"),
+        ("rayleigh_per_m", "[1,0,1]"),
+        ("mie_per_m", "-1"),
+        ("mie_g", "nan"),
+        ("absorption_per_m", "[1,2,inf]"),
+        ("tint", "true"),
+        ("unknown", "1"),
+    ] {
+        let marker = format!("{key} = {value}");
+        let text = edited(
+            "[body.orbit]",
+            &format!("[body.atmosphere]\n{marker}\n[body.orbit]"),
+        );
+        assert_failure(
+            &text,
+            &marker,
+            "body `test:home`",
+            &format!("atmosphere.{key}"),
+            "",
+        );
+    }
+    let text = edited(
+        "atmosphere_height_m = 8000.0",
+        "atmosphere_height_m = 30000.0",
+    );
+    assert_failure(
+        &text,
+        "atmosphere_height_m",
+        "body `test:home`",
+        "atmosphere_height_m",
+        "Kepler",
+    );
+    // Periapsis 52 km fits the former (sqrt(3)R + top) bounds, but intersects
+    // the conservative sqrt(3)(R + top) parent + moon bounds.
+    let text = edited("120_000.0", "53061.22448979592");
+    assert_failure(
+        &text,
+        "53061.22448979592",
+        "body `test:moon`",
+        "orbit.semi_major_axis_m",
+        "too close",
+    );
+}
+
+#[test]
+fn u7_opaque_nested_generator_parameters_and_hash() {
+    let input = |params: &str| {
+        edited(
+            "[body.orbit]",
+            &format!("[body.generator_params]\n{params}\n[body.orbit]"),
+        )
+    };
+    let a = parse(&input("tree = false\nconfig = [{ b = 2, a = 'x' }, -0.0]")).unwrap();
+    let b = parse(&input("config = [{ a = 'x', b = 2 }, -0.0]\ntree = false")).unwrap();
+    let c = parse(&input("config = [{ a = 'x', b = 2 }, 0.0]\ntree = false")).unwrap();
+    let params = |s: &SystemDef| s.details(BodyId(1)).generator_params.clone();
+    assert_eq!(params(&a).hash(), params(&b).hash());
+    assert_ne!(params(&a).hash(), params(&c).hash());
+    assert_eq!(params(&a).get("tree"), Some(&ParamValue::Boolean(false)));
+    assert_eq!(
+        params(&a).iter().map(|(k, _)| k).collect::<Vec<_>>(),
+        ["config", "tree"]
+    );
+}
+
+#[test]
+fn u7_stores_e5_optics_and_rejects_the_kepler_boundary_itself() {
+    let atmosphere = "[body.atmosphere]\nrayleigh_per_m = [1e-6, 2e-6, 3e-6]\nmie_per_m = 4e-6\nmie_g = 0.8\nabsorption_per_m = [2e-5, 1e-5, 3e-5]\ntint = [0.6, 0.8, 1.0]\n[body.orbit]";
+    let sys = parse(&edited("[body.orbit]", atmosphere)).unwrap();
+    let id = BodyId(1);
+    let air = sys.atmosphere(id).unwrap().def();
+    assert_eq!(air.rayleigh, Some([1e-6, 2e-6, 3e-6]));
+    assert_eq!(air.mie, Some(4e-6));
+    assert_eq!(air.mie_g, Some(0.8));
+    assert_eq!(air.absorption, Some([2e-5, 1e-5, 3e-5]));
+    assert_eq!(air.tint, Some([0.6, 0.8, 1.0]));
+    let boundary = sys.kepler_radius(id) - sys.body(id).reference_radius();
+    let text = edited(
+        "atmosphere_height_m = 8000.0",
+        &format!("atmosphere_height_m = {boundary}"),
+    );
+    assert_failure(
+        &text,
+        "atmosphere_height_m",
+        "body `test:home`",
+        "atmosphere_height_m",
+        "Kepler",
+    );
+}
+
 fn parse(text: &str) -> Result<SystemDef, UniverseError> {
     SystemDef::from_toml(text, Path::new(FILE))
 }
