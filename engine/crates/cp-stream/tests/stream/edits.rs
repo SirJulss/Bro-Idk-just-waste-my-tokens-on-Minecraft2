@@ -350,6 +350,7 @@ fn a_failed_build_in_a_group_is_retried() {
 
 #[test]
 fn edit_groups_keep_the_resident_cap() {
+    const CAVES: usize = 48;
     // Caves dug into opaque leaves inside the core (walls only, not held) make each of them
     // meshed and turn on the walls of its walls-only neighbours: one receipt inserts many
     // chunks at once. A group whose inserts would carry the resident count over its hard cap
@@ -357,10 +358,12 @@ fn edit_groups_keep_the_resident_cap() {
     let spec = WorldSpec::small();
     let config = cp_stream::StreamConfig {
         max_resident: 150,
-        ..crate::mock::test_config(StreamMode::Settle)
+        // A fixed result order gives the dig the same starting cut under load.
+        ..crate::mock::test_config(StreamMode::DETERMINISTIC)
     };
     let mut h = Harness::new(config, &[(GRID, spec)], Setup::default());
-    let eye = spec.above(100.0, 50.0, 3.0);
+    // At this camera the settled cut has 48 diggable leaves and their group needs merges.
+    let eye = spec.above(-600.0, -400.0, 3.0);
     h.camera(eye, DVec3::new(1.0, 0.0, -0.6), DVec3::ZERO);
     h.settle(3000);
     h.streamer.set_mode(StreamMode::Realtime);
@@ -380,11 +383,11 @@ fn edit_groups_keep_the_resident_cap() {
         let centre = (b.min + b.max) / 2;
         caves.extend(edits(centre, IVec3::splat(cell), BlockStateId::AIR));
         dug += 1;
-        if dug == 48 {
+        if dug == CAVES {
             break;
         }
     }
-    assert!(dug >= 20, "{dug} opaque leaves to dig into");
+    assert_eq!(dug, CAVES, "{dug} opaque leaves to dig into");
     h.edit(GRID, &caves);
     let before = h.streamer.stats().groups_applied;
     let mut applied = None;
