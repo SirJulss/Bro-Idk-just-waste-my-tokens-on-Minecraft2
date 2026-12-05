@@ -1070,8 +1070,10 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
   `star_gain` 1 (A: physical). Daylight hides stars by contrast (≈ 7e-5 per pixel against a sky of
   ≈ 0.5, D); there is no hashed star field (`src/client/render/shaders/sky.wgsl:194-209` is
   rejected: it shimmers).
-- **Points.** ≤ 16 from the CPU: direction, depth, `flux_rgb = lambert_cube_flux(BodyAlbedo) · tint ·
-  sun colour · sun_visible · T_cam(dir)`, pre-exposed, with the hand-over weight.
+- **Points.** ≤ 16 from the CPU: direction, depth, `flux_rgb = lambert_cube_flux(BodyAlbedo) ·
+  sun colour · sun_visible · T_cam(dir)`, pre-exposed, with the hand-over weight. Before the roots
+  exist, `BodyAlbedo` is the system file's `albedo · tint` on every face; afterwards it is the measured
+  albedo of §5.5, which already carries the ground-map tint, so no second tint factor applies (L28).
 - **Sonne (L11).** Intersect the unjittered ray with the spinning cube in its local frame. The
   first face hit supplies its normal and face coordinates `u,v ∈ [−1,1]` (§2.3 of ARCHITEKTUR).
   Use the projected faces for one-pixel analytic edge coverage, including pixels on shared edges.
@@ -2076,3 +2078,5 @@ back to back.
 - **U14:** the umbra criterion is sampled while Kiesel's centre lies in the umbra.
 
 **L27 – U19's depth (the lead, 2026-12-05).** L20's "observed depth" is each pixel's scene depth: the depth buffer where geometry wrote it; otherwise the known distance of the drawn element (map lines, markers and labels, the sun, catalogue stars). An atmosphere's limb glow takes the depth of the nearest body geometry within 24 px. Content of unknown depth counts at infinity. `acceptance.json` reports three U19 values: the raw RGB change, the residual with the depth buffer only, and the gated residual with scene depth. Only the last is gated, with L20's unchanged numbers. At the earlier instant (2,975 s) Kiesel's centre still received 0.973 % of the direct sunlight, so that sample measured the entry, not the umbra.
+
+**L28 – the system file's tint once the roots exist (the lead, 2026-12-05).** D19 makes the measured per-face albedo (`BodyAlbedo`: the root meshes' material colour times their ground-map tint) the colour and flux of points and of the hand-over; the system file's `albedo` and `tint` serve only until the roots exist. §6.4's point flux is therefore `lambert_cube_flux(BodyAlbedo)` without a second `tint` factor, and before the roots exist `BodyAlbedo` is `albedo · tint` on every face. U15's reference flux and the far-body representation of L17 use the same `BodyAlbedo`, so resolved terrain, the prefiltered far body and the point share one flux (§6.6, I10). Reason: the bodies package measured Thalassa 1.53 to 1.65 times brighter than its reference flux between 32 and 10 px, because the point and the reference carried the system tint (luminance 0.47) a second time while the terrain light did not. Thresholds unchanged.
