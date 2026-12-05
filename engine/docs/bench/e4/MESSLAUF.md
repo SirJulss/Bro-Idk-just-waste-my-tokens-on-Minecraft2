@@ -36,6 +36,66 @@ Der Reparaturstand vom 1./2.12. war ein ungeprüfter Zwischenstand. Dieser Absch
 6. HDR-Klemmung im Universumspfad prüfen (Hinweis aus dem Review, nicht nachgemessen).
 7. Die übrigen veralteten Berichte (siehe oben) in einem vollständigen Lauf neu messen, dann `acceptance.json` neu schreiben.
 
+## Paket Gelände · U17, U18, L19 und L22 (5.12.)
+
+Stand `6eaa4dc8` plus Arbeitskopie des Gelände-Pakets, Release, Vulkan, GTX 1080, Cache `target/cache`. Auf der Maschine liefen gleichzeitig drei weitere Builds; Zeiten sind deshalb vorläufig. Die Einzelberichte liegen unter `target/terrain/` und sind nicht eingecheckt. Die Berichte unter `docs/bench/e4/` sind unverändert und für U17/U18 damit veraltet. **U17 (Kiesel) und U18 bleiben rot.**
+
+### L19 · Messung
+
+`--check` meldet weiter die Rohzahl `checks.enclosed_pixels` und dazu `crack_pixels`, `aperture_pixels`, `crack_pixels_in_shown_data`, `crack_pixels_lod_only` und bis zu 240 `crack_samples` (Pixel, Körper, Entfernung, Level-0-Zelle, gezeichneter Chunk). Für jedes eingeschlossene Pixel, das nicht durch Cutout-Geometrie führt, wird der Strahl dieses Pixels mit der Halton-Verschiebung des geprüften Frames gegen die Level-0-Belegung aller gezeichneten Körper verfolgt (`measure/holes.rs`: Octree-Abstieg mit `subtree_empty`, in Level-0-Chunks `VoxelSnapshot::raycast`). Trifft der Strahl, ist das Pixel ein Riss, sonst eine Öffnung. Ein Pixel, das in einem der bis zu 16 Schwellenbilder trifft, zählt als Riss. Das Vorzeichen der Verschiebung ist an nahen Silhouetten gegengeprüft: In 14 Bildern stimmen an nahen Oberkanten mit `+y` 3.501 bzw. 3.427 Pixelurteile mit dem Tiefenbild überein (x-Vorzeichen `+` bzw. `−`), mit `−y` 3.048 bzw. 3.076.
+
+Zusätzlich, nicht bewertet: Derselbe Strahl wird gegen die Voxeldaten genau der Chunks verfolgt, die das Schwellenbild zeigt, auf deren eigener Stufe (`crack_pixels_in_shown_data`). Das Absenken zu hoher Meere im Vertex-Shader (`gbuffer.wgsl:353-392`) ist nachgebildet. Ein Treffer dort hieße: Die gezeichnete Stufe enthält die Geometrie, das Bild aber nicht (Naht, Residenz, Culling, Tiefe). Kein Treffer heißt: Level 0 und die gezeichnete Stufe unterscheiden sich.
+
+| Route (`--check`) | Tiefenbilder | eingeschlossen (roh) | Risse (L19, bewertet) | Öffnungen | davon in gezeichneten Daten | nur LOD-Unterschied | magenta |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `kiesel` | 176 | 33 | 28 | 5 | 0 | 28 | 0 |
+| `thalassa` | 232 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `transfer` | 410 | 96 | 75 | 21 | 0 | 75 | 0 |
+
+Vier Kiesel- und drei Transferläufe lieferten dieselben Zahlen für eingeschlossene Pixel, Risse und Öffnungen. Die Spalte „davon in gezeichneten Daten“ stammt aus dem Endstand von `holes.rs`; frühere Fassungen dieser Zusatzprüfung meldeten 4 (Kiesel) bzw. 5 (Transfer). Diese Treffer lagen in Meeren der Stufe 5, die der Shader auf den Meeresspiegel absenkt, bzw. in einem Kindchunk einer laufenden Teilung, den das betreffende Schwellenbild nicht zeigt. Zwei Läufe desselben Endstands sind im Abschnitt `checks` byte-gleich. Die frühere Handauswertung (24/9 und 68/28) rechnete ohne Halton-Verschiebung. `evaluate.rs:158` bewertet weiterhin `checks.enclosed_pixels`; die Datei gehört nicht zu diesem Paket. Für L19 muss dort `checks.crack_pixels` bewertet und `checks.enclosed_pixels` nur berichtet werden.
+
+### Ursache der Risse
+
+Kein Riss ist eine Naht, ein fehlender Chunk, ein Culling- oder Tiefenfehler: In allen 91 aufgezeichneten Fällen ist der Chunk über der getroffenen Zelle resident und nicht verborgen (fünf davon, Transfer bei t = 172,5 s, sind Kinder einer laufenden Teilung, die die Schwelle ihres Bildes dem Elternchunk überlassen), die Invariantenprüfung besteht in jedem Frame, und bei allen 103 Rissen bleibt der Strahl in den Voxeldaten der gezeichneten Stufe frei. Gegenprobe der Verifikation (5.12.): Derselbe Test findet auf gezeichneter Geometrie die Fläche, auf `kiesel` bei 2.764 von 2.764 Stichproben, auf `transfer` bei 8.318 von 8.319, jeweils innerhalb von max(64 m, 5 %) der Entfernung aus dem Tiefenbild. Die Risse sind Unterschiede zwischen Level 0 und der groben Stufe an einer Horizont- oder Randlinie.
+
+- **Kieselflug:** alle 28 Risse in den ersten 15 s über Heimat (t = 5,5–14,5 s, Kamera 6–950 m über Grund), 27 auf Stufe 6 in 16,1–25,5 km, einer auf Stufe 5 in 7,6 km. 24 der 28 Level-0-Treffer liegen 0–21 m über dem Meeresspiegel (Gitterhöhe 21.844–21.866, Meeresspiegel 21.845). Der Generator füllt eine grobe Zelle nach ihrem Mittelpunkt; das Meer der Stufe 6 steht deshalb 21 m zu tief (Kommentar in `gbuffer.wgsl:353-368`: +3, −5, +11, −21, +43 m auf den Stufen 3 bis 7; der Shader senkt nur die zu hohen Stufen ab und nennt den Rest eine offene Grenze). Flaches Land bis 11 m über dem Meer bleibt auf Stufe 6 aus demselben Grund leer, höheres dann, wenn es schmaler ist als der Abstand der 64-m-Spalten. 21 m sind in 20 km Entfernung 1 px. Ein flacher Strahl, der auf Level 0 das Meer oder die flache Küste trifft, läuft über die zu tiefe Fläche der Stufe 6 hinweg bis über die Würfelkante und zeigt Himmel. Wo Inseln oder die Küste dieses Pixel seitlich und oben schließen, zählt es als eingeschlossen.
+- **Transfer:** 33 der 63 aufgezeichneten Risse (t = 116–187,5 s) liegen auf Kiesel in 6,9–10,1 km (Stufen 4 und 5), 30 auf Heimat in 102,8–139,3 km (Stufen 8 und 9). Auf Kiesel liegen 30 der 33 Level-0-Treffer 4–9 m über der Bezugsfläche (Gitterhöhe 2.754–2.759 bei Halbkante 2.750); die Zelle der Stufe 4 reicht von 2.752 bis 2.768 und bleibt leer, weil ihr Mittelpunkt 2.760 über dem Gelände liegt. Die Ebene steht also bis zu 8 m zu tief, in 7,5 km Entfernung 1 px.
+- Die Abweichung liegt innerhalb der Vertragsgrenze von E3 (eine grobe Zelle, `tau_px` 6). Sie stammt aus `cp-worldgen/src/cube/source.rs` und gilt ebenso für E3 (A1 hat dort auf der Referenz 243–359 eingeschlossene Pixel).
+
+**Nicht behoben.** Die Ursache liegt im Generator (cp-worldgen, mit E3 geteilt, nicht in diesem Paket). Eine Korrektur dort ändert E2/E3-Bilder und damit U11. Gegenprobe mit Einstellungen des Streamers (Kieselflug, nur für die Messung, wieder entfernt):
+
+| Einstellung | eingeschlossen | Risse | Öffnungen | resident max. | im Frustum max. | `budget_limited` |
+|---|---:|---:|---:|---:|---:|---:|
+| Ausgangsstand (Skyline-Radius 20 km, Gain 1,5) | 33 | 28 | 5 | 2.793 | 674 | 0 |
+| Skyline-Radius 64 km | 41 | 34 | 7 | 2.793 | 675 | 0 |
+| Radius 64 km, Skyline-Gain 3 | 22 | 19 | 3 | 4.382 | 944 | 0,42 % |
+| Radius 64 km, Skyline-Gain 6 | 24 | 20 | 4 | 4.404 | 625 | 0,48 % |
+
+Feinere Stufen an der Horizontlinie verkleinern die Zahl, erreichen aber nicht null und kosten bis zu 58 % mehr residente Chunks. cp-stream ist unverändert.
+
+### L22 · Teleskopschnitt
+
+Ursache: Das Teleskop rendert im Bezugssystem des Ziels. Der Renderer prüfte dort die 50-m-Grenze, in Thalassas rotierendem System wandert das ruhende Stativ aber 109 m je Frame. Änderung in `frame.rs:93-111` und `frame.rs:807-827`: Im Teleskopmodus misst `optic_travel` die Verschiebung des optischen Zentrums im Beobachtersystem (dem System des Auges). Liegt sie über der Grenze `max(50 m, 0,1 · Höhe)`, wird die Historie zurückgesetzt und der Schnitt als unangekündigt gezählt. Die Entfernungsprüfung des Renderers ist im Teleskopmodus abgeschaltet (`set_taa_cut_distance(f64::MAX)`); Winkel- und Objektivprüfung sowie die Reprojektion mit der tatsächlichen vorherigen Ansicht bleiben. Der Renderer (cp-render) ist unverändert. Test: `telescope_cut_measures_the_tripod_in_its_observer_frame`.
+
+| Lauf `telescope` (Echtzeit, 4.501 Frames) | unangekündigte Schnitte | angekündigte | Frame P50 / P99 / Max (ms) | GPU P50 / P99 (ms) |
+|---|---:|---:|---|---|
+| alt 1 | 1.199 | 5 | 2,31 / 91,13 / 205,48 | 2,07 / 4,81 |
+| neu 1 | 0 | 5 | 2,04 / 8,65 / 70,90 | 2,00 / 5,15 |
+| neu 2 | 0 | 5 | 2,25 / 22,52 / 103,30 | 2,09 / 8,26 |
+| alt 2 | 1.199 | 5 | 2,72 / 7,89 / 45,15 | 2,68 / 7,41 |
+
+Die vier Läufe liefen nacheinander in der Reihenfolge alt, neu, neu, alt als getrennte Prozesse desselben Programms (der alte Weg über einen Schalter, der wieder entfernt ist). Die Ausreißer am P99 und Maximum liegen auf der CPU-Seite, treten in beiden Varianten auf und stammen von der Fremdlast; sie sagen nichts über die Änderung. Der eingecheckte Bericht vom 1.12. hatte auf ruhigerer Maschine 2,35 / 6,41 / 12,15 ms. Bindende Zeiten kommen aus der Abnahme. Auf `kiesel`, `thalassa` und `transfer` gibt es weiterhin 0 unangekündigte Schnitte.
+
+### Prüfungen
+
+`check.ps1`: Exitcode 0, 1.617 Tests bestanden, 23 ignoriert (Protokoll `target/check-final.log`). `cargo test -p cp-app` auf Vulkan: Exitcode 0, 198 bestanden. Auf DX12: 197 bestanden, einer schlägt fehl (`bench::acceptance::tests::hiz_route_replays_cull_with_a_continuous_history`: „draw mode a is not supported on this device“). Das ist ein E3-Test in einer unveränderten Datei; auf dem Ausgangsstand wurde er hier nicht gegengeprüft. cp-render ist unverändert, seine GPU-Tests liefen nur innerhalb von `check.ps1` (Vulkan).
+
+### Offen
+
+1. U17 (Kiesel: 28 Risse) und U18 (75 Risse) sind rot. Nötig ist eine Entscheidung des Leads: entweder der Generator setzt Meer und Gelände grober Stufen nie unter Level 0 (cp-worldgen, ändert E3-Bilder), oder L19 bewertet Treffer in den Daten der gezeichneten Stufe (dann 0 auf allen drei Routen, die Level-0-Zahl bliebe als Bericht).
+2. `measure/acceptance/evaluate.rs:158` auf `checks.crack_pixels` umstellen (siehe oben).
+3. `e4-kiesel-check`, `e4-thalassa-check`, `e4-transfer-check`, `e4-telescope` und `probe-holes` im vollständigen Lauf neu schreiben.
+
 ## Reparaturrunde · Bild- und Messkontrollen
 
 | Prüfpunkt | Ursache und Änderung | Kontrollmessung |

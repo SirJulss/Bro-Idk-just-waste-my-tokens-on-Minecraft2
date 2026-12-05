@@ -57,6 +57,10 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
     let mut magenta = 0u64;
     let mut enclosed = 0u64;
     let mut cutout = 0u64;
+    let mut cracks = 0u64;
+    let mut apertures = 0u64;
+    let mut cracks_shown = 0u64;
+    let mut crack_samples = Vec::new();
     let mut invalid = 0u32;
     let mut first_error = None;
     let start = Instant::now();
@@ -79,10 +83,22 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             first_error.get_or_insert_with(|| e.to_string());
         }
         if inspect {
-            let union = super::holes::inspect(&mut s, &sample, &r)?;
-            enclosed += union.enclosed() as u64;
-            magenta += union.magenta() as u64;
-            cutout += union.cutout() as u64;
+            let found = super::holes::inspect(&mut s, &terrain, &sample, &r)?;
+            enclosed += found.union.enclosed() as u64;
+            magenta += found.union.magenta() as u64;
+            cutout += found.union.cutout() as u64;
+            cracks += found.cracks as u64;
+            apertures += found.apertures as u64;
+            cracks_shown += found.in_shown_data as u64;
+            // At most 240 samples in the report.
+            let room = 240usize.saturating_sub(crack_samples.len());
+            crack_samples.extend(
+                found
+                    .samples
+                    .into_iter()
+                    .take(room)
+                    .map(|sample| sample.with("frame", i).with("t", t)),
+            );
             checked += 1;
         }
         let sys = s.scene.system();
@@ -173,6 +189,13 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             .with("magenta_pixels", magenta)
             .with("enclosed_pixels", enclosed)
             .with("enclosed_cutout_pixels", cutout)
+            // L19: the raw count above stays; a crack is an enclosed pixel whose ray meets
+            // occupied level-0 voxels of a drawn body, an aperture one whose ray is free.
+            .with("crack_pixels", cracks)
+            .with("aperture_pixels", apertures)
+            .with("crack_pixels_in_shown_data", cracks_shown)
+            .with("crack_pixels_lod_only", cracks - cracks_shown)
+            .with("crack_samples", std::mem::take(&mut crack_samples))
             .with("stream_invariant_failures", run.stats.invariant_failures)
             .with("walk_mismatches", run.stats.walk_mismatches)
     });

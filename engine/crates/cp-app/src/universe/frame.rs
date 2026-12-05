@@ -89,6 +89,25 @@ pub struct UniverseScene {
     star_info: Option<String>,
     previous_levels: Vec<u8>,
     event: Cell<Option<(Tick, f64, f64)>>,
+    /// The telescope's optical centre at the last frame, in its observer frame (L22).
+    optic: Option<(RefFrame, DVec3)>,
+}
+/// How far (m) the optical centre moved in its observer frame since `previous` (L22). A
+/// tripod at rest on a body does not move there, however fast the target's frame turns.
+fn optic_travel(
+    sys: &SystemDef,
+    f: &[BodyFrame],
+    previous: (RefFrame, DVec3),
+    eye: &UniverseCamera,
+) -> f64 {
+    let was = UniverseCamera {
+        frame: previous.0,
+        position: previous.1,
+        ..*eye
+    };
+    was.in_frame(eye.frame, sys, f)
+        .position
+        .distance(eye.position)
 }
 /// Streaming settings shared by the live scene and its selection forecast.
 pub(super) fn stream_config(mode: StreamMode) -> StreamConfig {
@@ -159,6 +178,7 @@ impl UniverseScene {
             star_info: None,
             previous_levels: Vec::new(),
             event: Cell::new(None),
+            optic: None,
         })
     }
     pub fn system(&self) -> &SystemDef {
@@ -169,6 +189,10 @@ impl UniverseScene {
     }
     pub(super) fn reset_refine_samples(&mut self) {
         self.world.stream.reset_refine_samples();
+    }
+    /// The frame clock (ms) of the last streamed frame, which times the fades.
+    pub(super) fn clock_ms(&self) -> u32 {
+        self.clock_ms
     }
     pub fn stats(&self) -> &UniverseStats {
         &self.stats
@@ -780,11 +804,25 @@ impl UniverseScene {
                     .altitude(f[b.index()].point_to_body(rf.point_to_parent(c.position)))
             },
         );
-        r.set_taa_cut_distance(match &self.mode {
+        let limit = match &self.mode {
             ViewMode::Map(m) => (0.2 * m.distance_m).max(50.0),
             _ => (0.1 * altitude).max(50.0),
-        });
-        if self.cut {
+        };
+        // L22: the telescope renders in its target's frame, where a tripod at rest travels
+        // with the frame's rotation. Its translation cut tests the optical centre in the
+        // observer frame; the renderer keeps the angle and lens tests and reprojects with
+        // the actual previous view. A real jump still cuts, undeclared.
+        let optic = matches!(self.mode, ViewMode::Telescope(_))
+            .then_some((self.eye.frame, self.eye.position));
+        let jumped = match (optic, self.optic) {
+            (Some(_), Some(previous)) => {
+                optic_travel(self.system(), &f, previous, &self.eye) > limit
+            }
+            _ => false,
+        };
+        self.optic = optic;
+        r.set_taa_cut_distance(if optic.is_some() { f64::MAX } else { limit });
+        if self.cut || jumped {
             r.reset_temporal_history()
         }
         let cut = r.is_taa_cut(&c.render(), size);
@@ -981,6 +1019,30 @@ impl UniverseScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telescope_cut_measures_the_tripod_in_its_observer_frame() {
+        let (s, h) = crate::universe::tests::home();
+        let planet = s.find("cubeplanet:thalassa").unwrap();
+        let ground = DVec3::X * (s.body(h).reference_radius() + 1.7);
+        let tripod = route::camera(RefFrame::Body(h), ground, DVec3::X, DVec3::Y);
+        let before = s.frames_at(SimTime::at(Tick(600)));
+        let after = s.frames_at(SimTime::at(Tick(601)));
+        // In Thalassa's rotating frame the resting tripod moves far more than 50 m a frame.
+        let in_target = |f: &[BodyFrame]| tripod.in_frame(RefFrame::Body(planet), &s, f).position;
+        assert!(in_target(&before).distance(in_target(&after)) > 50.0);
+        // In its observer frame it does not move; a step of 60 m does.
+        let rest = (tripod.frame, tripod.position);
+        assert_eq!(optic_travel(&s, &after, rest, &tripod), 0.0);
+        let stepped = UniverseCamera {
+            position: ground + DVec3::Y * 60.0,
+            ..tripod
+        };
+        assert!((optic_travel(&s, &after, rest, &stepped) - 60.0).abs() < 1e-9);
+        // A change of the observer frame alone is no translation.
+        let system = tripod.in_frame(RefFrame::System, &s, &after);
+        assert!(optic_travel(&s, &after, rest, &system) < 1e-3);
+    }
 
     #[test]
     fn scripted_stream_velocity_uses_elapsed_wall_time() {
