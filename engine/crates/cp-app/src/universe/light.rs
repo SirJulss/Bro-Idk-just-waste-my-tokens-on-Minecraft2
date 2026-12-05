@@ -3,6 +3,7 @@ use super::{
     represent::{fade, pixels},
     smooth,
 };
+use crate::scene::generators::LANDMARK_BODY;
 use crate::scene::sky::{Sun, daylight};
 use cp_core::{
     frames::BodyFrame,
@@ -484,11 +485,11 @@ pub(super) fn calculate(world: &Worlds, input: LightInput<'_>) -> LightFrame {
     };
     LightFrame {
         space: atmosphere.map_or(1.0, |a| smooth(0.5, 1.0, alt / a.def().top)) as f32,
-        clouds: if atmosphere.is_some() && env.map(cp_universe::RefFrame::Body) == Some(c.frame) {
-            (1.0 - smooth(2000.0, 4000.0, alt)) as f32
-        } else {
-            0.0
-        },
+        clouds: cloud_opacity(
+            atmosphere.is_some() && env.is_some() && env == sys.find(LANDMARK_BODY),
+            env.map(cp_universe::RefFrame::Body) == Some(c.frame),
+            alt,
+        ),
         data,
         lighting: l,
         diffuse_gain: if let ViewMode::Map(m) = mode {
@@ -499,10 +500,30 @@ pub(super) fn calculate(world: &Worlds, input: LightInput<'_>) -> LightFrame {
         sky,
     }
 }
+/// Opacity of the camera-anchored cloud layer inherited from E3. It belongs to Heimat, the body it
+/// was made for: other bodies show no clouds until E7 gives every body its own clouds (or none) as
+/// data (owner, 2026-12-05). It fades out between 2 and 4 km above the surface and only shows in
+/// the body's own frame, where it cannot slide.
+fn cloud_opacity(cloud_body: bool, in_body_frame: bool, altitude_m: f64) -> f32 {
+    if cloud_body && in_body_frame {
+        (1.0 - smooth(2000.0, 4000.0, altitude_m)) as f32
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cp_core::math::DQuat;
+    #[test]
+    fn only_heimat_carries_the_cloud_layer() {
+        assert_eq!(cloud_opacity(true, true, 0.0), 1.0);
+        assert!((cloud_opacity(true, true, 3000.0) - 0.5).abs() < 1e-6);
+        assert_eq!(cloud_opacity(true, true, 5000.0), 0.0);
+        assert_eq!(cloud_opacity(false, true, 0.0), 0.0);
+        assert_eq!(cloud_opacity(true, false, 0.0), 0.0);
+    }
     use cp_universe::{Obb, sun_silhouette_visibility};
     #[test]
     fn preselection_contains_all_receivers_with_a_partial_or_total_eclipse() {
