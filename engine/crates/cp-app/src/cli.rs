@@ -133,7 +133,7 @@ impl Subcommand {
     #[must_use]
     pub const fn synopsis(self) -> &'static str {
         match self {
-            Self::Universe => "cpe universe run|shot|bench|probe [<options>]",
+            Self::Universe => "cpe universe run|shot|bench|probe|tour [<options>]",
             Self::Caps => "cpe caps [--out <file.md>] [--json <file.json>]",
             Self::ProctexSheet => {
                 "cpe proctex-sheet --out <file.png> [--size <px>] [--scale <n>] [--pack <dir>]..."
@@ -170,7 +170,12 @@ impl Subcommand {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Universe => "",
+            Self::Universe => {
+                "    cpe universe tour [--bodies key,key] [--out DIR]\n    \
+                Saves 1080p orbit, approach and ground views (star: orbit only) and tour.png.\n    \
+                Accepts short or qualified body keys, --flag=value and tour --help.\n    \
+                Defaults to every home-system body and the worktree's tour/ directory.\n"
+            }
             Self::Caps => {
                 "    Opens the GPU without a window (Vulkan first, then DX12) and prints the\n    \
                  capability report as Markdown: adapter, draw path, quality tier, features,\n    \
