@@ -419,6 +419,16 @@ Zielbudget auf der GTX 1080 bei 1080p: **13,4 ms** (74 Bilder/s); dynamische Auf
 
 Dazu in späteren Grundsteinen: Nässe und Schneedecke je nach Himmelssicht, GPU-Partikel (Regen, Schnee), Gras und Blätter als Detail-Instanzen mit Wind. **Texturen:** eigener prozeduraler 16-Pixel-Satz als Standard (frei von fremden Rechten); die vorhandenen Platzhalter-Texturen sind zuschaltbar und als solche markiert.
 
+### Weicher Distanz-Übergang (Owner-Idee, 5.12.)
+
+Owner: „was auch ne Idee wäre: nen leichten Blur für den Distance-Fade.“ Der Übergang zwischen Detailstufen arbeitet mit einem Dithermuster, das TAA glättet; in Bewegung bleibt manchmal ein feines Rauschen.
+
+- **Pflicht in E5:** Ein kleiner Nachbearbeitungsschritt zeichnet nur die Pixel im Übergangsband weich. Welche das sind, steht schon im G-Buffer (der Fade-Code aus E3). Der Rest des Bildes bleibt scharf; Ziel unter 0,2 ms.
+- **Einstellung in E5:** Eine leichte Unschärfe weit entfernter Landschaft, gekoppelt an den Dunst der Atmosphäre. Sie ist abschaltbar, damit Panoramen auf Wunsch knackscharf bleiben.
+  - Sie trifft nur das Gelände des Körpers, auf dem man steht, und wächst mit dem Dunstweg durch dessen eigene Luft.
+  - Andere Planeten und Monde, die Sonne, Sterne, der Himmel und das Teleskopbild bleiben immer scharf (Owner: „die anderen Planeten dürfen dann nicht unscharf werden“). Pixel anderer Körper erkennt der Schritt am Körper-Index im G-Buffer.
+- Der Übergangs-Weichzeichner darf schon in den E4-Schönheitsrunden kommen, wenn die Prüfer das Übergangsrauschen bemängeln. Die E2/E3-Bilder bleiben unberührt (eigener Renderer).
+
 ### Qualitätsstufen bis zur Spitzenklasse (Owner, 5.12.)
 
 Owner: „bei E5 ist es mir besonders wichtig, dass wenn Leute ne RTX 500000 haben, dass die eben dann auch eine unglaubliche Grafik bekommen können.“
@@ -430,6 +440,17 @@ Owner: „bei E5 ist es mir besonders wichtig, dass wenn Leute ne RTX 500000 hab
   - Ein **Pfadverfolgungs-Modus** für Standbilder und Vergleichsbilder.
   - Volle Auflösung für Wolken, Nebel und Volumetrik, mehr Schattenkaskaden, größere Sichtweite und feinere Detailstufen, mehr Partikel und dichteres Gras.
 - Die Stufen bleiben gleichwertig im Spiel: Wer weniger Grafik hat, sieht dieselbe Welt und hat keinen Nachteil.
+- **Erstes Grafikmenü in E5** (Owner fragte am 5.12. danach):
+  - im Spiel aufrufbar und mit Maus und Tastatur bedienbar, mit der eigenen Bitmap-Schrift der Engine;
+  - Einträge: Stufe (Niedrig bis Maximum, Vorschlag aus dem Fähigkeiten-Bericht), Auflösungsskala und dynamische Auflösung, Bildrate und VSync, Sichtfeld, einzelne Schalter (Schatten, Umgebungsverdeckung, Volumetrik, Wolken, Dunst-Unschärfe, Raytracing, wenn vorhanden);
+  - Änderungen greifen sofort, wo es geht, und werden in einer Einstellungsdatei gespeichert;
+  - Hauptmenü, Tastenbelegung und Ton folgen später (E8, E10).
+  - **Zweck vor Schmuck** (Owner: „wichtig, dass das nicht aussieht wie AI-Slop, sondern dass es seinen Sinn und Zweck erstmal erfüllt“). Das gilt für jede Oberfläche des Spiels:
+    - eine schlichte Liste aus Labels, keine Erklärsätze (Owner: „nur als Label“): Name der Einstellung und aktueller Wert, die Kosten höchstens als knappes Kürzel (zum Beispiel „Schatten · Hoch · 2,5 ms“);
+    - die Wirkung ist sofort im Bild hinter dem Menü zu sehen;
+    - klare Schrift im eigenen Stil der Engine, ruhige Farben, gut lesbare Kontraste;
+    - keine Zierverläufe, kein Glas- oder Glüheffekt, keine Emoji, keine verspielten Animationen, keine Werbesätze;
+    - vollständig mit Tastatur bedienbar.
 - **E5-Abnahme:** Vergleichsbilder je Stufe (Hoch, Ultra, Maximum) an denselben Kameras. Die oberste Stufe muss sichtbar deutlich besser aussehen. Ein Test zeigt, dass Raytracing nur gewählt wird, wenn die Karte es meldet.
 
 ### Wolken und Nebel (Owner, 5.12.)
@@ -493,8 +514,8 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 | **E2** | Renderer-Kern: Bildschritt-Graph, GPU-getriebene Voxel-Pipeline, G-Buffer, Debug-Ansichten, Zeitmessung | Testwelt mit mehreren tausend Chunks; Bild ohne Fenster als PNG |
 | **E3** | Nachladen und Detailstufen: Octree, Aufgaben, Cache, Überblendung | nahtloser Flug vom Block in den Orbit eines 41-km-Würfels; Benchmark-Strecke |
 | **E4** | Universum: mehrere Körper, Bahnen, Rotation, Sternkatalog, Karten-Kamera | auf der Heimat stehen, Mond und Planeten sehen; ohne Ladebild hinfliegen; Zoom bis zur Galaxie |
-| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping; Qualitätsstufen bis zur Spitzenklasse (Raytracing, wenn vorhanden); Wolkenschicht in fester Höhe | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit), dazu je Qualitätsstufe; Budget gemessen |
-| **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
+| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping; Qualitätsstufen bis zur Spitzenklasse (Raytracing, wenn vorhanden); erstes Grafikmenü; Wolkenschicht in fester Höhe | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit), dazu je Qualitätsstufe; Budget gemessen |
+| **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen; eigene Landschaft und eigenes Thema je Planet, Klimamodell mit Reglern und bewohnbarer Zone, ferne Sterne nach denselben Regeln (Entwurf in `docs/PLANETEN.md`) | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
 | **E7** | Wolken (in der Welt verankert, ersetzen die alte Schicht), Bodennebel und Morgennebel, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit, Morgennebel über einem Sumpf, Flug durch eine Wolkendecke) |
 | **E8** | Simulationskern: Befehle, Takt, Spielerkörper, Kollision, Bauen/Abbauen, Speichern | laufen, graben, bauen auf allen sechs Seiten; Spielstand übersteht Neustart |
 | **E9** | Wetter, Effekte und Detail: Effekt-System (Partikel, Rauch, Feuer, Lichtstrahlen, Hitzeflimmern, Bildschirm-Effekte), Nässe, Schnee, Gras mit Wind | Vergleichsbilder im Budget: Schneesturm, Regen, Lagerfeuer bei Nacht mit Rauch und Funken, Dampfmaschine, Lichtstrahl im Nebel, Wasserspritzer, Eintrittsplasma einer Testkapsel |
