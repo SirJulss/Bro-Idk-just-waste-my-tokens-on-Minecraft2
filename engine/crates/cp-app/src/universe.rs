@@ -24,6 +24,7 @@ mod sky_data;
 pub mod telescope;
 #[cfg(test)]
 mod tests;
+mod tour;
 mod transfer;
 mod views;
 mod worlds;
@@ -128,6 +129,10 @@ pub fn run_command(args: &options::UniverseArgs, out: &mut dyn Write) -> Result<
             start_tick,
             view,
         } => run::window(*route, *warp, *start_tick, *view, out),
+        options::UniverseArgs::Tour { bodies, out: dir } => tour::run(bodies.as_deref(), dir, out),
+        options::UniverseArgs::TourHelp => out
+            .write_all(crate::cli::Subcommand::Universe.description().as_bytes())
+            .map_err(failure),
         _ => measure::run_command(args, out),
     }
 }

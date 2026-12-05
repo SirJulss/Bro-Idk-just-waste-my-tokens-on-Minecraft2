@@ -47,6 +47,11 @@ pub enum UniverseArgs {
         source: ShotSource,
         out: PathBuf,
     },
+    Tour {
+        bodies: Option<Vec<String>>,
+        out: PathBuf,
+    },
+    TourHelp,
     Bench {
         route: RouteName,
         check: bool,
@@ -76,11 +81,69 @@ fn route(s: &str) -> Result<RouteName, UsageError> {
         _ => Err(err(format!("unknown universe route {s}"))),
     }
 }
+fn tour(mut args: impl Iterator<Item = OsString>) -> Result<UniverseArgs, UsageError> {
+    let mut keys = None;
+    let mut dir = None;
+    while let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            if keys.is_none() && dir.is_none() && args.next().is_none() {
+                return Ok(UniverseArgs::TourHelp);
+            }
+            return Err(err("use tour --help on its own"));
+        }
+        let token = arg.to_str().ok_or_else(|| err("invalid tour option"))?;
+        let (flag, inline) = token
+            .split_once('=')
+            .map_or((token, None), |(f, v)| (f, Some(v)));
+        let slot = match flag {
+            "--bodies" => &mut keys,
+            "--out" => &mut dir,
+            _ => return Err(err(format!("unknown tour option {flag}"))),
+        };
+        if slot.is_some() {
+            return Err(err(format!("duplicate {flag}")));
+        }
+        *slot = Some(
+            inline
+                .map(OsString::from)
+                .or_else(|| args.next())
+                .filter(|s| {
+                    !s.to_string_lossy().trim().is_empty()
+                        && !s.as_encoded_bytes().starts_with(b"-")
+                })
+                .ok_or_else(|| err(format!("expected a value for {flag}")))?,
+        );
+    }
+    let bodies = keys
+        .map(|s| {
+            let s = s.into_string().map_err(|_| err("invalid body key"))?;
+            let keys: Vec<_> = s.split(',').map(|k| k.trim().to_owned()).collect();
+            if keys.iter().any(|k| k.is_empty() || k.starts_with('-')) {
+                return Err(err("expected a comma-separated list of body keys"));
+            }
+            let sys = super::tour::home_system().map_err(|e| err(e.to_string()))?;
+            super::tour::selection(&sys, Some(&keys)).map_err(|e| err(e.to_string()))?;
+            Ok(keys)
+        })
+        .transpose()?;
+    let out = dir.map(PathBuf::from).unwrap_or_else(|| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("crate inside engine/crates")
+            .join("tour")
+    });
+    Ok(UniverseArgs::Tour { bodies, out })
+}
+
 /// An empty subcommand opens the interactive viewer.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, UsageError> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_else(|| "run".into());
     let command = command.to_str().ok_or_else(|| err("invalid command"))?;
+    if command == "tour" {
+        return tour(args);
+    }
     if command == "probe" {
         let probe = match args.next().as_deref().and_then(|s| s.to_str()) {
             Some("positions") => ProbeName::Positions,
