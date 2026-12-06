@@ -125,7 +125,14 @@ impl Pipelines {
             let star_buffers = [Some(star_layout)];
             Self {
                 background: make(&sky, "fullscreen", "background", &[], false, None),
-                diffuse: make(&sky, "fullscreen", "diffuse_background", &[], false, None),
+                diffuse: make(
+                    &sky,
+                    "panorama_vertex",
+                    "diffuse_background",
+                    &[],
+                    false,
+                    None,
+                ),
                 panorama: make(
                     &sky,
                     "panorama_vertex",

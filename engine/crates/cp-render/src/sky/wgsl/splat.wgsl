@@ -7,6 +7,7 @@ struct Splat {
     @location(2) @interpolate(flat) point_depth: f32,
     @location(3) @interpolate(flat) glare: f32,
     @location(4) @interpolate(flat) solar: u32,
+    @location(5) @interpolate(flat) core_scale: f32,
 }
 
 // Standard normal CDF (Abramowitz-Stegun 26.2.17); sigma = 0.6 output pixels.
@@ -19,7 +20,7 @@ fn cdf(x: vec2<f32>) -> vec2<f32> {
 }
 
 fn invisible() -> Splat {
-    return Splat(vec4<f32>(2.0, 2.0, 0.0, 1.0), vec2<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0,0u);
+    return Splat(vec4<f32>(2.0, 2.0, 0.0, 1.0), vec2<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0,0u, 0.);
 }
 
 fn project(v: u32, dir: vec3<f32>, irradiance: vec3<f32>, point_depth: f32, star: bool) -> Splat {
@@ -44,7 +45,10 @@ fn project(v: u32, dir: vec3<f32>, irradiance: vec3<f32>, point_depth: f32, star
     let corner = vec2<f32>(f32(v & 1u), f32(v >> 1u));
     let pixel = floor(centre) - radius + corner * (2.0 * radius + 1.0);
     let ndc = (pixel / sky.viewport.xy - 0.5) * vec2<f32>(2.0, -2.0);
-    return Splat(vec4<f32>(ndc, 0.0, 1.0), centre, flux, point_depth, glare,0u);
+    let base = floor(centre) - centre - 2.;
+    let norm = cdf(base + 5.) - cdf(base);
+    return Splat(vec4<f32>(ndc, 0.0, 1.0), centre, flux, point_depth, glare,0u,
+                 (1. - glare) / (norm.x * norm.y));
 }
 
 @vertex
@@ -77,9 +81,8 @@ fn splat_fragment(in: Splat) -> @location(0) vec4<f32> {
     let delta = in.position.xy - in.centre;
     var weight = 0.0;
     if all(abs(floor(in.position.xy) - floor(in.centre)) <= vec2<f32>(2.0)) {
-        let base = floor(in.centre) - in.centre - 2.0;
-        let xy = (cdf(delta + 0.5) - cdf(delta - 0.5)) / (cdf(base + 5.0) - cdf(base));
-        weight = (1.0 - in.glare) * xy.x * xy.y;
+        let xy = cdf(delta + 0.5) - cdf(delta - 0.5);
+        weight = in.core_scale * xy.x * xy.y;
     }
     let r2 = dot(delta, delta);
     if in.glare > 0.0 && r2 <= 256.0 {

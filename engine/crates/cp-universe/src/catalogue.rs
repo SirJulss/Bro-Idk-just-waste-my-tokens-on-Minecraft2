@@ -76,6 +76,9 @@ pub const HOME_EXCLUSION_RADIUS: f64 = PARSEC;
 /// Largest radius [`StarCatalogue::stars_within`] accepts, in metres (50 pc; the cost grows
 /// with the cube of the radius).
 pub const MAX_QUERY_RADIUS: f64 = 50.0 * PARSEC;
+/// Outer edge of the individually resolved naked-eye population, in metres (L7).
+pub(crate) const OBSERVED_RADIUS: f64 = 150.0 * PARSEC;
+pub(crate) const NAKED_EYE_LIMIT: f64 = 6.5;
 
 /// Most stars one cell can hold (indices `1..=MAX_STARS_PER_CELL`; 0 is reserved for
 /// hand-made systems).

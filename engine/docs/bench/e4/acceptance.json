@@ -1319,16 +1319,22 @@
       "status": "fail",
       "checks": [
         {
-          "metric": "night.still_std_max",
-          "value": 0.001399611290575249,
+          "metric": "night start.night_start.still_std_max",
+          "value": 0.0013913539247598448,
           "threshold": "<= 0.00392156862745098",
           "pass": true
         },
         {
+          "metric": "L30 measurement tick belongs to the night",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
           "metric": "pan.pan_display_relative_std_max",
-          "value": 0.08683977766312975,
+          "value": null,
           "threshold": "<= 0.02",
-          "pass": false
+          "pass": null
         },
         {
           "metric": "noon.noon_detections",
@@ -1338,45 +1344,173 @@
         },
         {
           "metric": "night_detections",
-          "value": 1166,
+          "value": 0,
           "threshold": "[300, 2073600]",
-          "pass": true
+          "pass": false
         },
         {
           "metric": "night.zenith_radiance",
-          "value": 0.0000000019467960576946552,
+          "value": 0.0000000018514106081557458,
           "threshold": "<= 0.00000001",
           "pass": true
         },
         {
-          "metric": "planetary point detected",
+          "metric": "night start point detected",
           "value": true,
           "threshold": "true",
           "pass": true
         },
         {
-          "metric": "point.still_std",
+          "metric": "night start point.still_std",
           "value": 0,
           "threshold": "<= 0.00392156862745098",
           "pass": true
         },
         {
-          "metric": "point.pan_relative_std",
-          "value": 0.004798183901106132,
+          "metric": "darkest point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "darkest point.pan_raw_relative_std",
+          "value": 0.0015959692017680507,
+          "threshold": "<= 0.02",
+          "pass": true
+        },
+        {
+          "metric": "darkest point detected",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "darkest point.pan_raw_relative_std",
+          "value": 0.0015083435012589544,
           "threshold": "<= 0.02",
           "pass": true
         }
       ],
       "diagnostics": [
         {
+          "metric": "night.darkest_tick",
+          "value": 375301,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.darkest_sun_elevation_deg",
+          "value": -1.33922611636977,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.evening_crossing_tick",
+          "value": 185226,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.sunrise_tick",
+          "value": 376910,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.reflector_horizontal_darkest",
+          "value": 0.0000031499593806283802,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.reflector_horizontal_start",
+          "value": 0.00002888997385832161,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_pre_exposure",
+          "value": 18.730512619018555,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.pan_display_raw_relative_std_max",
+          "value": null,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.still_std_max",
+          "value": null,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.tick",
+          "value": 214800,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.night_detections",
+          "value": 245,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.night_pre_exposure",
+          "value": 14607.0966796875,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.pan_display_relative_std_max",
+          "value": 0.12354166012865433,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.pan_display_raw_relative_std_max",
+          "value": 0.12354166012865433,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start.pan_relative_std_max",
+          "value": 0.05141481846205308,
+          "note": "L26/L30 comparison"
+        },
+        {
+          "metric": "night.night_start_zenith_radiance",
+          "value": 0.0000000013153508837682182,
+          "note": "L26/L30 comparison"
+        },
+        {
           "metric": "pan.pan_relative_std_max",
-          "value": 0.017477381872730968,
-          "note": "isolated linear star renders, not the shot; not gated (proposed L25)"
+          "value": null,
+          "note": "isolated pre-composite signal (L26 diagnostic)"
         },
         {
           "metric": "night.planet_free_zenith_radiance",
+          "value": 0.0000000018347918739891611,
+          "note": "first -20° crossing with every reflector down (L26 diagnostic)"
+        },
+        {
+          "metric": "night start point.pan_raw_relative_std",
+          "value": 0.004623710699585977,
+          "note": "night start comparison"
+        },
+        {
+          "metric": "night start point.pan_ring_relative_std",
+          "value": 0.036247067543993663,
+          "note": "9x9 ring inside the glare (L30)"
+        },
+        {
+          "metric": "darkest point.still_std",
+          "value": 0.00000000000000033306690738754696,
+          "note": "darkest instant comparison"
+        },
+        {
+          "metric": "darkest point.pan_ring_relative_std",
+          "value": 0.014680586025624262,
+          "note": "9x9 ring inside the glare (L30)"
+        },
+        {
+          "metric": "darkest point.still_std",
+          "value": 0.0000000000000004440892098500626,
+          "note": "darkest instant comparison"
+        },
+        {
+          "metric": "darkest point.pan_ring_relative_std",
           "value": null,
-          "note": "first -20° crossing with every reflecting body down; not gated (proposed L25)"
+          "note": "9x9 ring inside the glare (L30)"
         }
       ]
     },
@@ -2381,25 +2515,25 @@
         },
         {
           "metric": "night.universe.cpu_us.total.p99",
-          "value": 137.2,
+          "value": 245,
           "threshold": "<= 500",
           "pass": true
         },
         {
           "metric": "night.cpu.select_us.p99",
-          "value": 986.9,
+          "value": 966.9,
           "threshold": "<= 500",
           "pass": false
         },
         {
           "metric": "night.universe.startup_ms",
-          "value": 2250.0186,
+          "value": 2188.0795000000003,
           "threshold": "<= 3000",
           "pass": true
         },
         {
           "metric": "night.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.003072,
+          "value": 0.017408,
           "threshold": "<= 0.1",
           "pass": true
         },
@@ -2411,19 +2545,19 @@
         },
         {
           "metric": "night.universe.gpu_ms.sky_layer.p99_all",
-          "value": 0.23552,
+          "value": 0.986112,
           "threshold": "<= 0.25",
-          "pass": true
+          "pass": false
         },
         {
           "metric": "night.unocculted.p99_all",
-          "value": 0.32767999999999997,
+          "value": 0.8007680000000001,
           "threshold": "<= 0.2",
           "pass": false
         },
         {
           "metric": "night.eclipse.p99_all",
-          "value": 0.4536,
+          "value": 1.571392,
           "threshold": "<= 0.35",
           "pass": false
         },
@@ -2788,8 +2922,8 @@
     }
   ],
   "measurement_errors": {
-    "e3-baseline": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\acceptance.json: Das System kann den angegebenen Pfad nicht finden. (os error 3)",
-    "e3-baseline-tests": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\external.json: Das System kann den angegebenen Pfad nicht finden. (os error 3)"
+    "e3-baseline": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\acceptance.json: The system cannot find the path specified. (os error 3)",
+    "e3-baseline-tests": "crates\\cp-app\\../..\\target/u11-baseline/a-gates\\external.json: The system cannot find the path specified. (os error 3)"
   },
   "e3_baseline_commit": "d4f65059",
   "reused_existing_reports": true

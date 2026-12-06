@@ -305,16 +305,7 @@ impl Route {
                     .camera(&self.sys, t)
             }
             RouteName::Night => {
-                // At high elevation changing cloud-column lengths have less effect on
-                // the stellar field. Pan about the camera vertical at 0.3 px per frame.
-                // §8.3 leaves the direction open; this view awaits the lead (proposed L25).
-                let horizontal = (DVec3::X - up * up.x).try_normalize().unwrap_or(DVec3::Z);
-                let west = -up.cross(horizontal);
-                let zenith_distance = 15f64.to_radians();
-                let start = look(
-                    up * zenith_distance.cos() + west * zenith_distance.sin(),
-                    -west,
-                );
+                let start = look(up * 0.85 + DVec3::X, up);
                 let focal_px = 540. / (0.5 * eye.fov_y).tan();
                 eye.orientation = start * DQuat::from_rotation_y(-0.3 * 60.0 * t / focal_px);
             }

@@ -73,6 +73,66 @@ fn sky_colour(day: Vec3, moon: Vec3, elevation: f64, eclipse: f64, irradiance: f
         + day * (mix * eclipse * irradiance / 4.0) as f32
 }
 
+fn sky_lighting(
+    sys: &cp_universe::SystemDef,
+    objects: &[cp_universe::BodyLight],
+    env: Option<BodyId>,
+    up: DVec3,
+    elevation: f64,
+    visible: f64,
+    irradiance: f64,
+) -> Lighting {
+    let mut l = daylight(Sun {
+        elevation_deg: elevation,
+        azimuth_deg: 0.0,
+    });
+    let mut indirect = [Vec3::ZERO; 5];
+    let kiesel = sys.find("cubeplanet:kiesel");
+    for obj in objects
+        .iter()
+        .filter(|o| o.body != sys.root() && Some(o.body) != env && up.dot(o.direction) > 0.0)
+    {
+        let reflected = daylight(Sun {
+            elevation_deg: up.dot(obj.direction).clamp(0.0, 1.0).asin().to_degrees(),
+            azimuth_deg: 0.0,
+        });
+        let tint = DVec3::from_array(sys.photometry(obj.body).tint).as_vec3();
+        let k = (obj.flux * obj.sun_visible * SCALE / 4.0) as f32;
+        let colours = [
+            reflected.sky_zenith,
+            reflected.sky_horizon,
+            reflected.sky_sunset,
+            reflected.sky_light,
+            reflected.ground,
+        ];
+        let reflected_gain = k * smooth(0.0, 0.05, up.dot(obj.direction)) as f32;
+        // The three sky colours receive moonlight. All reflectors still light terrain.
+        let first = if Some(obj.body) == kiesel { 0 } else { 3 };
+        for (sum, c) in indirect[first..].iter_mut().zip(&colours[first..]) {
+            *sum += *c * tint * reflected_gain;
+        }
+    }
+    for ((channel, night), factor) in [
+        &mut l.sky_zenith,
+        &mut l.sky_horizon,
+        &mut l.sky_sunset,
+        &mut l.sky_light,
+        &mut l.ground,
+    ]
+    .into_iter()
+    .zip(indirect)
+    .zip([
+        0.02 + 0.98 * visible,
+        0.3 + 0.7 * visible,
+        0.3 + 0.7 * visible,
+        0.02 + 0.98 * visible,
+        visible,
+    ]) {
+        *channel = sky_colour(*channel, night, elevation, factor, irradiance);
+    }
+    l
+}
+
 pub(super) struct LightFrame {
     pub data: UniverseData,
     pub lighting: Lighting,
@@ -127,55 +187,13 @@ pub(super) fn calculate(world: &Worlds, input: LightInput<'_>) -> LightFrame {
     let elevation = up.dot(sun).clamp(-1.0, 1.0).asin().to_degrees();
     let visible = sys.sun_visibility(f, eye, env);
     let irradiance = sys.irradiance(f, eye) * SCALE;
-    let mut l = daylight(Sun {
-        elevation_deg: elevation,
-        azimuth_deg: 0.0,
-    });
     let objects = sys.sky_objects(f, eye, None);
     let moon = objects
         .iter()
         .filter(|o| o.body != root && Some(o.body) != env)
         .map(|o| o.flux * SCALE * o.sun_visible * up.dot(o.direction).max(0.0))
         .sum::<f64>();
-    let mut indirect = [Vec3::ZERO; 5];
-    for obj in objects
-        .iter()
-        .filter(|o| o.body != root && Some(o.body) != env && up.dot(o.direction) > 0.0)
-    {
-        let reflected = daylight(Sun {
-            elevation_deg: up.dot(obj.direction).clamp(0.0, 1.0).asin().to_degrees(),
-            azimuth_deg: 0.0,
-        });
-        let tint = DVec3::from_array(sys.photometry(obj.body).tint).as_vec3();
-        let k = (obj.flux * obj.sun_visible * SCALE / 4.0) as f32;
-        for (sum, c) in indirect.iter_mut().zip([
-            reflected.sky_zenith,
-            reflected.sky_horizon,
-            reflected.sky_sunset,
-            reflected.sky_light,
-            reflected.ground,
-        ]) {
-            *sum += c * tint * (k * smooth(0.0, 0.05, up.dot(obj.direction)) as f32);
-        }
-    }
-    for ((channel, night), factor) in [
-        &mut l.sky_zenith,
-        &mut l.sky_horizon,
-        &mut l.sky_sunset,
-        &mut l.sky_light,
-        &mut l.ground,
-    ]
-    .into_iter()
-    .zip(indirect)
-    .zip([
-        0.02 + 0.98 * visible,
-        0.3 + 0.7 * visible,
-        0.3 + 0.7 * visible,
-        0.02 + 0.98 * visible,
-        visible,
-    ]) {
-        *channel = sky_colour(*channel, night, elevation, factor, irradiance);
-    }
+    let mut l = sky_lighting(sys, &objects, env, up, elevation, visible, irradiance);
     let optical = |d: DVec3| {
         (-ext * (column * air_mass(d.dot(up).clamp(-1.0, 1.0).asin().to_degrees()))).exp()
     };
@@ -516,6 +534,47 @@ fn cloud_opacity(cloud_body: bool, in_body_frame: bool, altitude_m: f64) -> f32 
 mod tests {
     use super::*;
     use cp_core::math::DQuat;
+    #[test]
+    fn u16_planets_light_terrain_but_only_kiesel_colours_the_night_sky() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let f = sys.frames_at(cp_universe::SimTime::at(cp_core::time::Tick(214_800)));
+        let observer = DVec3::Z * (sys.body(home).reference_radius() + 1.7);
+        let eye = f[home.index()].point_to_parent(observer);
+        let up = f[home.index()].direction_to_parent(sys.gravity(home).up(observer));
+        let altitude_sine = |id: BodyId| (f[id.index()].position - eye).normalize().dot(up);
+        let elevation = altitude_sine(sys.root()).asin().to_degrees();
+        assert!(elevation < -20.);
+        assert!(altitude_sine(sys.find("cubeplanet:kiesel").unwrap()) < 0.);
+        assert!(altitude_sine(sys.find("cubeplanet:glacia").unwrap()) > 0.);
+        let colours = |objects: &[cp_universe::BodyLight]| {
+            sky_lighting(
+                &sys,
+                objects,
+                Some(home),
+                up,
+                elevation,
+                sys.sun_visibility(&f, eye, Some(home)),
+                sys.irradiance(&f, eye) * SCALE,
+            )
+        };
+        let dark = colours(&[]);
+        let lit = colours(&sys.sky_objects(&f, eye, None));
+        let floor = Vec3::splat(6e-9);
+        for channel in [
+            lit.sky_zenith,
+            lit.sky_horizon,
+            lit.sky_sunset,
+            dark.sky_light,
+            dark.ground,
+        ] {
+            assert_eq!(channel, floor);
+        }
+        assert!((lit.sky_light - dark.sky_light).min_element() > 0.);
+        assert!((lit.ground - dark.ground).min_element() > 0.);
+    }
     #[test]
     fn only_heimat_carries_the_cloud_layer() {
         assert_eq!(cloud_opacity(true, true, 0.0), 1.0);

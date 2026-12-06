@@ -17,6 +17,18 @@ fn u6_observed_sky_pins_the_bright_outer_population() {
     );
 }
 #[test]
+fn u6_baked_pole_pins_the_unresolved_shell_and_distant_glow() {
+    // The odd-size octahedral map samples +Y exactly at its central texel.
+    let mut pixel = [[0.; 4]; 1];
+    crate::bake_sky_rows(&HOME_POSITION, 1, 0..1, &mut pixel);
+    assert_eq!(crate::GALAXY_BAKE_VERSION, 2);
+    assert_eq!(crate::catalogue::OBSERVED_RADIUS, 150. * crate::PARSEC);
+    assert_eq!(
+        pixel[0].map(f32::to_bits),
+        [910652252, 906761341, 901820563, 1f32.to_bits()]
+    );
+}
+#[test]
 fn u6_blackbody_table_bounds_and_filter_order() {
     let lut = ColorLut::new();
     for t in (1000..=50000).step_by(7) {

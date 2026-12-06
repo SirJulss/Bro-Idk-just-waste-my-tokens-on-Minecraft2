@@ -22,7 +22,8 @@ fn panorama_fragment(in: PanoramaVertex) -> @location(0) vec4f {
     let t = transmittance(vec2i(in.position.xy));
     if t == 0. { return vec4f(0); }
     let inv_length = inverseSqrt(dot(in.galactic_ray, in.galactic_ray));
-    let uv = octahedral_encode(in.galactic_ray.xzy * inv_length);
+    // Octahedral projection divides by the L1 norm, cancelling any ray length.
+    let uv = octahedral_encode(in.galactic_ray.xzy);
     let diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb;
     let hdr = diffuse * (sky.viewport.w * t) * extinction_at_sine(in.height * inv_length);
     return vec4f(clamp(hdr, vec3f(0), vec3f(60000)), 0);
@@ -146,8 +147,18 @@ fn background(in:FullscreenVertex) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn diffuse_background(in:FullscreenVertex) -> @location(0) vec4<f32> {
-    return sky_background(in.position.xy, false);
+fn diffuse_background(in: PanoramaVertex) -> @location(0) vec4f {
+    let t = transmittance(vec2i(in.position.xy));
+    if t == 0. { return vec4f(0); }
+    let inv_length = inverseSqrt(dot(in.galactic_ray, in.galactic_ray));
+    let weight = sky.stars.z;
+    var radiance = vec3f(galaxy(in.galactic_ray * inv_length) * weight);
+    if weight < 1. {
+        let uv = octahedral_encode(in.galactic_ray.xzy);
+        radiance += textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb * (1. - weight);
+    }
+    let hdr = radiance * (sky.viewport.w * t) * extinction_at_sine(in.height * inv_length);
+    return vec4f(clamp(hdr, vec3f(0), vec3f(60000)), 0);
 }
 
 fn sky_background(pixel: vec2f, resolved_sun: bool) -> vec4f {

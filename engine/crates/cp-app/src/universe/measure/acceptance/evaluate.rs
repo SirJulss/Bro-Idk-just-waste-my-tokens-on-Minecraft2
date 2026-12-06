@@ -299,15 +299,44 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
         }
         16 => {
             let j = probe(r, "shimmer");
-            g.upper("night", j, "still_std_max", 1.0 / 255.0);
-            // §9 measures the per-star 5 x 5 sum in the shot. Measuring isolated
-            // linear star renders instead is an open lead decision (proposed L25).
+            g.upper("night start", j, "night_start.still_std_max", 1.0 / 255.0);
+            g.flag(
+                "L30 measurement tick belongs to the night",
+                j.at("darkest_tick")
+                    .and_then(Json::as_i64)
+                    .zip(j.at("evening_crossing_tick").and_then(Json::as_i64))
+                    .zip(j.at("sunrise_tick").and_then(Json::as_i64))
+                    .zip(j.at("tick").and_then(Json::as_i64))
+                    .map(|(((t, evening), sunrise), measured)| {
+                        evening <= t && t < sunrise && measured == t
+                    }),
+            );
+            for key in [
+                "darkest_tick",
+                "darkest_sun_elevation_deg",
+                "evening_crossing_tick",
+                "sunrise_tick",
+                "reflector_horizontal_darkest",
+                "reflector_horizontal_start",
+                "night_pre_exposure",
+                "pan_display_raw_relative_std_max",
+                "still_std_max",
+                "night_start.tick",
+                "night_start.night_detections",
+                "night_start.night_pre_exposure",
+                "night_start.pan_display_relative_std_max",
+                "night_start.pan_display_raw_relative_std_max",
+                "night_start.pan_relative_std_max",
+                "night_start_zenith_radiance",
+            ] {
+                g.diagnostic("night", j, key, "L26/L30 comparison");
+            }
             g.upper("pan", j, "pan_display_relative_std_max", 0.02);
             g.diagnostic(
                 "pan",
                 j,
                 "pan_relative_std_max",
-                "isolated linear star renders, not the shot; not gated (proposed L25)",
+                "isolated pre-composite signal (L26 diagnostic)",
             );
             g.upper("noon", j, "noon_detections", 0.0);
             between(&mut g, j, "night_detections", 300., f64::from(1920 * 1080));
@@ -316,20 +345,36 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                 "night",
                 j,
                 "planet_free_zenith_radiance",
-                "first -20° crossing with every reflecting body down; not gated (proposed L25)",
+                "first -20° crossing with every reflector down (L26 diagnostic)",
             );
-            if array(j, "planetary_points").is_empty() {
-                g.missing("no planetary point observations");
-            }
-            for p in array(j, "planetary_points") {
-                g.flag(
-                    "planetary point detected",
-                    p.at("source_contrast_codes")
-                        .and_then(Json::as_i64)
-                        .map(|v| v > 0),
-                );
-                g.upper("point", p, "still_std", 1. / 255.);
-                g.upper("point", p, "pan_relative_std", 0.02);
+            for (key, label) in [
+                ("planetary_points", "night start point"),
+                ("darkest_planetary_points", "darkest point"),
+            ] {
+                if array(j, key).is_empty() {
+                    g.missing(&format!("no {label} observations"));
+                }
+                for p in array(j, key) {
+                    g.flag(
+                        &format!("{label} detected"),
+                        p.at("source_contrast_codes")
+                            .and_then(Json::as_i64)
+                            .map(|v| v > 0),
+                    );
+                    if key == "planetary_points" {
+                        g.upper(label, p, "still_std", 1. / 255.);
+                        g.diagnostic(label, p, "pan_raw_relative_std", "night start comparison");
+                    } else {
+                        g.upper(label, p, "pan_raw_relative_std", 0.02);
+                        g.diagnostic(label, p, "still_std", "darkest instant comparison");
+                    }
+                    g.diagnostic(
+                        label,
+                        p,
+                        "pan_ring_relative_std",
+                        "9x9 ring inside the glare (L30)",
+                    );
+                }
             }
         }
         17 => {
@@ -681,6 +726,54 @@ pub fn evaluate(r: &BTreeMap<String, Json>) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u16_uses_the_darkest_shot_and_the_raw_planet_aperture() {
+        let verdict = |count, shot: f64, point: f64| {
+            let j = Json::object()
+                .with("tick", 8)
+                .with("darkest_tick", 8)
+                .with("evening_crossing_tick", 4)
+                .with("sunrise_tick", 12)
+                .with("night_detections", count)
+                .with("pan_display_relative_std_max", shot)
+                .with("pan_relative_std_max", 0.05141)
+                .with(
+                    "night_start",
+                    Json::object()
+                        .with("night_detections", 245)
+                        .with("pan_display_relative_std_max", 0.12354)
+                        .with("still_std_max", 0.001391),
+                )
+                .with("noon_detections", 0)
+                .with("zenith_radiance", 2e-9)
+                .with(
+                    "planetary_points",
+                    vec![
+                        Json::object()
+                            .with("source_contrast_codes", 255)
+                            .with("still_std", 0.)
+                            .with("pan_raw_relative_std", 0.10),
+                    ],
+                )
+                .with(
+                    "darkest_planetary_points",
+                    vec![
+                        Json::object()
+                            .with("source_contrast_codes", 255)
+                            .with("still_std", 0.)
+                            .with("pan_raw_relative_std", point)
+                            .with("pan_ring_relative_std", 0.03625),
+                    ],
+                );
+            let r = Records::from([("probe-shimmer".into(), Json::object().with("data", j))]);
+            gate(16, &r, &[]).status()
+        };
+        assert_eq!(verdict(300, 0.02, 0.02), "pass");
+        assert_eq!(verdict(299, 0.02, 0.02), "fail");
+        assert_eq!(verdict(300, 0.0201, 0.02), "fail");
+        assert_eq!(verdict(300, 0.02, 0.0201), "fail");
+    }
 
     #[test]
     fn u19_gates_the_scene_depth_residual_and_reports_the_other_two() {
