@@ -1,7 +1,35 @@
 //! U11 release gate. E2_REFERENCE and E3_REFERENCE contain the same-session
 //! L15 reference images from d4f65059, rendered with the same backend and settle.
 
-use std::{env, fs, io::BufReader, path::Path, process::Command};
+use std::{
+    env, fs,
+    io::BufReader,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn cube_reference(dir: &Path, camera: usize) -> PathBuf {
+    let standard = dir.join(format!("{camera:02}-cube.png"));
+    if standard.is_file() {
+        return standard;
+    }
+    // Older showcase exports use the camera's title after its number.
+    let prefix = format!("{camera:02}-");
+    let mut candidates = fs::read_dir(dir)
+        .expect("read E3_REFERENCE")
+        .map(|e| e.expect("read cube reference entry").path())
+        .filter(|p| {
+            p.extension().is_some_and(|ext| ext == "png")
+                && p.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
+        });
+    let reference = candidates.next().expect("numbered cube reference");
+    assert!(
+        candidates.next().is_none(),
+        "ambiguous cube reference {camera}"
+    );
+    reference
+}
 
 fn pixels(path: &Path) -> (u32, u32, Vec<u8>) {
     let file =
@@ -31,18 +59,7 @@ fn u11_inactive_showcases() {
         for camera in 0..cameras {
             let name = format!("{scene}-{camera}");
             let reference = if scene == "cube" {
-                let prefix = format!("{camera:02}-");
-                fs::read_dir(&e3)
-                    .unwrap()
-                    .map(|e| e.unwrap().path())
-                    .find(|p| {
-                        p.extension().is_some_and(|ext| ext == "png")
-                            && p.file_name()
-                                .unwrap()
-                                .to_string_lossy()
-                                .starts_with(&prefix)
-                    })
-                    .expect("numbered cube reference")
+                cube_reference(Path::new(&e3), camera)
             } else {
                 Path::new(&e2).join(format!("{name}-cur.png"))
             };

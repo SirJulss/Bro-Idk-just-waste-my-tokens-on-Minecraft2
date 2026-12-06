@@ -719,6 +719,10 @@ pub(crate) fn create_pipelines(
     };
     let lighting = |label, mode: u8, simple: bool| {
         let eclipse = mode == 2;
+        let constants = [
+            ("lighting_mode", f64::from(mode)),
+            ("simple_surface", f64::from(simple)),
+        ];
         let coverage = (mode != 0).then_some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth16Unorm,
             depth_write_enabled: Some(simple),
@@ -742,10 +746,7 @@ pub(crate) fn create_pipelines(
             if eclipse { "fs_eclipse" } else { "fs_lighting" },
             wgpu::PrimitiveTopology::TriangleList,
             &[Some(hdr_target.clone())],
-            &[
-                ("lighting_mode", f64::from(mode)),
-                ("simple_surface", f64::from(simple)),
-            ],
+            if universe { &constants } else { &[] },
             coverage,
         )
     };

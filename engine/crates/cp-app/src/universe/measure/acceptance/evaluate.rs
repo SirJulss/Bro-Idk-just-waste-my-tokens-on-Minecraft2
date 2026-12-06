@@ -155,10 +155,22 @@ fn seamless(g: &mut Gate, r: &Records, name: &str) {
         "checks.stream_invariant_failures",
         "checks.walk_mismatches",
         "checks.magenta_pixels",
-        "checks.enclosed_pixels",
+        "checks.crack_pixels",
     ] {
         g.upper(name, j, p, 0.);
     }
+    g.diagnostic(
+        name,
+        j,
+        "checks.enclosed_pixels",
+        "raw enclosed background pixels (L19)",
+    );
+    g.diagnostic(
+        name,
+        j,
+        "checks.aperture_pixels",
+        "enclosed pixels with a free ray (L19)",
+    );
     let validated = j.at("checks.validated_frames").and_then(Json::as_i64);
     g.flag(
         "validated every frame",
@@ -185,12 +197,26 @@ fn probe<'a>(r: &'a Records, key: &str) -> &'a Json {
         .get("data")
         .unwrap_or(&Json::Null)
 }
-fn e3_images(g: &mut Gate, r: &Records) {
-    let suite = get(r, "u11-tests");
-    for (scene, count) in [("hills", 8), ("structures", 3)] {
+fn legacy_images(g: &mut Gate, backend: &str, suite: &Json) {
+    let rows = array(suite, "");
+    let mut matching = rows
+        .iter()
+        .filter(|row| row.at("backend").and_then(Json::as_str) == Some(backend));
+    let Some(row) = matching.next() else {
+        g.missing(&format!("U11 {backend} showcase suite"));
+        return;
+    };
+    if matching.next().is_some() {
+        g.missing(&format!("U11 requires one {backend} showcase suite"));
+        return;
+    }
+    if row.at("status").and_then(Json::as_str) == Some("not_measurable") {
+        return; // Gate::suite records the runner's reason.
+    }
+    for (scene, count) in [("hills", 8), ("structures", 3), ("cube", 20)] {
         for i in 0..count {
             let prefix = format!("{scene}-{i}: ");
-            let pixels = array(suite, "0.output")
+            let pixels = array(row, "output")
                 .iter()
                 .filter_map(Json::as_str)
                 .find_map(|line| line.strip_prefix(&prefix))
@@ -200,7 +226,7 @@ fn e3_images(g: &mut Gate, r: &Records) {
                 .filter(|&(_, total)| total > 0);
             let share = pixels.map(|(a, b)| a as f64 / b as f64);
             g.check(
-                &format!("A18 {scene}-{i} differing fraction"),
+                &format!("{backend} {scene}-{i} differing fraction"),
                 share.into(),
                 "<= 0.0005",
                 share.map(|v| v <= 0.0005),
@@ -226,8 +252,17 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
             }
         }
         11 => {
-            g.test_gate(r, 11);
-            e3_images(&mut g, r);
+            let suite = get(r, "u11-tests");
+            if array(suite, "").len() != 2 {
+                g.missing("U11 requires two backend results");
+            }
+            g.suite(suite);
+            for backend in ["vulkan", "dx12"] {
+                legacy_images(&mut g, backend, suite);
+            }
+            if array(get(r, "e3-baseline-tests"), "").is_empty() {
+                g.missing("L15 E3 reference external suites at d4f65059");
+            }
             legacy::check(&mut g, r);
         }
         12 => {
@@ -726,6 +761,81 @@ pub fn evaluate(r: &BTreeMap<String, Json>) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn u11_requires_one_complete_image_suite_per_backend() {
+        let output: Vec<_> = [("hills", 8), ("structures", 3), ("cube", 20)]
+            .into_iter()
+            .flat_map(|(scene, count)| {
+                (0..count).map(move |i| Json::from(format!("{scene}-{i}: 0/921600 pixels")))
+            })
+            .collect();
+        let row = |backend: &str| {
+            Json::object()
+                .with("backend", backend)
+                .with("output", output.clone())
+        };
+        let images = |rows| {
+            let mut gate = Gate::default();
+            let suite = Json::Array(rows);
+            for backend in ["vulkan", "dx12"] {
+                legacy_images(&mut gate, backend, &suite);
+            }
+            gate
+        };
+        assert_eq!(images(vec![row("dx12"), row("vulkan")]).status(), "pass");
+        for rows in [vec![row("vulkan")], vec![row("dx12"), row("dx12")]] {
+            assert_eq!(images(rows).status(), "not_measurable");
+        }
+        let vulkan = row("vulkan");
+        let mut bad = output;
+        *bad.last_mut().unwrap() = "cube-19: 461/921600 pixels".into();
+        let dx = Json::object().with("backend", "dx12").with("output", bad);
+        assert_eq!(images(vec![vulkan, dx]).status(), "fail");
+    }
+
+    #[test]
+    fn u17_and_u18_gate_cracks_and_report_the_raw_mask() {
+        for (gate_id, name) in [(17, "kiesel"), (17, "thalassa"), (18, "transfer")] {
+            for (cracks, pass) in [
+                (Json::Null, None),
+                (0.into(), Some(true)),
+                (1.into(), Some(false)),
+            ] {
+                let report = Json::object()
+                    .with("schema", 3)
+                    .with("mode", "check")
+                    .with("route", name)
+                    .with("complete_route", true)
+                    .with(
+                        "checks",
+                        Json::object()
+                            .with("crack_pixels", cracks)
+                            .with("enclosed_pixels", 9),
+                    );
+                let g = gate(
+                    gate_id,
+                    &Records::from([(format!("e4-{name}-check"), report)]),
+                    &[],
+                );
+                let metric = |field| format!("{name}.checks.{field}");
+                let crack = g
+                    .checks
+                    .iter()
+                    .find(|row| row.get("metric") == Some(&metric("crack_pixels").into()))
+                    .unwrap();
+                assert_eq!(crack.get("pass").and_then(Json::as_bool), pass);
+                let raw = metric("enclosed_pixels").into();
+                assert!(!g.checks.iter().any(|row| row.get("metric") == Some(&raw)));
+                assert!(
+                    g.diagnostics
+                        .iter()
+                        .any(|row| row.get("metric") == Some(&raw)
+                            && row.get("value").and_then(Json::as_i64) == Some(9))
+                );
+            }
+        }
+    }
 
     #[test]
     fn u16_uses_the_darkest_shot_and_the_raw_planet_aperture() {

@@ -9,8 +9,8 @@
     1080
   ],
   "summary": {
-    "pass": 10,
-    "fail": 5,
+    "pass": 12,
+    "fail": 3,
     "reported": 0,
     "not_run": 5
   },
@@ -327,7 +327,7 @@
       "checks": [
         {
           "what": "flight: stream.resident.max",
-          "value": 4007,
+          "value": 4004,
           "limit": "<= 5500",
           "pass": true
         },
@@ -339,7 +339,7 @@
         },
         {
           "what": "flight: stream.budget_limited_share",
-          "value": 0.001291463,
+          "value": 0.001223491,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -357,7 +357,7 @@
         },
         {
           "what": "lowpass: stream.resident.max",
-          "value": 4080,
+          "value": 4071,
           "limit": "<= 5500",
           "pass": true
         },
@@ -429,7 +429,7 @@
         },
         {
           "what": "edge: stream.budget_limited_share",
-          "value": 0.005739678,
+          "value": 0.00610998,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -456,19 +456,19 @@
       "checks": [
         {
           "what": "throughput: saturated.count",
-          "value": 1,
+          "value": 2,
           "limit": ">= 1",
           "pass": true
         },
         {
           "what": "throughput: saturated.mean",
-          "value": 3247,
+          "value": 3390.5,
           "limit": ">= 1500",
           "pass": true
         },
         {
           "what": "throughput: saturated.min",
-          "value": 3247,
+          "value": 3265,
           "limit": ">= 1200",
           "pass": true
         }
@@ -513,13 +513,13 @@
         },
         {
           "what": "lowpass: stream.lag.refinements",
-          "value": 8174,
+          "value": 8159,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "lowpass: stream.lag.refinements_lagging",
-          "value": 73,
+          "value": 72,
           "limit": "reported",
           "pass": null
         },
@@ -531,7 +531,7 @@
         },
         {
           "what": "lowpass: fast fades / transitions of the measured frames",
-          "value": 0.007744315,
+          "value": 0.007683324,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -549,7 +549,7 @@
         },
         {
           "what": "lowpass: frames.late_ms_max",
-          "value": 0.083201,
+          "value": 0.019192,
           "limit": "<= 16.666666666666668",
           "pass": true
         }
@@ -558,13 +558,13 @@
     {
       "id": "A5",
       "name": "frame time while streaming",
-      "status": "FAIL",
+      "status": "pass",
       "note": "valid only on an idle machine (contract §10 rule 8); a frame whose GPU timestamps did not arrive counts with the CPU's upper bound of its GPU time (bounded_frames), one with neither is unknown and fails",
       "missing": [],
       "checks": [
         {
           "what": "descent: frames.frame_ms.p99",
-          "value": 6.586528,
+          "value": 6.064992,
           "limit": "< 16.6",
           "pass": true
         },
@@ -582,19 +582,19 @@
         },
         {
           "what": "descent: frames.late_share",
-          "value": 0.008708273,
+          "value": 0,
           "limit": "<= 0.01",
           "pass": true
         },
         {
           "what": "descent: frames.late_ms_max",
-          "value": 25.594683,
+          "value": 0.045388,
           "limit": "<= 16.666666666666668",
-          "pass": false
+          "pass": true
         },
         {
           "what": "flight: frames.frame_ms.p99",
-          "value": 6.805952,
+          "value": 6.478048,
           "limit": "< 16.6",
           "pass": true
         },
@@ -612,13 +612,13 @@
         },
         {
           "what": "flight: frames.late_share",
-          "value": 0,
+          "value": 0.000067972,
           "limit": "<= 0.01",
           "pass": true
         },
         {
           "what": "flight: frames.late_ms_max",
-          "value": 0.21252,
+          "value": 1.918089,
           "limit": "<= 16.666666666666668",
           "pass": true
         }
@@ -633,19 +633,19 @@
       "checks": [
         {
           "what": "flight: cpu.selection_us.p99",
-          "value": 454,
+          "value": 483.5,
           "limit": "<= 500",
           "pass": true
         },
         {
           "what": "flight: cpu.items_and_uploads_us.p99",
-          "value": 724.6,
+          "value": 738.1,
           "limit": "<= 800",
           "pass": true
         },
         {
           "what": "flight: frames.cpu_frame_ms.p99",
-          "value": 1.9454,
+          "value": 2.0636,
           "limit": "<= 4",
           "pass": true
         }
@@ -654,7 +654,7 @@
     {
       "id": "A7",
       "name": "visibility GPU",
-      "status": "FAIL",
+      "status": "pass",
       "note": "on flight with Hi-Z off and on; P99 over every measured frame, frames without GPU timestamps counted as the slowest (missing when they reach the 99th percentile); the G-buffer P99 is reported against contract §7's 1.9 ms; above it is a recorded deviation, not a fail",
       "missing": [],
       "checks": [
@@ -666,13 +666,13 @@
         },
         {
           "what": "flight: gpu_ms.visibility.p99_all",
-          "value": 0.098304,
+          "value": 0.09776,
           "limit": "<= 0.25",
           "pass": true
         },
         {
           "what": "flight: gpu_ms.gbuffer_both.p99_all",
-          "value": 1.270784,
+          "value": 1.257472,
           "limit": "reported",
           "pass": null
         },
@@ -684,13 +684,13 @@
         },
         {
           "what": "flight-hiz: gpu_ms.visibility.p99_all",
-          "value": 0.278496,
+          "value": 0.169216,
           "limit": "<= 0.25",
-          "pass": false
+          "pass": true
         },
         {
           "what": "flight-hiz: gpu_ms.gbuffer_both.p99_all",
-          "value": 1.317888,
+          "value": 1.292256,
           "limit": "reported",
           "pass": null
         }
@@ -729,25 +729,25 @@
         },
         {
           "what": "flight: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.118272,
+          "value": 0.151392,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "lowpass: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.215168,
+          "value": 0.262656,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "descent: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.018272,
+          "value": -0.032032,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "edge: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.119776,
+          "value": 0.229184,
           "limit": "reported",
           "pass": null
         }
@@ -986,7 +986,7 @@
       "checks": [
         {
           "what": "flight-warm: disk hits among level >= 3 lookups",
-          "value": 0.996120054,
+          "value": 0.995860343,
           "limit": ">= 0.9",
           "pass": true
         },
@@ -1010,7 +1010,7 @@
         },
         {
           "what": "cache-entries: byte_equal_void_records",
-          "value": 66,
+          "value": 67,
           "limit": "reported",
           "pass": null
         }
@@ -1094,7 +1094,7 @@
         },
         {
           "what": "flight: pool.use_max_share",
-          "value": 0.091888428,
+          "value": 0.09185791,
           "limit": "<= 0.6",
           "pass": true
         }
@@ -1110,35 +1110,35 @@
     }
   ],
   "reports": {
-    "flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight.json",
-    "lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-lowpass.json",
-    "descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-descent.json",
-    "edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-edge.json",
-    "edits": "\\\\?\\docs\\bench\\e4\\e3\\e3-edits.json",
-    "flight-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight-hiz.json",
-    "lowpass-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-lowpass-hiz.json",
-    "descent-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-descent-hiz.json",
-    "edge-hiz": "\\\\?\\docs\\bench\\e4\\e3\\e3-edge-hiz.json",
-    "check-flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-flight.json",
-    "check-lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-lowpass.json",
-    "check-descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-descent.json",
-    "check-edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-check-edge.json",
-    "holes-flight": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-flight.json",
-    "holes-lowpass": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-lowpass.json",
-    "holes-descent": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-descent.json",
-    "holes-edge": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-edge.json",
-    "holes-no-walls": "\\\\?\\docs\\bench\\e4\\e3\\e3-holes-no-walls.json",
-    "pop": "\\\\?\\docs\\bench\\e4\\e3\\e3-pop.json",
-    "pop-flat": "\\\\?\\docs\\bench\\e4\\e3\\e3-pop-flat.json",
-    "silhouette": "\\\\?\\docs\\bench\\e4\\e3\\e3-silhouette.json",
-    "fade": "\\\\?\\docs\\bench\\e4\\e3\\e3-fade.json",
-    "throughput": "\\\\?\\docs\\bench\\e4\\e3\\e3-throughput.json",
-    "hiz-images": "\\\\?\\docs\\bench\\e4\\e3\\e3-hiz-images.json",
-    "determinism": "\\\\?\\docs\\bench\\e4\\e3\\e3-determinism.json",
-    "stability": "\\\\?\\docs\\bench\\e4\\e3\\e3-stability.json",
-    "lattice": "\\\\?\\docs\\bench\\e4\\e3\\e3-lattice.json",
-    "flight-warm": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight-warm.json",
-    "cache-entries": "\\\\?\\docs\\bench\\e4\\e3\\e3-cache-entries.json"
+    "flight": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-flight.json",
+    "lowpass": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-lowpass.json",
+    "descent": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-descent.json",
+    "edge": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-edge.json",
+    "edits": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-edits.json",
+    "flight-hiz": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-flight-hiz.json",
+    "lowpass-hiz": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-lowpass-hiz.json",
+    "descent-hiz": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-descent-hiz.json",
+    "edge-hiz": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-edge-hiz.json",
+    "check-flight": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-check-flight.json",
+    "check-lowpass": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-check-lowpass.json",
+    "check-descent": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-check-descent.json",
+    "check-edge": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-check-edge.json",
+    "holes-flight": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-holes-flight.json",
+    "holes-lowpass": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-holes-lowpass.json",
+    "holes-descent": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-holes-descent.json",
+    "holes-edge": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-holes-edge.json",
+    "holes-no-walls": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-holes-no-walls.json",
+    "pop": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-pop.json",
+    "pop-flat": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-pop-flat.json",
+    "silhouette": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-silhouette.json",
+    "fade": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-fade.json",
+    "throughput": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-throughput.json",
+    "hiz-images": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-hiz-images.json",
+    "determinism": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-determinism.json",
+    "stability": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-stability.json",
+    "lattice": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-lattice.json",
+    "flight-warm": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-flight-warm.json",
+    "cache-entries": "\\\\?\\target\\u11-proof\\session\\engine\\docs\\bench\\e4\\e3\\e3-cache-entries.json"
   },
-  "wall_seconds": 4640.5342599
+  "wall_seconds": 4604.387609
 }
