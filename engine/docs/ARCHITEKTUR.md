@@ -538,7 +538,10 @@ coarse cell, differing-cell fraction below a pinned threshold.
   The object fade intersects each item's threshold mask. Set 0 uses the frame's default maps.
 - **E4 frame extras.** `rebase` transforms the previous camera and object poses together.
   `FrameExtras` records `after_lighting` into HDR, `sky_layer` after TAA, then `overlay_3d`
-  after composite and bounds. Active HDR alpha carries transmittance T, resolved by TAA.
+  after composite and bounds. Between TAA and `sky_layer` the E4 renderer runs `far_terrain`; in
+  `sky_layer`, after `record_sky`, it adds the analytic far cubes (`UNIVERSUM.md` §6.1, L32). Active HDR alpha carries
+  transmittance T, resolved by TAA (on `far_terrain` frames re-cut at far-body rims and multiplied
+  by the far hulls' transmissions).
   History RGB is rescaled by the current/previous pre-exposure ratio (`UNIVERSUM.md` §§6.1–6.7).
 - **Pixel-art sampling:** one sampler, linear mag/min/mip, `Repeat`, anisotropy from the tier; the
   fragment shader snaps UVs to texel centres with an analytic one-pixel edge ramp and samples with
@@ -725,8 +728,8 @@ Sum 12.0 ms + 2.0 ms named reserve (UI, particles, debug, unlisted passes) + 2.6
 submit 2.0, rest 0.7). **Governors** driven by measured pass times, in this order: shadow range,
 LOD bias (τ × 1.0–1.5, also lowers cascade rates), render scale 70–100 % per axis with TAA upscaling.
 
-E4 charges `sky_layer` (≤ 0.25 ms, ≤ 0.6 ms with the map's galaxy march) and `overlay_3d`
-(≤ 0.10 ms) to the 2.0 ms reserve. Universe lighting adds ≤ 0.20 ms within lighting
+E4 charges `sky_layer` (≤ 0.25 ms, ≤ 0.6 ms with the map's galaxy march), `far_terrain`
+(≤ 0.30 ms, a provisional target, `UNIVERSUM.md` L32) and `overlay_3d` (≤ 0.10 ms) to the 2.0 ms reserve. Universe lighting adds ≤ 0.20 ms within lighting
 (≤ 0.35 ms on eclipse frames per `UNIVERSUM.md` §6.8). Universe frame-thread work uses ≤ 0.5 ms of the 0.7 ms rest.
 
 Formats: HDR scene colour and TAA history `Rgba16Float`; `Rg11b10Ufloat` only for attachment-only
@@ -748,7 +751,7 @@ rest ≤ 250 MB.
 |---|---|
 | 0–300 m | exact blocks, full textures, light clipmap, detail vegetation |
 | to the horizon | levels 1 … root_level of the same octree (far cells are at most 6 px, at most 4 px on silhouette and skyline nodes); generated far surfaces tinted from macro maps, authored quads keep their material colour |
-| another body in the sky | own octree down to 4 px edge size, complementary geometry and point weights from 4 to 2 px. Own sun direction, irradiance, eclipse visibility, planetshine and haze, then camera atmosphere |
+| another body in the sky | own octree, drawn down to 2 px edge size; from 20 to 10 px its light passes after TAA to an analytic Lambert cube of its measured per-face albedo, which hands over to a point from 4 to 2 px (`UNIVERSUM.md` §6.6, L32). Own sun direction, irradiance, eclipse visibility, planetshine and haze on the terrain (the cube and the point carry sunlight only until E5), then camera atmosphere |
 | body below 2 px | point with the Lambertian-cube flux of its measured per-face albedo |
 | system star | Sonne is an emissive cube with half-edge `radius_m` and the star's rotation. The post-TAA sky layer resolves its silhouette down to 1.5 px, then draws an equal-flux splat. Irradiance follows luminosity and distance at every orientation (UNIVERSUM §3.7, §6.4, L11). |
 | other stars | energy-conserving splats after TAA within 50 pc, Milky-Way panorama and galaxy volume beyond |
