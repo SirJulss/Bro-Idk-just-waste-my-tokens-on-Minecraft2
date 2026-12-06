@@ -1,7 +1,8 @@
 # From engine/: powershell -NoProfile -ExecutionPolicy Bypass -File docs/bench/e4/pair/run.ps1 -Route flight
 param([Parameter(Mandatory=$true)][string]$Route,
       [string]$Reference='target/u11-baseline', [switch]$Universe,
-      [ValidateSet('vulkan','dx12')][string]$Backend='vulkan', [switch]$BuildOnly)
+      [ValidateSet('vulkan','dx12')][string]$Backend='vulkan', [switch]$BuildOnly,
+      [switch]$SkyPasses, [string]$BuildDirectory, [switch]$ClockTrace)
 $ErrorActionPreference='Continue'
 $engine=(Resolve-Path "$PSScriptRoot/../../../..").Path
 $saved=@{}
@@ -14,19 +15,26 @@ try {
     # The evaluator reads exactly one paired.json per route. Never replace that
     # evidence silently: move the old set aside before measuring a new one.
     $published=Join-Path $base "a-gates/paired/$Route/paired.json"
-    if (-not $Universe -and -not $BuildOnly -and [IO.File]::Exists($published)) {
+    if (-not $Universe -and -not $SkyPasses -and -not $BuildOnly -and [IO.File]::Exists($published)) {
         [Console]::Error.WriteLine("run.ps1: $published exists; move it aside first. It is not overwritten.")
         exit 1
     }
-    $pair=[IO.Directory]::CreateDirectory((Join-Path $base 'pair-build')).FullName
-    $env:CP_CACHE_DIR=Join-Path $engine 'target/paired-cache'
+    $buildDir=if ($BuildDirectory) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory) } else { Join-Path $base 'pair-build' }
+    $pair=[IO.Directory]::CreateDirectory($buildDir).FullName
+    if (-not $SkyPasses -or -not $env:CP_CACHE_DIR) { $env:CP_CACHE_DIR=Join-Path $engine 'target/paired-cache' }
     $env:TEMP=[IO.Directory]::CreateDirectory((Join-Path $pair 'temp')).FullName
     $env:TMP=$env:TEMP
     $env:CP_BACKEND=$Backend
     $env:CARGO_NET_OFFLINE='true'
-    $oldTarget=Join-Path $pair 'reference'
+    # Cargo can reuse workspace-relative fingerprints across source archives.
+    # Keep reference objects, wrappers and drivers private to their archive,
+    # even when -BuildDirectory shares the unchanged current-side dependencies.
+    $referencePair=if ($SkyPasses) {
+        [IO.Directory]::CreateDirectory((Join-Path $base 'sky-pair-build')).FullName
+    } else { $pair }
+    $oldTarget=Join-Path $referencePair 'reference'
     $newTarget=Join-Path $pair 'current'
-    $wrapper=Join-Path $pair 'reference-rustc.exe'
+    $wrapper=Join-Path $referencePair 'reference-rustc.exe'
     & rustc --edition=2024 "$PSScriptRoot/reference_rustc.rs" -o $wrapper
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $env:RUSTC_WRAPPER=$wrapper
@@ -41,6 +49,30 @@ try {
     $paths=@($build | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
         Where-Object reason -eq 'build-script-executed' | ForEach-Object linked_paths | Sort-Object -Unique)
     foreach ($path in $paths) { if ($path) { $flags+=@('-L',$path) } }
+    if ($SkyPasses) {
+        foreach ($variant in 'reference','current') {
+            $release=if ($variant -eq 'reference') { Join-Path $oldTarget 'release' } else { Join-Path $newTarget 'release' }
+            $flags+=@('--extern',"$variant=$release/libcp_app.rlib")
+            foreach ($crate in 'core','render','stream','universe') {
+                $libs=@(Get-ChildItem "$release/deps/libcp_${crate}-*.rlib")
+                if ($libs.Count -ne 1) { throw "Ambiguous or missing cp_$crate in $release" }
+                $flags+=@('--extern',"${variant}_${crate}=$($libs[0].FullName)")
+            }
+        }
+        $driverName=if ($ClockTrace) { 'sky-pairs-clock.exe' } else { 'sky-pairs.exe' }
+        $driver=Join-Path $referencePair $driverName
+        & rustc @flags "$PSScriptRoot/sky.rs" -o $driver
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($BuildOnly) { Write-Output $driver; exit 0 }
+        $out=[IO.Directory]::CreateDirectory((Join-Path $base 'paired-sky')).FullName
+        if ($ClockTrace) {
+            $prefix=Join-Path $out "$Backend-$Route-clock"
+            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -SkyPair -OutputFile "$prefix.csv" -ClockOutput "$prefix-gpu.csv"
+        } else {
+            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -SkyPair -OutputFile (Join-Path $out "$Backend-$Route.csv")
+        }
+        exit 0
+    }
     $driver=Join-Path $pair 'compare.exe'
     & rustc @flags --extern "reference=$oldTarget/release/libcp_app.rlib" --extern "current=$newTarget/release/libcp_app.rlib" "$PSScriptRoot/main.rs" -o $driver
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

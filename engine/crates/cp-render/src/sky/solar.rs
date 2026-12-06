@@ -90,16 +90,19 @@ pub(super) fn prepare(f: &SkyFrame, clip: DMat4, u: &mut Uniforms) -> bool {
     if distance > radius {
         let angle = (radius / distance).asin();
         let corona_width = 0.2 * std::f64::consts::PI.sqrt() * (0.5 * angle).sin();
-        let forward = inv.w_axis.truncate().normalize();
-        let corner = (inv.w_axis + inv.x_axis + inv.y_axis)
-            .truncate()
-            .normalize();
-        let reach = forward.dot(corner).clamp(-1., 1.).acos()
-            + angle
-            + 16.0 * corona_width
-            + 18.0 / f64::from(u.viewport[2]);
-        if reach < std::f64::consts::PI && forward.dot(c / distance) < reach.cos() {
-            return false;
+        let reach = angle + 16.0 * corona_width + 18.0 / f64::from(u.viewport[2]);
+        if reach < std::f64::consts::FRAC_PI_2 {
+            // Each clip-space side bounds a hemisphere. Reject only if the
+            // entire padded angular disc is outside one of those hemispheres.
+            let w = clip.row(3).truncate();
+            let margin = -distance * reach.sin();
+            for axis in [clip.row(0).truncate(), clip.row(1).truncate()] {
+                for plane in [w + axis, w - axis] {
+                    if plane.dot(c) < margin * plane.length() {
+                        return false;
+                    }
+                }
+            }
         }
     }
     let dx = inv.x_axis.truncate() * (2.0 / size.x);

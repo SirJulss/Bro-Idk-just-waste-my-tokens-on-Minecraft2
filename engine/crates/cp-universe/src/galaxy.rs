@@ -1,12 +1,16 @@
 //! Diffuse stellar emission and extinction on the catalogue's galactic disc and bulge.
 pub use crate::catalogue::star_density_parts;
-use crate::{ColorLut, MAX_QUERY_RADIUS, PARSEC, SOLAR_LUMINOSITY, catalogue::sample_star};
+use crate::{
+    ColorLut, HOME_SYSTEM_ID, MAX_QUERY_RADIUS, PARSEC, SOLAR_LUMINOSITY, StarEntry,
+    catalogue::{NAKED_EYE_LIMIT, OBSERVED_RADIUS, sample_star},
+    star_magnitude_v,
+};
 use core::{f64::consts::PI, ops::Range};
 use cp_core::{det, frames::GalaxyPos, hash::Rng, math::DVec3};
 use std::sync::OnceLock;
 
 /// Format and population version of the panorama and the map volume.
-pub const GALAXY_BAKE_VERSION: u32 = 1;
+pub const GALAXY_BAKE_VERSION: u32 = 2;
 #[cfg(test)]
 mod tests;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,17 +21,48 @@ pub struct DensityParts {
 }
 
 // Reproducible luminosity-weighted RGB of the same population as the point catalogue.
-fn mean_luminosity(lut: &ColorLut) -> DVec3 {
-    static MEAN: OnceLock<DVec3> = OnceLock::new();
-    *MEAN.get_or_init(|| {
+const SHELL_BINS: usize = 4;
+const SHELL_STEP: f64 = (OBSERVED_RADIUS - MAX_QUERY_RADIUS) / SHELL_BINS as f64;
+struct Population {
+    all: DVec3,
+    faint: [DVec3; SHELL_BINS],
+}
+fn population(lut: &ColorLut) -> &'static Population {
+    static MEAN: OnceLock<Population> = OnceLock::new();
+    MEAN.get_or_init(|| {
         let mut rng = Rng::new(1, 0);
         let mut sum = DVec3::ZERO;
+        let mut faint = [DVec3::ZERO; SHELL_BINS];
         for _ in 0..65536 {
             let (t, l) = sample_star(&mut rng);
-            sum += lut.color(t) * (l * SOLAR_LUMINOSITY);
+            let star = StarEntry {
+                id: HOME_SYSTEM_ID,
+                position: GalaxyPos::ORIGIN,
+                temperature: t,
+                luminosity: l * SOLAR_LUMINOSITY,
+                system_seed: 0,
+            };
+            let rgb = lut.color(t) * star.luminosity;
+            sum += rgb;
+            // Inverse square dimming gives m(d) = m(1 pc) + 5 log10(d/pc).
+            let limit = PARSEC
+                * det::powf(
+                    10.,
+                    (NAKED_EYE_LIMIT - star_magnitude_v(&star, PARSEC)) / 5.,
+                );
+            for (i, bin) in faint.iter_mut().enumerate() {
+                let end = MAX_QUERY_RADIUS + (i + 1) as f64 * SHELL_STEP;
+                *bin += rgb * det::clamp((end - limit) / SHELL_STEP, 0., 1.);
+            }
         }
-        sum / 65536.0
+        Population {
+            all: sum / 65536.,
+            faint: faint.map(|s| s / 65536.),
+        }
     })
+}
+fn mean_luminosity(lut: &ColorLut) -> DVec3 {
+    population(lut).all
 }
 /// Population-averaged emission in W/m³ per linear colour channel.
 pub fn luminosity_density(offset: DVec3, lut: &ColorLut) -> [f64; 3] {
@@ -45,6 +80,15 @@ fn shared_lut() -> &'static ColorLut {
 }
 /// Integrated linear radiance (W/m²/sr). exclude_radius is measured from the observer.
 pub fn milky_way_radiance(observer: &GalaxyPos, direction: DVec3, exclude_radius: f64) -> [f64; 3] {
+    integrate_radiance(observer, direction, exclude_radius, &[])
+}
+
+fn integrate_radiance(
+    observer: &GalaxyPos,
+    direction: DVec3,
+    exclude_radius: f64,
+    faint: &[DVec3],
+) -> [f64; 3] {
     let origin = GalaxyPos::delta(&GalaxyPos::ORIGIN, observer);
     let direction = direction.normalize_or_zero();
     let start = det::clamp(exclude_radius, 0.0, 25000.0 * PARSEC);
@@ -52,8 +96,8 @@ pub fn milky_way_radiance(observer: &GalaxyPos, direction: DVec3, exclude_radius
     let mean = mean_luminosity(shared_lut());
     let mut transmission = DVec3::ONE;
     let mut light = DVec3::ZERO;
-    for i in 0..128 {
-        let p = origin + direction * (start + (f64::from(i) + 0.5) * step);
+    let mut integrate = |mid: f64, step: f64, mean: DVec3| {
+        let p = origin + direction * mid;
         let n = star_density_parts(p);
         let tau = dust(p, n.disc) * step;
         let emission = mean * ((n.disc + n.bulge) * step / (4.0 * PI));
@@ -67,6 +111,16 @@ pub fn milky_way_radiance(observer: &GalaxyPos, direction: DVec3, exclude_radius
             light[c] += transmission[c] * emission[c] * gain;
             transmission[c] *= det::exp(-depth);
         }
+    };
+    for (i, &emission) in faint.iter().enumerate() {
+        integrate(
+            MAX_QUERY_RADIUS + (i as f64 + 0.5) * SHELL_STEP,
+            SHELL_STEP,
+            emission,
+        );
+    }
+    for i in 0..128 {
+        integrate(start + (f64::from(i) + 0.5) * step, step, mean);
     }
     light.to_array()
 }
@@ -88,7 +142,12 @@ pub fn bake_sky_rows(observer: &GalaxyPos, size: u32, rows: Range<u32>, out: &mu
                     (1.0 - u.abs()) * v.signum(),
                 )
             };
-            let [r, g, b] = milky_way_radiance(observer, dir, MAX_QUERY_RADIUS);
+            let [r, g, b] = integrate_radiance(
+                observer,
+                dir,
+                OBSERVED_RADIUS,
+                &population(shared_lut()).faint,
+            );
             out[row * size as usize + x as usize] = [r as f32, g as f32, b as f32, 1.0];
         }
     }

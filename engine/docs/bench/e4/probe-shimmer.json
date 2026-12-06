@@ -2,28 +2,108 @@
   "schema": 3,
   "probe": "shimmer",
   "data": {
-    "zenith_radiance": 0.0000000019467960576946552,
-    "zenith_tick": 4675636,
-    "zenith_sun_elevation_deg": -20.000495232414714,
+    "tick": 375301,
+    "night_detections": 0,
+    "night_pre_exposure": 18.730512619018555,
+    "night_candidate_peaks": 58,
+    "catalogue_on_off_min_display_codes": 8,
+    "catalogue_magnitude_limit": 6.5,
+    "matching_radius_px": 0.75,
+    "pan_display_relative_std_max": null,
+    "pan_display_raw_relative_std_max": null,
+    "pan_worst_track": null,
+    "isolated_worst_track": null,
+    "pan_background": "median of on-sensor pixels in the 9x9 minus 5x5 annulus",
+    "still_std_max": null,
+    "pan_relative_std_max": null,
+    "pan_tracks": 0,
+    "zenith_radiance": 0.0000000018514106081557458,
+    "zenith_tick": 352883,
+    "zenith_sun_elevation_deg": -20.000493245544593,
+    "historical_77928s_sun_elevation_deg": -19.964086334602356,
+    "historical_77928s_zenith_radiance": 0.0000004190756941468976,
+    "planet_free_zenith_radiance": 0.0000000018347918739891611,
+    "planet_free_zenith_tick": 4675636,
+    "planet_free_zenith_sun_elevation_deg": -20.000495232414714,
     "planetary_point_tick": 214800,
     "planetary_points": [
       {
         "body": 7,
-        "source_contrast_codes": 254,
+        "source_contrast_codes": 255,
         "still_std": 0,
-        "pan_relative_std": 0.004798183901106132
+        "pan_raw_relative_std": 0.004623710699585977,
+        "pan_ring_relative_std": 0.036247067543993663,
+        "pan_relative_std": 0.004623710699585977
       }
     ],
-    "night_detections": 1166,
+    "darkest_tick": 375301,
+    "darkest_sun_elevation_deg": -1.33922611636977,
+    "evening_crossing_tick": 185226,
+    "sunrise_tick": 376910,
+    "reflector_horizontal_darkest": 0.0000031499593806283802,
+    "reflector_horizontal_start": 0.00002888997385832161,
+    "night_start": {
+      "tick": 214800,
+      "night_detections": 245,
+      "night_pre_exposure": 14607.0966796875,
+      "night_candidate_peaks": 249,
+      "catalogue_on_off_min_display_codes": 8,
+      "catalogue_magnitude_limit": 6.5,
+      "matching_radius_px": 0.75,
+      "pan_display_relative_std_max": 0.12354166012865433,
+      "pan_display_raw_relative_std_max": 0.12354166012865433,
+      "pan_worst_track": {
+        "star_id": 991354760603959299,
+        "magnitude": 3.1102570748943528,
+        "start_x_px": 635.8253913085024,
+        "start_y_px": 721.5967448446902,
+        "shot_relative_std": 0.12354166012865433,
+        "full_hdr_relative_std": 0.006318150525276256,
+        "isolated_relative_std": 0.006328578006139636,
+        "shot_min": 0.004769345736014631,
+        "shot_max": 0.008206793173135272
+      },
+      "isolated_worst_track": {
+        "star_id": 996702798044332035,
+        "magnitude": 2.4186395453714375,
+        "start_x_px": 1242.623947685493,
+        "start_y_px": 1040.160774785176,
+        "relative_std": 0.05141481846205308,
+        "min_pixel_t": 0.25927734375,
+        "max_pixel_t": 0.85595703125,
+        "invertible_frames": 64,
+        "without_t_relative_std": 0.0048960679241984335
+      },
+      "pan_background": "median of on-sensor pixels in the 9x9 minus 5x5 annulus",
+      "still_std_max": 0.0013913539247598448,
+      "pan_relative_std_max": 0.05141481846205308,
+      "pan_tracks": 238
+    },
+    "night_start_zenith_radiance": 0.0000000013153508837682182,
+    "zenith_reflectors_above_horizon": [
+      4,
+      5,
+      8
+    ],
+    "darkest_planetary_points": [
+      {
+        "body": 3,
+        "source_contrast_codes": 46,
+        "still_std": 0.00000000000000033306690738754696,
+        "pan_raw_relative_std": 0.0015959692017680507,
+        "pan_ring_relative_std": 0.014680586025624262,
+        "pan_relative_std": 0.0015959692017680507
+      },
+      {
+        "body": 8,
+        "source_contrast_codes": 2,
+        "still_std": 0.0000000000000004440892098500626,
+        "pan_raw_relative_std": 0.0015083435012589544,
+        "pan_ring_relative_std": null,
+        "pan_relative_std": 0.0015083435012589544
+      }
+    ],
     "noon_detections": 0,
-    "night_candidate_peaks": 1167,
-    "noon_candidate_peaks": 32,
-    "catalogue_on_off_min_display_codes": 8,
-    "catalogue_magnitude_limit": 6.5,
-    "matching_radius_px": 0.75,
-    "pan_display_relative_std_max": 0.08683977766312975,
-    "still_std_max": 0.001399611290575249,
-    "pan_relative_std_max": 0.017477381872730968,
-    "pan_tracks": 1151
+    "noon_candidate_peaks": 46
   }
 }
