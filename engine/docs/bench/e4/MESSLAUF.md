@@ -1,5 +1,95 @@
 # E4 · Messprotokoll
 
+## U11 auf Vulkan und DX12 · Arbeitslauf auf `bc9905c9`
+
+Gemessen ab 5.12.2026 auf der GTX 1080 mit Treiber 582.53, Vulkan mit Draw-Pfad A und DX12 mit FXC und Draw-Pfad B. Referenz ist `d4f650594d7424cfb7e7499a9327225fc3c56566`. Im Arbeitsbaum fehlten die L15-Bilder und der A-Gate-Lauf. Der Ausgangsstand stellt seine Legacy-Bibliothek aus den aktuellen E4-Dateien zusammen und ersetzt nur die Lichtbindung und die Adressierung der Bodenkarten. Der Karten-Lauf unten liefert den bildweisen Vorhervergleich. Zwischen seinem `6eaa4dc8` und `bc9905c9` sind die Rendererquellen und die E2/E3-Aufnahmepfade identisch. Die Untersuchung verwendet getrennte Offline-Release-Builds und Caches im Arbeitsbaum.
+
+**Compilervergleich vor der Änderung.** Ein kleiner Messtreiber unter `target/u11-proof` ruft die reguläre `shot`-CLI mit der jeweiligen Release-Bibliothek auf. Er speichert die Debug-Meldung von `wgpu_hal::dx12::device` direkt nach Nagas HLSL-Writer und vor dem Aufruf von FXC. Bei identischer Pipeline-Reihenfolge unterscheiden sich 18 von 25 HLSL-Texten des Renderers (zwei interne wgpu-Stufen zusätzlich, beide gleich). Der größte Unterschied liegt in `fs_lighting`, mit 77.938 Byte bei L15 und 159.956 Byte im Ausgangsstand. Das HLSL enthält dort unter anderem den neuen Zweig um die Spiegelung und den Aufruf von `mirror_sun_core`. Bei der Gegenübersetzung mit FXC (`/Ges`, Shader Model 5.1) unterscheiden sich die Instruktionsblöcke in 13 Stufen. Im Licht-Fragmentshader wächst der SHEX-Block von 101.096 auf 102.320 Byte. Damit steht die Abweichung bereits im Compiler-Eingang und im ausführbaren Shader.
+
+**Änderung.** Die sieben Voxelmodule und ihre transitiven Includes kommen für `new_legacy` aus 16 unveränderten WGSL-Dateien des Referenzarchivs. Der Test `legacy_modules_match_the_expanded_l15_sources` prüft die sieben expandierten Texte einschließlich ihrer Includes. Das allgemeine UI-Overlay war in beiden Versionen identisch und verwendet seine gemeinsame Bibliothek. Für eine separate Overlay-Bibliothek müsste der Konstruktor in `cp-render/src/overlay/mod.rs` die gewählte Quelle entgegennehmen. Für den E4-Kontrollvergleich wurde Kamera 06 vor der Änderung auf Vulkan und DX12 mit dem gesicherten Release-Binary aufgenommen.
+
+**Wiederaufnahme und Auswertung.** Beim erneuten Start nach einer Unterbrechung durch GPU-Arbeit in einem anderen Worktree blieben die elf Vulkan-E2-Bilder und vierzehn Vulkan-E3-Bilder erhalten. Gate 11 meldete für Vulkan die sechs fehlenden Würfelkameras und für DX12 alle 31 fehlenden Dateien mit getrenntem Status `not_measurable`. Die Unit-Tests für die Backend-Zuordnung, den fehlenden zweiten Lauf und einen Grenzwertverstoß bestehen. U17 und U18 werten jetzt `checks.crack_pixels` mit Grenze 0 aus und berichten `checks.enclosed_pixels` und `checks.aperture_pixels` als Diagnosen. Im Test bestehen neun eingeschlossene Pixel bei null Rissen, ein Riss verletzt die Grenze, ohne Risszähler fehlt die Messung. Die alten eingecheckten Routenberichte ergeben für U17 und U18 daher `not_measurable`.
+
+Die 62 Referenz-PNGs liegen vollständig vor. Ein zweiter Aufruf mit `-ImagesOnly` endete mit 0 und ließ alle 62 Änderungszeiten unverändert. Beim ersten Anlegen des eingefrorenen Lichtshaders meldete wgpu `NotFound("lighting_mode")`. Der Aufrufer hatte auch dem Legacy-Shader die E4-Overrides `lighting_mode` und `simple_surface` übergeben. Er übergibt sie jetzt ausschließlich beim Bau des E4-Renderers. L15 verwendet die ursprüngliche leere Konstantenliste.
+
+**Isolierte Gegenprobe auf DX12.** Ein zweiter Build aus `bc9905c9` erhielt ausschließlich für das Legacy-Lichtmodul den expandierten L15-Text mit leerer Konstantenliste. Culling, G-Buffer, TAA und Composite behielten ihre bisherigen Shader. Die beiden roten Kameras 02 und 14 ergaben bereits damit exakt die Referenz-PNGs. Der geänderte Eingang des Lichtpasses reicht also zur Erklärung beider Grenzwertverletzungen. Mit dem vollständigen eingefrorenen Satz stimmen alle 27 HLSL-Texte einschließlich der beiden wgpu-internen Stufen byteweise mit L15 überein. Auch alle 25 erneut kompilierten FXC-Blobs des Renderers sind byte-identisch.
+
+**E4-Kontrolle.** Kamera 06 bei 1920 × 1080 ist auf beiden Backends vor und nach der Änderung byte-identisch. Die PNG-Datei auf Vulkan hat 1.105.631 Byte und SHA-256 `fde7c9a41931fc0728ae7e96667fe094479514fb0aac24f6b8ab39bab3cd564f`. Auf DX12 sind es 1.105.612 Byte und `32f160e0c73e016b9da3a8eb03cfc37dbf3485ccd06a8ef36cee939f473d3912`.
+
+Die Testläufe für U1–U10, U12, U14, U23 und U24 bestehen mit 98 ausgeführten Tests in 29 Einzelaufrufen, alle Exitcodes 0. Die neue Positionsprobe findet 12 von 12 Punkten, die acht Silhouetten haben maximal 0,8231 px Schwerpunktfehler. In der Finsternisprobe beträgt das Leuchtdichteverhältnis im Mondschatten 0,2002 %, am Boden sind Direktlichtverhältnis und Sonnenbeitrag der Himmelsebene 0. Die beiden U23-Transfer-PNGs stimmen für alle 2.073.600 Pixel und als Dateien überein.
+
+Die vollständige DX12-Suite `cargo test --offline -p cp-render -- --test-threads=1` endete mit Exitcode 0 (341 bestanden, sechs bestehende Ignorierungen). Drei Anläufe der Vulkan-A-Referenz wurden um 22:06, 23:31 und 23:43 Uhr während der ersten Flugroute verworfen, als andere Worktrees die GPU nutzten. Aus diesen Versuchen ging kein Wert in die Abnahme ein.
+
+Die offizielle Auswertung der neuen Tests und Positions-/Finsternisproben in einer separaten Berichtskopie meldete U1–U10, U12, U14, U23 und U24 als bestanden. Sternkatalog und Beobachterbericht stammten bei dieser Zwischenauswertung aus dem vorliegenden Berichtssatz. Ohne die A-Referenz lautete U11 trotz der 62 bestandenen Bilder auf `not_measurable`; der E4-Gesamtlauf hatte Exitcode 1.
+
+Am 6.12. endete `check.ps1` auf Vulkan um 01:45 Uhr und im Abschlusslauf um 05:00 Uhr jeweils mit Exitcode 0. Der Formatcheck, Clippy für alle Targets mit `-D warnings` und die Workspace-Tests bestanden. Die Summen einschließlich Dokumentationstests sind in beiden Läufen 1.628 bestanden, 0 fehlgeschlagen und 23 bereits ignoriert. Der standardmäßig ignorierte U11-Bildtest lief gesondert auf beiden Backends im Release-Profil, siehe unten.
+
+**A-Referenz aus dem Git-Archiv.** Der Vulkan-Lauf von 01:52 bis 03:10 Uhr dauerte 4.724,83 s und schrieb alle 29 E3-Einzelberichte sowie `a-gates/acceptance.json`. Gegen die absoluten E3-Grenzen bestanden elf Gates, A1, A6, A9 und A10 lagen außerhalb der Grenzen, fünf Gates sind im internen Bericht als `not run` ausgewiesen. Die acht externen Suiten in `a-gates/external.json` bestanden mit 48 Tests und jeweils Exitcode 0. Das L15-Skript endete mit Exitcode 0. Ein weiterer Standardaufruf endete ebenfalls mit 0 und ließ die Änderungszeiten aller 62 PNGs und beider A-Berichte unverändert.
+
+**Vollständiger L15-Vergleich.** Der Arbeitsstand brauchte für die E3-Abnahme 4.604,39 s. Alle acht externen Suiten bestanden erneut. Der E4-Evaluator meldete für U11 `pass` mit 95 von 95 bestandenen Prüfungen. Alle Zeitwerte hielten die absoluten Grenzen ein. In A1 entsprachen die Zähler von Lochprobe und Prüflauf auf jeder Route der Referenz. Sie betrugen im Flug 243/248 Pixel, im Tiefflug 201/206, im Abstieg 301/301 und auf der Kantenroute 359/381. In A9 lag der Anteil innerhalb der Fade-Grenze in beiden Läufen bei 0,725. In A10 waren P95 und Maximum der Pop-Verschiebung mit 0,5630695 und 1,424586451 Zellen identisch. Für diese Sitzung brauchte der Evaluator keine verschachtelten Zeitpaare.
+
+Mit neu gemessenem Sternkatalog (10.788 Sterne bis 6,5 mag) und Beobachterbericht (332 Blätter, maximale Stufe 0, maximaler Verzögerungsanteil 0) bestanden auch U1–U10, U12, U14, U23 und U24. Der E4-Gesamtbericht aus der isolierten Berichtskopie meldete 19 bestandene Gates, fünf Verletzungen (U13, U15, U16, U22, U25) und zwei fehlende Rissmessungen (U17, U18). Der Gesamtbefehl endete mit Exitcode 1. Die für andere Pakete vorhandenen Routenberichte wurden für diese Auswertung wiederverwendet.
+
+Der reguläre Evaluator hat den Abnahmebericht im Arbeitsbaum mit den neuen A-Messwerten, den externen A-Suiten und dem abschließenden Bildlauf neu erzeugt. Der gesamte U11-Eintrag ist inhaltlich identisch mit der isolierten Abnahme. Gegenüber dem vorherigen Bericht ändern sich die drei Gate-Einträge U11, U17 und U18. Die Fehlerliste für fehlende Referenzdateien ist jetzt leer. Die 29 Einzelberichte des Arbeitsstands liegen unter den im Feld `reports` angegebenen Pfaden in `target/u11-proof/session/engine/docs/bench/e4/e3/`. [Abnahmebericht](acceptance.json) · [A-Messwerte](e3-acceptance.json) · [Externe A-Suiten](e3-tests.json)
+
+**Nach der unabhängigen Prüfung (Lead, 6.12.).** Die Prüfung hat alle 31 Bilder auf beiden Backends selbst nachgemessen (je 0 abweichende Pixel) und die 16 eingefrorenen Dateien byteweise mit `d4f65059` verglichen. Zwei Einordnungen: Der eingecheckte Satz unter `docs/bench/e4/e3/` stammt noch vom 2.12.; maßgeblich für U11 sind `e3-acceptance.json` und `e3-tests.json` dieses Laufs. U17 und U18 stehen nur deshalb auf `not_measurable`, weil die eingecheckten Routenberichte den Risszähler noch nicht haben; mit den Zählern des Geländepakets (28 bzw. 75 Risse) sind beide rot zu erwarten, und die `e4-*-check`-Berichte müssen vor einer Bewertung neu geschrieben werden.
+
+**Bildvergleich.** Auf Vulkan waren und sind 31 von 31 PNGs byte-identisch. Auf DX12 steigt die Zahl von 21 auf 31, innerhalb der unveränderten U11-Grenzen vorher 29 und jetzt 31. Die Tabelle zählt Pixel mit mindestens einem abweichenden Kanal. Vorher betrug die maximale Kanaldifferenz auf DX12 in Würfelkamera 02 und 14 jeweils 2, in den übrigen abweichenden Bildern 1. Nachher beträgt sie in jeder Kamera auf beiden Backends 0. Die ersten Release-Tests endeten mit Exitcode 0 nach 141,49 s auf Vulkan und 277,45 s auf DX12. Der Abschlusslauf bestätigte alle 62 PNGs und Exitcode 0 nach 134,79 s bzw. 258,23 s. [Einzelmessungen beider Backends](u11-tests.json)
+
+| Szene und Kamera | Vulkan vorher | Vulkan nachher | DX12 vorher | DX12 nachher |
+|---|---:|---:|---:|---:|
+| hills 00 | 0 | 0 | 0 | 0 |
+| hills 01 | 0 | 0 | 0 | 0 |
+| hills 02 | 0 | 0 | 0 | 0 |
+| hills 03 | 0 | 0 | 0 | 0 |
+| hills 04 | 0 | 0 | 0 | 0 |
+| hills 05 | 0 | 0 | 0 | 0 |
+| hills 06 | 0 | 0 | 0 | 0 |
+| hills 07 | 0 | 0 | 0 | 0 |
+| structures 00 | 0 | 0 | 0 | 0 |
+| structures 01 | 0 | 0 | 0 | 0 |
+| structures 02 | 0 | 0 | 0 | 0 |
+| cube 00 | 0 | 0 | 52 | 0 |
+| cube 01 | 0 | 0 | 34 | 0 |
+| cube 02 | 0 | 0 | 9.645 | 0 |
+| cube 03 | 0 | 0 | 0 | 0 |
+| cube 04 | 0 | 0 | 112 | 0 |
+| cube 05 | 0 | 0 | 0 | 0 |
+| cube 06 | 0 | 0 | 11 | 0 |
+| cube 07 | 0 | 0 | 0 | 0 |
+| cube 08 | 0 | 0 | 0 | 0 |
+| cube 09 | 0 | 0 | 0 | 0 |
+| cube 10 | 0 | 0 | 0 | 0 |
+| cube 11 | 0 | 0 | 0 | 0 |
+| cube 12 | 0 | 0 | 0 | 0 |
+| cube 13 | 0 | 0 | 6 | 0 |
+| cube 14 | 0 | 0 | 2.540 | 0 |
+| cube 15 | 0 | 0 | 375 | 0 |
+| cube 16 | 0 | 0 | 0 | 0 |
+| cube 17 | 0 | 0 | 0 | 0 |
+| cube 18 | 0 | 0 | 16 | 0 |
+| cube 19 | 0 | 0 | 25 | 0 |
+
+**Referenz neu erzeugen.** Im Verzeichnis `engine/` baut der erste Befehl das Git-Archiv offline mit eigenem Cargo-Ziel. Er rendert pro Backend elf E2-Bilder bei 1920 × 1080 und zwanzig E3-Bilder bei 1280 × 720 nach `target/u11-baseline/{e2,e3}` bzw. `target/u11-baseline-dx12/{e2,e3}`. Die beiden Vulkan-A-Referenzsuiten schreiben nach `target/u11-baseline/a-gates/`. Vorhandene Ergebnisse werden übernommen. Für eine neue Sitzung auf einem anderen Rechner oder Treiber erneuert `-Force` alle Referenzen. Mit `-ImagesOnly` lassen sich beide Bildsätze unabhängig vom Zeitlauf fertigstellen. Der zweite Befehl prüft die Bilder mit dem Arbeitsstand und schreibt je Backend den Exitcode und alle 31 Bildmessungen.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File crates/cp-app/src/universe/measure/u11-baseline.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File crates/cp-app/src/universe/measure/test-gates.ps1 -Gate 11 -OutputFile docs/bench/e4/u11-tests.json
+```
+
+Bei Gate 11 gelten selbst gesetzte `E2_REFERENCE` und `E3_REFERENCE` für das mit `CP_BACKEND` gewählte Backend (standardmäßig Vulkan). Das zweite Backend verwendet seine eigenen Referenzordner. Ältere E3-Exporte mit Kameratitel nach der Nummer werden erkannt. Fehlt das Standardbild und gibt es mehrere Titel für dieselbe Nummer, meldet der Lauf die Kamera als nicht messbar.
+
+Für einen neuen vollständigen L15-Vergleich misst der folgende Aufruf anschließend auch die A-Gates des Arbeitsstands und schreibt den E4-Gesamtbericht.
+
+```powershell
+$env:CP_BACKEND = 'vulkan'
+$env:CP_CACHE_DIR = Join-Path (Get-Location).Path 'target/u11-cache'
+$env:CP_E4_EVALUATE_REPORTS = $null
+$env:CP_E4_REUSE_REPORTS = '1'
+$env:CP_E4_REFRESH_REPORTS = 'e3-tests,e3-acceptance'
+cargo run --offline --release -p cp-app --bin cpe -- universe bench --acceptance
+```
+
 ## Himmel nach L30 · 5.12.
 
 Am Start der §8.3-Nacht (Tick 214.800) tragen Glacia und Zephyr zusammen rund 2,89 × 10⁻⁵ zu E_eff bei. Die vorgeschriebene Belichtungsmessung einschließlich Planeten ergibt P = 14.607. Damit liegen viele Sternkerne nahe der Nachweisgrenze. 245 von 249 Kandidaten erreichen acht Displaycodes. Für den schwächsten Teil der Schwenkspuren wirkt sich die 8-Bit-Ausgabe entsprechend stark aus. Der Ringmedian auf schwarzem Himmel ist null, die Maxima der rohen und der hintergrundbereinigten Aufnahme betragen beide 12,354 %. Die AgX-Kontrolle allein ergab 2,445 %, das Maximum aller isolierten Spuren vor dem Composite 5,141 %. Diese Zahlen gehören zu unterschiedlichen Kontrollen. AgX und das ortsfeste Ausgabedither liegen im gemeinsamen `composite()`, das auch der E2/E3-Einstieg aufruft. Ein Eingriff dort braucht einen eigenen E4-Pfad und einen bytegleichen U11-Vergleich.
