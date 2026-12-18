@@ -436,6 +436,9 @@ impl<M: Clone + Send + 'static> Core<M> {
             return false;
         };
         let node = self.tree.node_mut(n);
+        // Level zero never splits, regardless of the six neighbouring classes.
+        let learned_opaque =
+            node.key.level > 0 && !node.is_opaque() && entry.class == NodeClass::Opaque;
         node.class = Some(entry.class);
         node.solid = entry.summary.solid_faces;
         node.content = Content::Held {
@@ -446,6 +449,11 @@ impl<M: Clone + Send + 'static> Core<M> {
         node.content_rev = rev;
         node.failure = None;
         self.stats.mem_hits += 1;
+        // A prefetch can reach the cache before this node exists. Its first
+        // opaque result has the same selection dependencies as a fresh build.
+        if learned_opaque {
+            self.class_due(n);
+        }
         true
     }
 
@@ -1059,7 +1067,9 @@ impl<M: Clone + Send + 'static> Core<M> {
                 (Some(id), false) => {
                     if role.is_in() || member {
                         sink_group.removes.push(id);
-                        removed.push(n);
+                        // The edit can close a neighbour's last exposed wall.
+                        // Keep its old mask until the sink accepts the group.
+                        removed.push((n, role.is_in().then_some(display.walls)));
                     }
                 }
                 (Some(id), true) => {
@@ -1184,7 +1194,13 @@ impl<M: Clone + Send + 'static> Core<M> {
             node.sink_bytes = bytes;
             self.note_held(n);
         }
-        for n in removed {
+        for (n, committed_walls) in removed {
+            // Inside the cut the removal itself applies the new mask (I10,
+            // I11), just as for schedule_dormant_removal. Check coverage
+            // against the committed content and mask at the same instant.
+            if let Some(walls) = committed_walls {
+                self.tree.node_mut(n).shown.walls = walls;
+            }
             self.note_removed(n, produce);
         }
         for (n, display) in displayed {

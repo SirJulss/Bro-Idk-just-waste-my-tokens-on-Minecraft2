@@ -318,6 +318,17 @@ fn residency_color(age_ms: u32, level: u32) -> vec3<f32> {
     return lod_color(level) * 0.5;
 }
 
+// Vertical displacement in metres for a corner of an interior water quad.
+fn water_drop(above: f32, cell: i32, flags: u32, e5: bool) -> f32 {
+    // frame.body.w is the sea radius of the render frame. A moving
+    // object (bit 4) belongs to a different body, regardless of slot.
+    // Preserve the original half-cell rule for archived E4 replays.
+    if e5 && (flags & 16u) != 0u { return 0.; }
+    let covered = e5 && cell >= 16i;
+    let reach = above <= 0.5 * f32(cell) || (covered && above < f32(cell));
+    return select(0., above, cell > 1i && above > 0. && reach);
+}
+
 @vertex
 fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) -> VoxelVertex {
     // Bit 31 of the item index marks the draws of the late phase of Hi-Z culling.
@@ -369,7 +380,6 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
     if frame.body.w > 0.0 && item_layer(item) == LAYER_FLUID && cell_size > 1i && item_up_mode(item) != UP_LEGACY {
         let centre = vec3<i32>(bitcast<i32>(object.reserved));
         let from_centre = vec3<f32>(item.origin + lattice * cell_size - centre);
-        let half_cell = 0.5 * f32(cell_size);
         let altitude = abs(from_centre) - vec3<f32>(frame.body.w);
         // The face is the owner of the quad's cell (the item's up mode; per cell: the dominant
         // axis of the cell's centre). Nothing moves within a cell of an edge of the body,
@@ -382,10 +392,14 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
         let own = select(select(altitude.x, altitude.y, sea_axis == 1u), altitude.z, sea_axis == 2u);
         let others = select(select(altitude.yz, altitude.zx, sea_axis == 1u), altitude.xy, sea_axis == 2u);
         let inner = max(others.x, others.y) <= -f32(cell_size);
-        let reach = own > 0.0 && own <= half_cell;
-        if inner && reach {
+        // The L29 cover includes the water cell intersecting the sea,
+        // even above the centre threshold. At a covered L4/L5 join
+        // both tops can be 11 m high. Lower the top but never the bottom
+        // of a whole cell. Preserve the edge guard and the E4 replay.
+        let drop = water_drop(own, cell_size, object.flags, frame.ground.w > 0.0);
+        if inner && drop > 0.0 {
             let sea_sign = select(1.0, -1.0, (sea_face & 1u) == 1u);
-            moved = -vec3<f32>(axis_unit(sea_axis)) * (own * sea_sign);
+            moved = -vec3<f32>(axis_unit(sea_axis)) * (drop * sea_sign);
         }
         clip += object.local_to_clip[0] * moved.x + object.local_to_clip[1] * moved.y
             + object.local_to_clip[2] * moved.z;

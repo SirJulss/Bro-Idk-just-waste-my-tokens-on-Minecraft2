@@ -57,7 +57,8 @@ pub struct LightRecord {
     /// x: rim weight (L32, §6.6): the coverage after TAA is normalised to the projected
     /// reference hull. y: 1 while the body's terrain is drawn, so that a nearer body's
     /// rim keeps its relief in front of this body's disc (§6.6); 0 for a pure point, a
-    /// body hidden behind the sun and a body that is not shown. z, w reserved. At byte 192.
+    /// body hidden behind the sun and a body that is not shown. z: E5 resolved night
+    /// luminance target, zero outside live perception. w reserved. At byte 192.
     pub rim: [f32; 4],
     pub reserved: [[u32; 4]; 3],
 }
@@ -87,12 +88,14 @@ pub struct UniverseData {
     pub columns: [[f32; 4]; 4],
     /// Stellar local-to-render rotation, xyzw, at byte 144.
     pub star_rotation: [f32; 4],
+    /// E5 [0][0] stores the f32 bits of 1 - solar sky gain, zero for physical observations.
     pub reserved_header: [[u32; 4]; 6],
     pub lights: [LightRecord; MAX_LIGHT_SLOTS],
     pub occluders: [OccluderRecord; MAX_OCCLUDERS],
     /// Per slot, the six face radiances (+X, −X, +Y, −Y, +Z, −Z in body axes) of the
-    /// analytic far cube: unobscured pre-exposed Lambert RGB after camera extinction.
-    /// Alpha is the face-mean stellar visibility. Terrain applies its local eclipse.
+    /// analytic far cube: pre-exposed Lambert RGB after camera extinction. Normally
+    /// unobscured. When rim.z is positive RGB includes the eclipse and the subsequent
+    /// night floor. Alpha always records the face-mean stellar visibility.
     pub far_faces: [[[f32; 4]; 6]; MAX_LIGHT_SLOTS],
     /// Linear D19 material reflectance before lighting, haze and exposure; alpha reserved.
     pub face_albedo: [[[f32; 4]; 6]; MAX_LIGHT_SLOTS],

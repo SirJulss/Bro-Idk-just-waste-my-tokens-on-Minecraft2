@@ -803,8 +803,11 @@ fn root_terrain_photometry() {
 /// that ran before it. Round 4 ran all passes in one session: adding Thalassa's 120° pass
 /// moved Glacia's chain values (45° far-field error 3.130 → 2.703 %), and `rim_ghosts` followed
 /// whatever the chain passes had left streamed (review of round 4).
-fn handover_session(key: &str) -> Result<(Session, cp_core::ids::BodyId), Failure> {
-    let mut s = Session::configured(cp_stream::StreamMode::DETERMINISTIC, None)?;
+fn handover_session(
+    key: &str,
+    settings: Option<super::Settings>,
+) -> Result<(Session, cp_core::ids::BodyId), Failure> {
+    let mut s = Session::open_render(cp_stream::StreamMode::DETERMINISTIC, None, false, settings)?;
     let body = s
         .scene
         .system()
@@ -826,7 +829,7 @@ fn face_luminance(s: &Session, body: cp_core::ids::BodyId) -> Result<[f64; 6], F
     Ok(albedo.map(|rgb| rgb.dot(luminance)))
 }
 
-pub(super) fn handover() -> Result<Json, Failure> {
+pub(super) fn handover(settings: Option<super::Settings>) -> Result<Json, Failure> {
     let time = SimTime::ZERO;
     let mut rows = Vec::new();
     let mut approach = Vec::new();
@@ -844,7 +847,7 @@ pub(super) fn handover() -> Result<Json, Failure> {
             passes.push((120., false));
         }
         for (phase_deg, drift) in passes {
-            let (mut s, body) = handover_session(key)?;
+            let (mut s, body) = handover_session(key, settings)?;
             let wide = super::hdr::LinearReadback::new(&s, 256, 256)?;
             let face_y = face_luminance(&s, body)?;
             let pass = Recede {
@@ -863,7 +866,7 @@ pub(super) fn handover() -> Result<Json, Failure> {
                 reported.push(row.with("gated", false));
             }
         }
-        let (mut s, body) = handover_session(key)?;
+        let (mut s, body) = handover_session(key, settings)?;
         let readback = super::hdr::LinearReadback::new(&s, 24, 24)?;
         let face_y = face_luminance(&s, body)?;
         let gate = Recede {
@@ -885,7 +888,7 @@ pub(super) fn handover() -> Result<Json, Failure> {
                 .with("relative_flux_error_max", gate.relative_flux_error_max),
         );
     }
-    let ghosts = rim_ghosts("cubeplanet:kiesel", time)?;
+    let ghosts = rim_ghosts("cubeplanet:kiesel", time, settings)?;
     Ok(Json::object()
         .with("fixed_exposure", 1.)
         .with("phase_deg", 45.)
@@ -1147,7 +1150,11 @@ fn projected_hull(
 /// (`far_terrain`'s 3×3 search reaches 1), and how far hull pixels lie from it (the rim fill
 /// takes a terrain sample within 1). Not gated. Each of the three passes runs in its own fresh
 /// session ([`handover_session`]).
-fn rim_ghosts(key: &str, time: SimTime) -> Result<Json, Failure> {
+fn rim_ghosts(
+    key: &str,
+    time: SimTime,
+    settings: Option<super::Settings>,
+) -> Result<Json, Failure> {
     let (w, h) = (GHOST_WINDOW.0 as usize, GHOST_WINDOW.1 as usize);
     let origin = (
         f64::from((SIZE.0 - GHOST_WINDOW.0) / 2),
@@ -1162,7 +1169,7 @@ fn rim_ghosts(key: &str, time: SimTime) -> Result<Json, Failure> {
         ("drift 0.3 px/frame", 0.3),
         ("pan 3 px/frame", 3.),
     ] {
-        let (mut s, body) = handover_session(key)?;
+        let (mut s, body) = handover_session(key, settings)?;
         body_id = Some(body);
         let s = &mut s;
         let readback = ResolveReadback::new(s)?;
@@ -2015,7 +2022,7 @@ impl Readers {
             .map_err(failure)?
             .ok_or_else(|| failure("missing pan depth"))?;
         let image = s.image()?;
-        let hdr = self.linear.submitted(s)?;
+        let hdr = self.linear.composite(s)?;
         let alpha = self.transmission.read(s)?;
         let exposure = s
             .renderer
@@ -2105,6 +2112,12 @@ impl Instant<'_> {
                 )));
             }
             exposures.push(readout.exposure);
+            // Only CP_U16_LAYER_DIR requests this replay. Reuse the submitted
+            // sky bindings before drawing the separated fields on the same
+            // scratch target. No extra simulation or temporal resolve.
+            let panorama = trace.as_mut().and_then(|trace| {
+                trace.capture(|| self.readers.linear.panorama_field(s, self.meter))
+            });
             for (sky, group) in &mut fields {
                 let isolated: Vec<f64> = self
                     .readers
@@ -2119,7 +2132,12 @@ impl Instant<'_> {
                         tracks[j].sample(&readout, at, Some(isolated.as_slice()));
                         if let Some(trace) = &mut trace {
                             let star = self.matches[&points[j]].0.id.0;
-                            trace.record(k, j, star, &layers, &readout, &tracks[j]);
+                            let samples = held::Layers {
+                                scene_sky: &layers,
+                                panorama: panorama.as_deref(),
+                                isolated: &isolated,
+                            };
+                            trace.record(k, j, star, samples, &readout, &tracks[j]);
                         }
                     }
                 }

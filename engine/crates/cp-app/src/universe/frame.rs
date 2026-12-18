@@ -58,7 +58,8 @@ impl GridCut {
 }
 
 pub struct UniverseScene {
-    world: Worlds,
+    pub(super) world: Worlds,
+    pub(super) fixture_edits: Vec<cp_voxel::EditReceipt>,
     soi: SoiTable,
     clock: Clock,
     scene: Scene,
@@ -76,6 +77,12 @@ pub struct UniverseScene {
     cuts: Vec<GridCut>,
     stats: UniverseStats,
     governor: BiasGovernor,
+    lighting_governor: Option<super::governor::Governor>,
+    pub(super) layers: Option<light::Layers>,
+    meter: Option<super::exposure::Meter>,
+    pub(super) menu: Option<super::menu::Menu>,
+    live_light: bool,
+    pub(super) enclosure_gain: f32,
     stream_mode: StreamMode,
     number: u64,
     clock_ms: u32,
@@ -99,6 +106,7 @@ pub struct UniverseScene {
     faint: faint::FaintField,
     /// The map labels' placements over frames (beauty round 2, O3).
     labels: maps::LabelLayout,
+    map_guides: Option<maps::GuideBook>,
 }
 /// How far (m) the optical centre moved in its observer frame since `previous` (L22). A
 /// tripod at rest on a body does not move there, however fast the target's frame turns.
@@ -128,7 +136,214 @@ pub(super) fn stream_config(mode: StreamMode) -> StreamConfig {
     }
 }
 
+pub(super) fn allows_haze(mode: &ViewMode) -> bool {
+    matches!(mode, ViewMode::Eye)
+}
+
+fn meter_policy(mode: super::governor::Mode) -> bool {
+    !matches!(mode, super::governor::Mode::Deterministic)
+}
+
+fn ray_workload(
+    user: crate::settings::RayTracing,
+) -> Result<Option<cp_render::ray_query::RaySettings>, Failure> {
+    use crate::settings::{AsUpdate, Denoise};
+    use cp_render::ray_query as ray;
+    if !user.enabled {
+        return Ok(None);
+    }
+    let settings = ray::RaySettings {
+        rays_per_pixel: user.rays_per_pixel,
+        bounces: user.bounces,
+        resolution: user.resolution,
+        range_m: user.range_m,
+        denoise: match user.denoise {
+            Denoise::Off => ray::Denoise::Off,
+            Denoise::Temporal => ray::Denoise::Temporal,
+            Denoise::Spatiotemporal => ray::Denoise::Spatiotemporal,
+        },
+        as_update: match user.as_update {
+            AsUpdate::EveryFrame => ray::AsUpdate::EveryFrame,
+            AsUpdate::EveryN => ray::AsUpdate::EveryN(
+                user.n
+                    .ok_or_else(|| failure("missing acceleration structure update interval"))?,
+            ),
+            AsUpdate::OnChange => ray::AsUpdate::OnChange,
+        },
+    };
+    settings.validate().map_err(failure)?;
+    Ok(Some(settings))
+}
+
+#[test]
+fn e5_raster_and_ray_workloads_only_cross_the_device_boundary_on_explicit_request() {
+    let mut profile = crate::settings::Settings::for_tier(cp_render::settings::Tier::High)
+        .unwrap()
+        .ray_tracing;
+    assert_eq!(ray_workload(profile).unwrap(), None);
+    profile.enabled = true;
+    profile.as_update = crate::settings::AsUpdate::EveryN;
+    profile.n = Some(12);
+    let workload = ray_workload(profile).unwrap().unwrap();
+    assert_eq!(
+        workload.as_update,
+        cp_render::ray_query::AsUpdate::EveryN(12)
+    );
+    assert_eq!(workload.rays_per_pixel, profile.rays_per_pixel);
+    profile.n = None;
+    assert!(ray_workload(profile).is_err());
+}
+
+fn charge_nested(total: f64, nested: f64, additional: &mut f64) -> f64 {
+    debug_assert!(nested >= 0. && nested <= total);
+    *additional += nested;
+    total - nested
+}
+
+#[test]
+fn e5_exclusive_preparation_preserves_the_original_total_and_meter_policy() {
+    use super::governor::Mode;
+    let mut additional = 5.;
+    assert_eq!(charge_nested(81., 13., &mut additional), 68.);
+    assert_eq!(additional, 18.);
+    assert_eq!(charge_nested(12., 0., &mut additional), 12.);
+    assert_eq!(additional, 18.);
+    assert!(meter_policy(Mode::Live));
+    assert!(meter_policy(Mode::Measurement));
+    assert!(!meter_policy(Mode::Deterministic));
+}
+
+pub(super) fn detail_target(e5: bool, mode: &ViewMode) -> Option<(GridId, cp_stream::ViewId)> {
+    if e5
+        && let ViewMode::Telescope(t) = mode
+        && t.eyepiece_fov_deg == 1.
+        && t.lod_focal_cap_px >= 250_000.
+        && let Some(Target::Body(b)) = t.target
+    {
+        return Some((GridId::Body(b), cp_stream::ViewId(1)));
+    }
+    None
+}
+
+#[test]
+fn e5_coast_detail_is_scoped_to_the_one_degree_body_view() {
+    let b = BodyId(5);
+    let sight = |angle, target| {
+        ViewMode::Telescope(TelescopeDesc {
+            eyepiece_fov_deg: angle,
+            target,
+            ..Default::default()
+        })
+    };
+    let body = Some(Target::Body(b));
+    assert_eq!(
+        detail_target(true, &sight(1., body)),
+        Some((GridId::Body(b), cp_stream::ViewId(1)))
+    );
+    for angle in [0.25, 2., 3.5, 20.] {
+        assert_eq!(detail_target(true, &sight(angle, body)), None);
+    }
+    assert_eq!(detail_target(false, &sight(1., body)), None);
+    let smaller = ViewMode::Telescope(TelescopeDesc {
+        target: body,
+        eyepiece_fov_deg: 1.,
+        lod_focal_cap_px: 32_000.,
+        ..Default::default()
+    });
+    assert_eq!(detail_target(true, &smaller), None);
+    assert_eq!(detail_target(true, &ViewMode::Eye), None);
+    assert_eq!(detail_target(true, &sight(1., None)), None);
+    assert_eq!(
+        detail_target(
+            true,
+            &sight(1., Some(Target::Star(cp_core::ids::SystemId(12))))
+        ),
+        None
+    );
+}
+
 impl UniverseScene {
+    /// Create the map-only buffers ahead of a paced zoom route.
+    pub(super) fn prepare_catalogue(
+        &mut self,
+        gpu: &GpuContext,
+        size: (u32, u32),
+    ) -> Result<(), Failure> {
+        self.extras.sky.prepare_map_bins(gpu, size).map_err(failure)
+    }
+
+    pub(super) fn catalogue_resources(&self) -> (u64, usize) {
+        (
+            self.extras.sky.map_bin_bytes(),
+            self.extras.sky.map_bin_pipeline_count(),
+        )
+    }
+
+    pub(super) fn sky_memory(&self) -> (u64, u64, u64) {
+        self.extras.resident_bytes()
+    }
+
+    /// Sky bindings of the last submitted frame, until the next render.
+    pub(super) fn displayed_sky(&self) -> &cp_render::sky::SkyRenderer {
+        &self.extras.sky
+    }
+    /// Named stills use the enclosure meter with a deterministic, fixed-size graph.
+    pub(super) fn enable_capture_meter(
+        &mut self,
+        r: &mut VoxelRenderer,
+        g: &GpuContext,
+    ) -> Result<(), Failure> {
+        r.configure_e5(g, r.render_settings(), true)
+            .map_err(failure)?;
+        self.live_light = true;
+        Ok(())
+    }
+
+    /// Apply the chosen graphics settings to the world, light meter and renderer.
+    ///
+    /// # Errors
+    /// Returns an error for invalid atmosphere or cloud data, a changed cloud table,
+    /// or unavailable device features or rendering resources.
+    pub fn configure_e5(
+        &mut self,
+        r: &mut VoxelRenderer,
+        g: &GpuContext,
+        settings: crate::settings::Settings,
+        mode: super::governor::Mode,
+    ) -> Result<(), Failure> {
+        r.configure_queries(g, ray_workload(settings.ray_tracing)?)
+            .map_err(failure)?;
+        let live = meter_policy(mode);
+        if self.layers.is_none() {
+            self.map_guides = Some(maps::GuideBook::new(&self.world.sys, &self.extras.stars));
+            self.layers = Some(light::Layers {
+                clouds: super::clouds::CloudTable::load(&self.world.sys)?,
+                haze: light::FarHaze::load(&self.world)?,
+            });
+        }
+        if self
+            .layers
+            .as_ref()
+            .is_some_and(|layers| layers.clouds.fingerprint() != settings.clouds_hash)
+        {
+            return Err(failure("cloud definition changed while loading settings"));
+        }
+        let governor = super::governor::Governor::new(settings.render, mode);
+        r.configure_e5(g, governor.current().settings, live)
+            .map_err(failure)?;
+        r.set_emission(settings.exposure.emission)
+            .map_err(failure)?;
+        self.lighting_governor = Some(governor);
+        self.meter
+            .get_or_insert_with(|| super::exposure::Meter::new(settings.exposure))
+            .configure(settings.exposure);
+        self.live_light = live;
+        if mode == super::governor::Mode::Live {
+            self.eye.fov_y = f64::from(settings.fov_deg).to_radians();
+        }
+        Ok(())
+    }
+
     pub fn load(
         r: &mut VoxelRenderer,
         g: &GpuContext,
@@ -153,6 +368,7 @@ impl UniverseScene {
         let extras = Extras::load(g, e, r.config().target_format)?;
         Ok(Self {
             world,
+            fixture_edits: Vec::new(),
             soi,
             clock,
             scene: Scene::Body(h),
@@ -172,6 +388,12 @@ impl UniverseScene {
                 ..Default::default()
             },
             governor: BiasGovernor::default(),
+            lighting_governor: None,
+            layers: None,
+            meter: None,
+            menu: None,
+            live_light: false,
+            enclosure_gain: 1.,
             stream_mode: options.mode,
             number: 0,
             clock_ms: 0,
@@ -190,7 +412,8 @@ impl UniverseScene {
             event: Cell::new(None),
             optic: None,
             faint: Default::default(),
-            labels: Default::default(),
+            labels: maps::LabelLayout::in_game(),
+            map_guides: None,
         })
     }
     pub fn system(&self) -> &SystemDef {
@@ -296,13 +519,21 @@ impl UniverseScene {
                 let star =
                     cp_universe::StarCatalogue::new(cp_universe::HOME_SYSTEM_SEED).star(s.id)?;
                 Some(format!(
-                    "Stern {}  {:.2} pc  {:.0} K  {:.3} Lsol",
+                    "{} {}  {:.2} pc  {:.0} K  {:.3} Lsol",
+                    self.map_guides
+                        .as_ref()
+                        .and_then(|b| b.name(s.id))
+                        .unwrap_or("Star"),
                     s.id.0,
                     d / cp_universe::PARSEC,
                     star.temperature,
                     star.solar_luminosities()
                 ))
             });
+    }
+    /// Keep U11/G6's original label widths and positions in E4 reference captures only.
+    pub(super) fn use_reference_labels(&mut self) {
+        self.labels = maps::LabelLayout::default();
     }
     pub fn isolate(&mut self, id: Option<BodyId>) {
         self.isolated = id
@@ -339,6 +570,31 @@ impl UniverseScene {
     /// The map labels as the last frame drew them (beauty round 2, O3); empty outside the map.
     pub(crate) fn map_labels(&self) -> &[maps::DrawnLabel] {
         self.labels.drawn()
+    }
+
+    /// The E5 probe counts the same glyphs and leaders as the last actual map overlay.
+    pub(super) fn checkpoint_labels(
+        &self,
+        view: &maps::MapView<'_>,
+        state: &MapState,
+        overlay: &mut cp_render::overlay::Overlay,
+    ) {
+        if self.map_guides.is_some() {
+            self.labels.draw(view, state, overlay);
+        } else {
+            view.labels(state, overlay);
+        }
+    }
+
+    pub(super) fn map_markers(&self, view: &maps::MapView<'_>, map: &mut MapFrame) {
+        if self.map_guides.is_some() {
+            maps::separate_moons(view, map);
+        }
+    }
+
+    pub(super) fn displayed_camera(&self) -> UniverseCamera {
+        self.displayed(&self.last)
+            .in_frame(RefFrame::System, self.system(), &self.last)
     }
     pub(super) fn telescope(&self) -> ViewMode {
         let eye = self
@@ -475,12 +731,22 @@ impl UniverseScene {
         scale: VelocityScale,
     ) -> FrameReport {
         let start = Instant::now();
-        let bias = if self.world.stream.mode() == StreamMode::Realtime {
+        let mut governor_us = 0.;
+        let bias = if let Some(governor) = &mut self.lighting_governor {
+            let begin = Instant::now();
+            let bias = governor.observe(r.latest_timings()).lod_bias;
+            governor_us = begin.elapsed().as_secs_f64() * 1e6;
+            bias
+        } else if self.world.stream.mode() == StreamMode::Realtime {
             self.governor.observe(r.latest_timings())
         } else {
             1.0
         };
         let views = views(self.eye, c, &self.mode, self.observer, size, bias);
+        self.world.stream.set_eyepiece_detail(detail_target(
+            r.render_settings().tier.is_some(),
+            &self.mode,
+        ));
         let mut rows = Vec::new();
         let mut flags = Vec::new();
         for w in &self.world.worlds {
@@ -509,7 +775,11 @@ impl UniverseScene {
             .map(|(w, row)| GridFrame {
                 grid: GridId::Body(w.id),
                 snapshot: &w.snapshot,
-                receipts: &[],
+                receipts: if w.id == self.world.home {
+                    &self.fixture_edits
+                } else {
+                    &[]
+                },
                 views: row,
             })
             .collect::<Vec<_>>();
@@ -530,6 +800,7 @@ impl UniverseScene {
             },
             &mut SceneSink::new(r.scene_mut(), &mut self.world.sink),
         );
+        self.fixture_edits.clear();
         let reporting = Instant::now();
         let mut cost = ReportCost::default();
         self.number += 1;
@@ -621,7 +892,8 @@ impl UniverseScene {
         // The gated `views` bucket keeps the report statistics (L37 (7)); they are also
         // reported on their own.
         cost.us = reporting.elapsed().as_secs_f64() * 1e6;
-        self.stats.cpu_us[1] = views_us + cost.us;
+        self.stats.cpu_us[1] =
+            charge_nested(views_us + cost.us, governor_us, &mut self.stats.e5_cpu_us);
         self.stats.report = cost;
         report
     }
@@ -771,6 +1043,7 @@ impl UniverseScene {
             return Err(Failure::new("empty viewport"));
         }
         let start = Instant::now();
+        self.stats.e5_cpu_us = 0.;
         let previous = self.clock.time;
         if let Some((_, t)) = &mut self.focus_transition {
             *t += ctl.dt_s.max(0.0);
@@ -919,7 +1192,8 @@ impl UniverseScene {
             self.stream(r, &f, c, size, cut, scale)
         });
         let l = Instant::now();
-        let mut light = light::calculate(
+        let mut sky_meter_us = 0.;
+        let mut light = light::calculate_e5(
             &self.world,
             light::LightInput {
                 frames: &f,
@@ -941,16 +1215,44 @@ impl UniverseScene {
                 // filter is the eye's.
                 perception: self.fixed_exposure.is_none() || self.solar_filter.is_some(),
             },
+            self.layers.as_ref().map(|layers| &layers.haze),
+            &mut sky_meter_us,
         );
         if let Some(tint) = self.solar_filter {
             for (flux, t) in light.sky.sun_flux_rgb.iter_mut().zip(tint) {
                 *flux *= t;
             }
         }
-        self.stats.cpu_us[2] = l.elapsed().as_secs_f64() * 1e6;
+        self.stats.cpu_us[2] = charge_nested(
+            l.elapsed().as_secs_f64() * 1e6,
+            sky_meter_us,
+            &mut self.stats.e5_cpu_us,
+        );
         let sky = Instant::now();
         self.exposure = light.sky.exposure.into();
-        r.set_space(light.space, light.clouds);
+        let mut sky_extra = 0.;
+        if let Some(meter) = &mut self.meter {
+            let begin = Instant::now();
+            let live = self.live_light
+                && self.fixed_exposure.is_none()
+                && matches!(self.mode, ViewMode::Eye);
+            let input = meter.apply(&mut light, None, r.exposure_reading(), live, cut);
+            self.enclosure_gain = input.as_ref().map_or(1., |v| 1. / v.base_to_live);
+            r.set_local_rod_weight(if live { light.local_rod_weight } else { 0. });
+            r.set_exposure_input(input);
+            sky_extra += begin.elapsed().as_secs_f64() * 1e6;
+        }
+        if let Some(layers) = &self.layers {
+            let begin = Instant::now();
+            layers.prepare(&mut light, &self.world, self.render_env, &self.mode, r)?;
+            sky_extra += begin.elapsed().as_secs_f64() * 1e6;
+        }
+        let clouds = if self.lighting_governor.is_some() && !r.render_settings().clouds {
+            0.
+        } else {
+            light.clouds
+        };
+        r.set_space(light.space, clouds);
         r.set_pre_exposure(light.sky.exposure);
         r.set_universe(g, Some(light.data.bytes()))
             .map_err(failure)?;
@@ -961,6 +1263,14 @@ impl UniverseScene {
             None
         });
         light.apply_diffuse(&mut self.extras.sky);
+        self.extras.sky.set_map_bins(
+            self.lighting_governor.is_some() && matches!(self.mode, ViewMode::Map(_)),
+        );
+        self.extras.sky.set_e5_sun(
+            self.lighting_governor.is_some()
+                && (self.fixed_exposure.is_none() || self.solar_filter.is_some()),
+            self.solar_filter.is_some(),
+        );
         self.extras.sky.set_frame(&light.sky);
         // The eyepiece's faint stars (beauty round 1, action 7), fixed in galaxy axes.
         let eyepiece = match &self.mode {
@@ -982,42 +1292,22 @@ impl UniverseScene {
             camera: c,
             size,
         };
-        let mut hud = self.hud.then(|| hud::panel(self, c, altitude, ctl.warp));
-        if let Some(hud) = &mut hud {
-            use cp_render::overlay::OverlayColor;
-            let name = self
-                .render_env
-                .map_or("Raum", |b| self.system().body(b).display_name.as_str());
-            let mut rows = vec![format!(
-                "N {name} | Szene {:?} | t {:.2} s",
-                self.scene,
-                time.seconds()
-            )];
-            if let Some(t) = r.latest_timings() {
-                for pass in ["sky_layer", "overlay_3d"] {
-                    if let Some(p) = t.pass(pass) {
-                        rows.push(format!("{pass} {:.3} ms", p.gpu_ms));
-                    }
-                }
-            }
-            hud.text_panel(
-                8,
-                (8 + 16 * (3 + self.stats.grids.len())) as i32,
-                1,
-                &rows.iter().map(String::as_str).collect::<Vec<_>>(),
-                OverlayColor::WHITE,
-                OverlayColor::PANEL,
-            );
-        }
+        let mut hud: Option<cp_render::overlay::Overlay> = None;
         let map = match &self.mode {
             ViewMode::Map(m) => {
                 let overlay = hud.get_or_insert_with(Default::default);
                 self.labels.update(&map_view, m, ctl.dt_s);
+                if let Some(book) = &self.map_guides {
+                    let begin = Instant::now();
+                    book.append(&mut self.labels, &map_view, m, self.eye);
+                    sky_extra += begin.elapsed().as_secs_f64() * 1e6;
+                }
                 self.labels.draw(&map_view, m, overlay);
                 if let Some(text) = &self.star_info {
                     use cp_render::overlay::OverlayColor;
+                    let open = self.menu.as_ref().is_some_and(super::menu::Menu::is_open);
                     overlay.text_panel(
-                        10,
+                        10 + hud::offset(size.0, open),
                         size.1.saturating_sub(50) as i32,
                         1,
                         &[text],
@@ -1025,7 +1315,7 @@ impl UniverseScene {
                         OverlayColor::PANEL,
                     );
                 }
-                map_view.overlays(
+                let mut frame = map_view.overlays(
                     m,
                     &self.world.orbit_paths,
                     &self.soi,
@@ -1033,7 +1323,13 @@ impl UniverseScene {
                     self.eye,
                     time.tick,
                     &map::marker_tints(&light::albedos(&self.world)),
-                )
+                );
+                let begin = Instant::now();
+                self.map_markers(&map_view, &mut frame);
+                if self.map_guides.is_some() {
+                    sky_extra += begin.elapsed().as_secs_f64() * 1e6;
+                }
+                frame
             }
             _ => {
                 self.labels.clear();
@@ -1044,6 +1340,21 @@ impl UniverseScene {
             }
         };
         self.extras.map.set_frame(&map);
+        hud::draw(
+            self,
+            hud::Panel {
+                size,
+                camera: c,
+                altitude,
+                warp: ctl.warp,
+                scene: self.scene,
+                body: self.render_env,
+                seconds: time.seconds(),
+                timings: r.latest_timings(),
+                scale: r.render_settings().render_scale,
+            },
+            &mut hud,
+        );
         if self.eyepiece_fade > 0.0 {
             let alpha = (255.0 * smooth(0.0, 0.15, self.eyepiece_fade)).round() as u8;
             hud.get_or_insert_with(Default::default).rect(
@@ -1055,8 +1366,28 @@ impl UniverseScene {
             );
             self.eyepiece_fade = (self.eyepiece_fade - ctl.dt_s.max(0.0)).max(0.0);
         }
-        self.stats.cpu_us[3] = sky.elapsed().as_secs_f64() * 1e6;
+        if let Some(menu) = &self.menu {
+            let begin = Instant::now();
+            menu.draw(size, &mut hud);
+            sky_extra += begin.elapsed().as_secs_f64() * 1e6;
+        }
+        self.stats.cpu_us[3] = charge_nested(
+            sky.elapsed().as_secs_f64() * 1e6,
+            sky_extra,
+            &mut self.stats.e5_cpu_us,
+        );
         self.last = f;
+        if let Some(governor) = &mut self.lighting_governor {
+            let begin = Instant::now();
+            let effective = governor.current().settings;
+            if effective != r.render_settings()
+                && r.configure_e5(g, effective, self.live_light)
+                    .map_err(failure)?
+            {
+                governor.graph_recreated();
+            }
+            self.stats.e5_cpu_us += begin.elapsed().as_secs_f64() * 1e6;
+        }
         let render = r
             .render_sky_and_map(
                 g,
@@ -1071,6 +1402,9 @@ impl UniverseScene {
                 &mut self.extras.map,
             )
             .map_err(failure)?;
+        if let Some(menu) = &mut self.menu {
+            menu.record_submission(render.frame, hud);
+        }
         self.stats.far_terrain = r.far_terrain_recorded();
         let sk = self.extras.sky.stats();
         self.stats.stars_drawn = sk.stars_drawn;

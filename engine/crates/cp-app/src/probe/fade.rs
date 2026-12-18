@@ -97,6 +97,7 @@ use crate::probe::pop::body_box;
 use crate::probe::{Driver, Hold, MAX_SETTLE_UPDATES, ProbeInfo, Shows, box_in_view};
 use crate::scene::cube::{CubeCamera, ROUTE_HZ, RouteName, SunAt};
 use crate::scene::generators::CubeGenerator;
+use crate::settings::Settings;
 use crate::stats::Summary;
 
 /// Gate A9: the largest per-frame step of a family as a share of its total change.
@@ -785,8 +786,13 @@ fn start_level(kind: FamilyKind) -> u8 {
 }
 
 /// One session of the probe: temporal anti-aliasing on, Hi-Z off, no disk cache.
-fn open(width: u32, height: u32, generator: Option<CubeGenerator>) -> Result<CubeSession, Failure> {
-    CubeSession::open(&SessionOptions {
+fn open(
+    width: u32,
+    height: u32,
+    generator: Option<CubeGenerator>,
+    settings: Option<&Settings>,
+) -> Result<CubeSession, Failure> {
+    let options = SessionOptions {
         width,
         height,
         path: None,
@@ -795,7 +801,11 @@ fn open(width: u32, height: u32, generator: Option<CubeGenerator>) -> Result<Cub
         generator,
         disk: DiskCache::Off,
         view: DebugView::Off,
-    })
+    };
+    match settings {
+        Some(settings) => CubeSession::open_e5(&options, settings.render),
+        None => CubeSession::open(&options),
+    }
 }
 
 /// Reads the frame just rendered back.
@@ -1562,19 +1572,28 @@ const METHOD: &str = "four sessions replay each route deterministically after a 
                       families the first one picked: skipped_repeats), and their families \
                       pooled (summary; per_route has each route's own summary)";
 
-/// The replay of route `name` in four new sessions with at most `picks` picks, and the
-/// report's header from the first of them (naming `named`).
+/// Only G4 extends the A9 header. The effective settings are frozen across
+/// all sessions and passes and already include the measurement overrides.
+fn with_renderer(header: Json, settings: Option<&Settings>) -> Json {
+    match settings {
+        Some(settings) => crate::universe::measure::e5_report(header, *settings),
+        None => header,
+    }
+}
+
+/// The replay of route `name` in four new sessions with at most `picks` picks,
+/// and the report's header from the first of them.
 fn measure_route(
     args: &ProbeArgs,
     name: RouteName,
-    named: Option<RouteName>,
+    settings: Option<&Settings>,
     picks: u32,
     shift: u32,
     skip: &BTreeSet<(LodKey, u32)>,
 ) -> Result<(FadeRun, Json), Failure> {
     let mut opened: Vec<CubeSession> = Vec::with_capacity(SESSIONS);
     for _ in 0..SESSIONS {
-        match open(args.width, args.height, args.generator) {
+        match open(args.width, args.height, args.generator, settings) {
             Ok(session) => opened.push(session),
             Err(error) => {
                 for session in opened {
@@ -1590,14 +1609,14 @@ fn measure_route(
         };
         measure_pass([t, r, p, c], name, args.frames, picks, shift, skip)
     };
-    let header = header(&opened[0], "probe-fade", named, METHOD).with("probe", "fade");
+    let header = header(&opened[0], "probe-fade", args.route, METHOD).with("probe", "fade");
     let mut closed = Ok(());
     for session in opened {
         closed = closed.and(session.close());
     }
     let run = measured?;
     closed?;
-    Ok((run, header))
+    Ok((run, with_renderer(header, settings)))
 }
 
 /// The line of a run's `summary` over `frames` route frames of `routes`.
@@ -1637,11 +1656,17 @@ fn summary_line(routes: &str, summary: &Json, frames: u32, stray: u64) -> String
 /// # Errors
 /// A [`Failure`] for GPU or world problems.
 pub fn run(args: &ProbeArgs) -> Result<ProbeInfo, Failure> {
+    run_with_settings(args, None)
+}
+
+pub(super) fn run_with_settings(
+    args: &ProbeArgs,
+    settings: Option<&Settings>,
+) -> Result<ProbeInfo, Failure> {
     let (routes, passes): (Vec<RouteName>, u32) = match args.route {
         Some(route) => (vec![route], 1),
         None => (DEFAULT_ROUTES.to_vec(), DEFAULT_PASSES),
     };
-    let named = args.route;
     let picks = args.families.unwrap_or(DEFAULT_PICKS);
     let started = std::time::Instant::now();
     let mut pooled = FadeRun::default();
@@ -1656,8 +1681,14 @@ pub fn run(args: &ProbeArgs) -> Result<ProbeInfo, Failure> {
         for pass in 0..passes {
             let left =
                 picks.saturating_sub((pooled.families.len() + route_run.families.len()) as u32);
-            let (run, header) =
-                measure_route(args, name, named, left, pass * PASS_SHIFT_FRAMES, &picked)?;
+            let (run, header) = measure_route(
+                args,
+                name,
+                settings,
+                left,
+                pass * PASS_SHIFT_FRAMES,
+                &picked,
+            )?;
             picked.extend(
                 run.families
                     .iter()
@@ -1735,6 +1766,49 @@ pub fn run(args: &ProbeArgs) -> Result<ProbeInfo, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn g4_records_the_effective_measurement_settings_without_changing_the_a9_header() {
+        let legacy = Json::object().with("probe", "fade");
+        assert_eq!(with_renderer(legacy.clone(), None), legacy);
+        let settings = crate::settings::Settings::measurement(None, None).unwrap();
+        let report = with_renderer(legacy.clone(), Some(&settings));
+        assert_eq!(report.at("probe"), legacy.at("probe"));
+        assert_eq!(
+            report.at("renderer").and_then(Json::as_str),
+            Some("universe-e5")
+        );
+        assert_eq!(report.at("settings"), Some(&settings.report()));
+        assert_eq!(
+            report.at("settings.tier").and_then(Json::as_str),
+            Some("high")
+        );
+        assert_eq!(
+            report.at("settings.render_scale").and_then(Json::as_f64),
+            Some(1.0)
+        );
+        assert_eq!(
+            report
+                .at("settings.dynamic_resolution")
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            report.at("settings_hash").and_then(Json::as_str),
+            Some(format!("{:016x}", settings.fingerprint()).as_str())
+        );
+        assert_eq!(
+            DEFAULT_ROUTES,
+            [
+                RouteName::Flight,
+                RouteName::Lowpass,
+                RouteName::Descent,
+                RouteName::Edge
+            ]
+        );
+        assert_eq!((DEFAULT_PASSES, SESSIONS, MAX_ACTIVE), (2, 4, 12));
+        assert_eq!((STEP_LIMIT, SHARE_LIMIT, MIN_FAMILIES), (0.25, 0.99, 200));
+    }
 
     /// Frames whose `F` is `share` times a fixed `G` of 100 pixels of 3 steps.
     fn frames(shares: &[f64]) -> Vec<FrameDot> {

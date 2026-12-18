@@ -61,19 +61,26 @@
 //!
 //! [`PackedQuad`]: cp_core::quad::PackedQuad
 
+#[cfg(test)]
+mod air_filter_tests;
 mod calibration;
 mod camera;
+pub mod clipmap;
 mod cull;
 mod depth;
 mod far_body;
 mod ground;
+pub mod gtao;
 mod hiz;
+pub mod inspection;
 mod layout;
+pub mod light_frame;
 mod memory;
 mod pipelines;
 mod pool;
 mod renderer;
 mod scene;
+pub mod shadow;
 mod state;
 mod stats;
 mod taa;

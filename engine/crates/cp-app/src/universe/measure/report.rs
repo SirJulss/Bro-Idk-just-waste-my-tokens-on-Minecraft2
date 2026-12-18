@@ -1,4 +1,5 @@
 //! Schema 3 extends the E3 route report with observations from the displayed universe.
+mod e5;
 use super::{SIZE, Session};
 use crate::{
     bench::{
@@ -75,6 +76,8 @@ pub(super) struct UniverseRun {
     grids: BTreeMap<GridId, Grid>,
     views: BTreeMap<String, Vec<f64>>,
     cpu: [Vec<f64>; 5],
+    e5_cpu: Vec<f64>,
+    map: Vec<bool>,
     stars: Vec<f64>,
     points: Vec<f64>,
     previous: Option<(RefFrame, Option<BodyId>, Scene)>,
@@ -195,6 +198,9 @@ impl UniverseRun {
             samples.push(value);
         }
         self.cpu[4].push(stats.cpu_us.iter().sum());
+        self.e5_cpu.push(stats.e5_cpu_us);
+        self.map
+            .push(matches!(view, crate::universe::ViewMode::Map(_)));
         self.report.push(stats.report);
         self.stars.push(stats.stars_drawn.into());
         self.points.push(stats.points_drawn.into());
@@ -238,6 +244,23 @@ impl UniverseRun {
             self.far_reach.push((i, *reach));
         }
     }
+    pub fn json_with_settings(
+        self,
+        run: &RouteRun,
+        startup: f64,
+        lighting: Json,
+        settings: Option<super::Settings>,
+    ) -> Json {
+        let Some(settings) = settings else {
+            return self.json(run, startup, lighting);
+        };
+        let gpu = e5::gpu(run, &self.map, settings);
+        let cpu = e5::cpu(run, &self.cpu[4], &self.e5_cpu);
+        self.json(run, startup, Json::Null)
+            .with("e5_gpu_ms", gpu)
+            .with("e5_cpu_us", cpu)
+    }
+
     pub fn json(self, run: &RouteRun, startup: f64, lighting: Json) -> Json {
         let frame_ms = run.frame_ms();
         let timeline = self

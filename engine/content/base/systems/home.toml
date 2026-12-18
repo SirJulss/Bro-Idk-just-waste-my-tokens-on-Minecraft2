@@ -95,6 +95,11 @@ axial_tilt_deg = 23.5
 surface_density_kg_m3 = 1.225
 scale_height_m = 2_500.0
 extinction = [0.075, 0.14, 0.30]
+rayleigh_per_m = [0.000022382015169, 0.000050094319664, 0.000118309223036]
+mie_per_m = 0.000008633448708
+mie_g = 0.8
+absorption_per_m = [0.000000001, 0.000000001, 0.000000001]
+tint = [1.00, 1.00, 1.00]
 
 [body.orbit]
 # 400 half edges, the prototype's distance. Year 172 800 s = 48 h (see the sun's gravity);
@@ -235,6 +240,11 @@ axial_tilt_deg = 4.0
 surface_density_kg_m3 = 2.0
 scale_height_m = 1_200.0
 extinction = [0.25, 0.30, 0.40]
+rayleigh_per_m = [0.000111118058661, 0.000083779488673, 0.000005291336127]
+mie_per_m = 0.000095244050281
+mie_g = 0.68
+absorption_per_m = [0.000003527557418, 0.000074960595128, 0.000241637683119]
+tint = [1.00, 0.72, 0.24]
 
 [body.generator_params]
 tree_density = 0.05
@@ -278,6 +288,11 @@ axial_tilt_deg = 12.0
 surface_density_kg_m3 = 1.6
 scale_height_m = 3_000.0
 extinction = [0.12, 0.20, 0.35]
+rayleigh_per_m = [0.000003326140439, 0.000004804425078, 0.000007021852037]
+mie_per_m = 0.000035257088651
+mie_g = 0.68
+absorption_per_m = [0.000001847855799, 0.000029935263949, 0.000083153510969]
+tint = [1.00, 0.98, 0.95]
 
 [body.generator_params]
 continent_offset_m = 38.0
@@ -320,6 +335,11 @@ axial_tilt_deg = 35.0
 surface_density_kg_m3 = 0.6
 scale_height_m = 1_500.0
 extinction = [0.05, 0.08, 0.14]
+rayleigh_per_m = [0.000019177364156, 0.000035286350047, 0.000057532092468]
+mie_per_m = 0.000015878857521
+mie_g = 0.72
+absorption_per_m = [0.000001534189132, 0.000008438040229, 0.000032217971782]
+tint = [0.80, 0.87, 0.95]
 
 [body.generator_params]
 snow_line_m = -200.0
@@ -362,6 +382,11 @@ axial_tilt_deg = 8.0
 surface_density_kg_m3 = 1.0
 scale_height_m = 2_000.0
 extinction = [0.08, 0.14, 0.26]
+rayleigh_per_m = [0.000016352702146, 0.000009586066775, 0.000087402373539]
+mie_per_m = 0.000023852389682
+mie_g = 0.73
+absorption_per_m = [0.000002255545124, 0.000042855357348, 0.000032705404292]
+tint = [0.87, 0.66, 1.00]
 
 [body.generator_params]
 tree_density = 0.5
@@ -404,6 +429,11 @@ axial_tilt_deg = 62.0
 surface_density_kg_m3 = 0.2
 scale_height_m = 800.0
 extinction = [0.02, 0.03, 0.05]
+rayleigh_per_m = [0.000004657955938, 0.000007763259897, 0.000015526519795]
+mie_per_m = 0.000002096080172
+mie_g = 0.7
+absorption_per_m = [0.000024066105682, 0.000036487321517, 0.000059777101209]
+tint = [0.70, 0.64, 0.50]
 
 [body.generator_params]
 tree_density = 0.0

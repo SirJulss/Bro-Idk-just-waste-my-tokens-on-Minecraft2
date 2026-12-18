@@ -36,7 +36,7 @@ pub(super) fn checkpoint(
         camera: cam,
         size: SIZE,
     };
-    let map = view.overlays(
+    let mut map = view.overlays(
         m,
         &world.orbit_paths,
         &SoiTable::new(sys),
@@ -45,8 +45,12 @@ pub(super) fn checkpoint(
         pose.time.tick,
         &[],
     );
+    s.scene.map_markers(&view, &mut map);
+    // A fully suppressed point contributes neither evidence of a map
+    // representation nor a silhouette to the residual oracle.
+    map.markers.retain(|m| m.rgba[3] > 0.);
     let mut labels = cp_render::overlay::Overlay::default();
-    view.labels(m, &mut labels);
+    s.scene.checkpoint_labels(&view, m, &mut labels);
     let to_eye = |sys_pos: DVec3| rf.point_to_body(sys_pos) - cam.position;
     let focal = 540. / (cam.fov_y * 0.5).tan();
     let project = |v: DVec3| {
@@ -298,7 +302,16 @@ const OCCLUDED: u8 = 3;
 /// `CP_E4_ZOOM_DUMP=<directory>` writes the classes of each frame over the limit as a PNG:
 /// magenta residual, blue outside the previous view, cyan hidden before, grey compared.
 pub(super) fn zoom() -> Result<Json, Failure> {
-    let mut s = Session::with_target(StreamMode::DETERMINISTIC, None, true)?;
+    zoom_session(Session::with_target(StreamMode::DETERMINISTIC, None, true)?)
+}
+
+pub(super) fn zoom_e5(settings: super::Settings) -> Result<Json, Failure> {
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, true, Some(settings))?;
+    session.scene.prepare_catalogue(&session.gpu, SIZE)?;
+    zoom_session(session)
+}
+
+fn zoom_session(mut s: Session) -> Result<Json, Failure> {
     let route = s.scene.route(RouteName::Zoom)?;
     let first = route.sample(0.0);
     s.settle(&first)?;
@@ -563,7 +576,7 @@ impl Candidates {
                 camera: cam,
                 size: SIZE,
             };
-            let map = view.overlays(
+            let mut map = view.overlays(
                 m,
                 &world.orbit_paths,
                 &SoiTable::new(sys),
@@ -572,12 +585,13 @@ impl Candidates {
                 pose.time.tick,
                 &[],
             );
+            s.scene.map_markers(&view, &mut map);
             for line in &map.lines {
                 for pair in line.points.windows(2) {
                     stamp.segment(back * pair[0], back * pair[1], LINE_PX);
                 }
             }
-            for marker in &map.markers {
+            for marker in map.markers.iter().filter(|m| m.rgba[3] > 0.) {
                 if let Some((c, z)) = stamp.project(back * marker.centre) {
                     stamp.disc(c, f64::from(marker.radius_px) + 2.0, z);
                 }

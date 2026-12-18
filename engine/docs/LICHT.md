@@ -165,6 +165,9 @@ target (15.8 MiB), tables (< 0.5 MiB): about 104 MiB of targets, with E4's (abou
   pixels within 50 m (§7), in its own pass; a step that leaves the screen counts as lit, the cascades carry the rest.
   The owner's finding came from the old march, 28 m long with "unknown counts as lit" (`SH:1018`, `SH:1075-1081`): a
   crown outside the image left the ground lit, and the image edge cast a straight shadow edge.
+  At terrain silhouettes require an intersection with the reconstructed
+  voxel along the finite light segment, including samples in expanded
+  raster coverage. Keep the existing fallback for replacement normals.
 - **Inside the cascades** the shadow map replaces the march, `sun_fleck` and the crown heuristics; the G-buffer's
   canopy `openness` stays for far canopy beyond them (A).
 - **Beyond 384 m** the body's own horizon H_0 (`UNIVERSUM.md` §6.2), GTAO within 240 m and the clipmap's sky
@@ -225,9 +228,14 @@ The `atmosphere` pass builds, for the environment body N:
   2020) and the **sky irradiance table** E_sky(a, e) (64 × 16 (A): the sky's irradiance at altitude a on a surface
   facing its own up, the sun at elevation e above that up), whenever N or its optics change;
 - every frame the **sky-view table** (192 × 108 about the camera's up, rows denser at the horizon (A)): 32 steps per
-  texel (A) through N's real shell (`body_shape.wgsl` level → altitude → ρ̂), single scattering plus the
+  ray (A) through N's real shell (`body_shape.wgsl` level → altitude → ρ̂), single scattering plus the
   multiple-scattering term; a second table for the moonlit sky (the planetshine source at its irradiance) while
   that source is up and the sun is below −6° (A).
+  Use the centre ray for the solar sky. Where the body's night shadow
+  exits within the angular footprint of the atmosphere's upper edge, blend
+  continuously to four directions on a 2 × 2 Gauss grid (A). Average
+  linear scattering and transmission before pre-exposure. The moon table
+  keeps one direction per texel.
 
 **Decision: the sun's transmittance inside the medium is E4's air-mass model** `exp(−k·m(e)·f(a))`
 (`R/shader/wgsl/universe/light.wgsl`: `universe_air_mass`, `universe_column`), not a transmittance table. Reason: a
@@ -292,6 +300,15 @@ Geometry becomes `L·T + S`. It replaces `fog_amount` and `fog_color` (`SH:1377`
 - The view ray crosses the mid-shell (≤ 4 secant steps on the level, A) and takes two density samples through the
   slab; inside the slab its density enters the froxels, so the camera flies through it. Lit through the slab by the
   sun with E4's self-shading and dusk terms; T for the sky layer stays `1 − cloud alpha` on background pixels.
+  Keep the weather samples at ¼ and ¾ of the clipped chord. Weight each half by
+  the mean of the same vertical smoothstep profile as in the froxels. Each taper
+  spans 15 % of the layer height. Integrate in either direction and use the local
+  value for a tangent. A full normal crossing has mean 0.85. Only the geometry
+  needs finer sampling on a curved crossing.
+  For the air in front of the layer, integrate the direct solar shadow
+  weight between eye and cloud. Split the sight line at the changes
+  of the limiting slab planes and integrate the soft edge on each
+  interval. This keeps both weather samples and the indirect sky term.
 - **Cloud shadows:** one coverage sample where the sun's ray crosses the mid-shell scales the direct light and the
   froxels' sun term.
 - **Decision: E4's fade with the camera's altitude stays** (`1 − smoothstep(2 km, 4 km, a)`). Reason: clouds from
@@ -340,6 +357,24 @@ Geometry becomes `L·T + S`. It replaces `fog_amount` and `fog_color` (`SH:1377`
 - **AgX** stays (`R/shader/wgsl/common/agx.wgsl`, its look and the output dither of `composite.wgsl`).
 - **Scotopic tint (live only).** As P rises from 1e3 to 1e5 (A), the scene HDR, not the sky layer, moves up to 60 %
   towards its own luminance tinted (0.92, 0.97, 1.10) (A): the eye's loss of colour at night (E5-6).
+  For visible slot-zero geometry, apply a saturating rod response before AgX (A).
+  With pre-exposed luminance y, grey g=0.18 and tint weight w, its added value
+  in the same tint is (g/8) · smoothstep(0,0.12,w) · y/(y+g/512) ·
+  (1−smoothstep(0,g/4,y)). True black stays black and the response is monotone.
+  Leave the raw HDR readback, physical probes, exposure meter and sky unchanged.
+  At grazing light on an airless surface the field meter can see a bright
+  planet beside dark gravel. For the live eye only, allow the same rod
+  response to adapt locally before bloom (A). Use the surface fraction of
+  the meter times 1−smoothstep(0°,15°,solar elevation) for its weight q.
+  Set q=0 in a fixed exposure, air, map, orbit, eyepiece or probe. Pack q
+  as unorm16 in the high half of the existing soft effects word.
+  Let s be the smaller of unfiltered and filtered luminance, and a the
+  larger of both and the weighted mean of the same filter taps clamped
+  to [0,g/4], including the centre. The local response is
+  q · (g/8) · s/(s+g/512) · (1−smoothstep(0,g/4,a)).
+  Use the larger of the two rod responses once. Bloom alone cannot trigger
+  local adaptation. Occluded neighbours, other bodies and bright ground
+  do not provide a substitute signal for a black centre.
 
 ### 7.4 Distance soft transition (repo `docs/SPIELPLAN.md`, the owner's idea of 2026-12-05)
 - **Band blur (required):** pixels whose fade code shows a ramp get a 3 × 3 depth-aware blur among pixels of the same
@@ -432,10 +467,11 @@ enabled = false
   the engine's bitmap font; each row "name · value · cost", the cost the measured P50 of the stage's passes over 120
   frames ("–" without timestamps). No explanatory sentences, gradients, glass, glow, emoji or animation (the owner's
   rule, repo `docs/SPIELPLAN.md`); the effect shows at once in the image beside it.
-- Rows in German (the owner's language; strings in one table for later languages): Stufe, Auflösung, Dynamische
-  Auflösung, Bildrate, VSync, Sichtfeld, Schatten, Umgebungsverdeckung, Volumetrik, Wolken, Dunst-Unschärfe,
-  Raytracing ("nicht verfügbar" without ray queries). The font has printable ASCII only (`R/overlay/font.rs`); E5
-  adds Ä Ö Ü ä ö ü ß ° · in its 5 × 8 style (A).
+- The owner specified English throughout the game on 2026-12-17. Use English for the window,
+  HUD, controls, map, star information and all menu strings. Keep the menu strings in one table.
+  The rows are Quality, Resolution, Dynamic resolution, Frame limit, VSync, Field of view, Shadows,
+  Ambient occlusion, Volumetrics, Clouds, Haze blur and Ray tracing ("Unavailable" without ray queries).
+  Localise display names without changing content keys, seeds, stored worlds or E4 reference captures.
 - A change applies in the next frame where it can, VSync through the surface's present mode (fixed `AutoVsync` today,
   `A/universe/run.rs:100`); ray tracing after a restart, because the device feature is requested at creation.
 
@@ -488,6 +524,137 @@ on in E5-2 to E5-8). The O-, E5- and R-numbers are those of the syntheses of E4'
 | C27 | U16, Zephyr at the night start only | L39 (4) | retain the crowded flag and report the neighbour and its flux ratio | G6 repeats the same case and checks the four pan values against 2 %. All other U16 clauses bind |
 | C28 | U17, possible residual Kiesel cracks | L29, L38 (2) | only counts explicitly accepted with conditions carry to E6 | G6 retains the level-0 oracle. List each residual case and reject new cracks, greater counts or any other failure |
 | C29 | RT image verification | §8.2, §15 (1) | first available capable RTX adapter, track through E6 if still pending | G5 reports RT images separately until measured |
+
+### 10.1 Provisional implementation notes, 2026-12-17
+
+Follow-up tests, 2026-12-18
+
+- L29 includes the first coarse fluid cell straddling sea level. The L4
+  and L5 surfaces at 21,856 m must both descend 11 m to 21,845 m. E5
+  sets the unused ground.w component of GpuFrame to one. In this mode
+  the old half-cell limit extends to strictly less than a whole cell at
+  level 4 and above. Keep the existing edge exclusion, never raise a
+  surface, and never move the bottom through a full cell. E5 applies the
+  render frame's water radius only to a grid in the same frame (object
+  bit 4 clear). A foreign grid has no matching sea radius. The E4 and
+  legacy paths retain zero. Mirror the displacement only in the
+  displayed-level diagnostic. The level-zero oracle stays unchanged.
+- After the two G3 motion paths, record a separate 64-frame control at
+  the same fixed pose. Include the normal jitter, sample rotations and
+  cascade update schedule. The control cannot replace either motion test.
+- Centre the 4-, 8- and 16-tap shadow patterns with isotropic second
+  moments. For each of the eight PCF taps compare the adjacent caster
+  depths on the receiver plane before bilinear interpolation. Outside
+  the cascade the light is unobstructed. A radius of at most one texel
+  permits reusing a 4 × 4 block, otherwise read the four corners per tap.
+  At High this costs four blocker reads plus 16 or 32 depth reads and
+  the leaf classification of blockers. Verify the extra work separately.
+- With a malformed or unreadable player profile, mark settings temporary
+  in the English overlay and title. Keep restart-only controls read-only,
+  never overwrite the profile and close the session without saving it.
+- Slot 0 uses its sky irradiance directly. Applying E2's ambient factor
+  again scaled the same moonlit sky down to 33 % a second time.
+  Nearby vertical faces sample the G-buffer one metre in front of the
+  face at the lower L0 plane. On all six faces the grid origin has
+  integer body coordinates. The original 0.8 m vertical offset sampled
+  too far in front of the wall when seen from low angles and missed
+  the floor altogether near the top. The return represents the lower hemisphere,
+  weighted by its projected solid angle. Use the actual diffuse
+  reflectance, normal and cascade visibility of a visible local floor
+  within 4 m. Approximate the incident sky and horizon at the wall.
+  The estimate fades near the screen edge and at 48–64 m. A missing,
+  hidden, distant or off-screen floor contributes zero. Ray-traced
+  diffuse lighting already accounts for this path.
+- The home cloud pattern uses E4's 153600 m coordinate period. Evaluate
+  the phase in body space before orienting the face and blend across
+  the wrap over the finest octave. This keeps the layer stationary
+  as the camera moves. Check the original noon and dusk images with
+  their actual clouds and the unchanged masks.
+- The daytime meter's rise at dusk is paired with the visual sky gain
+  from `scene/sky.rs`. Interpolate its denominator with the same surface
+  weight as the daylight exposure. Store the loss as f32 bits in
+  `reserved_header[0].x` during E5 eye perception with air. A zero
+  word is neutral. Attenuate only visible solar scattering in the air
+  march and the solar illumination of clouds. Keep reflected light,
+  night glow, transmittance, the terrain irradiance, meter and physical
+  measurements independent of this display adjustment.
+- At the U15 transition the environment body already uses L17's
+  footprint filter. The detailed surface uses full S/T. For unresolved
+  terrain on N, crossfade complete paths (surface through S/T to
+  surface with own haze) over 8–20 radii in altitude. This retains
+  a visible atmosphere above the night side at orbital distances and
+  avoids traversing one column twice. Pack
+  the same local palette on both sides of the slot change. Normalize
+  the spectral ratios to the Rec. 709 luminance of the E4 reference
+  tint (0.45, 0.62, 0.90), reducing the common scale when needed to
+  fit the gamut. Matching only the strongest channel gave neutral
+  atmospheres an unintended flux increase. Outside the
+  terrain, retain the true shell at 300 km above Home and retire S
+  and 1−T together over 20–25 radii in altitude, before the environment
+  can change at 25 or 27.5 radii. Check the whole near-to-far chain.
+- The shadow filter uses the apparent angular radius of the actual
+  star seen from the observer, with the eclipse corner bound kept
+  separate. The fixed radius of E2 is retained on the legacy path.
+- In E5, grass responds to the direction of the illuminating body.
+  Evaluate the blade lobe against the reflected source at night with
+  the receiver's local horizon, self-shadow and caster visibility.
+  For one secondary diffuse return from a visible floor, evaluate
+  four depth comparisons on the donor's plane, then interpolate
+  visibility. Direct light reflected by this floor is not attenuated
+  by its own obstruction of the receiver's sky. Its diffuse sky term
+  retains local visibility and GTAO.
+- A rough backlit leaf redistributes part of the forward transmission
+  into a diffuse lobe. The diffuse coefficient 2/(4+2) is the projected
+  mean of the existing fourth-power lobe at normal incidence. The
+  shadow pass still supplies the caster transmission exactly once.
+- On the upward hemisphere add the first diffuse reflection of incident
+  sky from the clipmap's occluded directions. Estimate their reflectance
+  ρ by local albedo, as in GTAO. V·(1−V)·ρ·max(0,n·up) is zero with no
+  sky access and in full sky. Together with V the weight stays ≤ 1.
+  The downward hemisphere samples the nearest visible floor from up
+  to four integral planes. Use its projected solid angle within 4 m,
+  require a clear midpoint and compare the donor's shadow only once.
+- C1 removes screen-space crown estimates from E5. The final cascade blends
+  into the ground map's canopy factor over its last tenth. The same weight
+  applies to direct and diffuse light. A diffuse cone that crosses leaves
+  retains §4.1's daylight transmission once. An opaque cell farther along
+  the cone still blocks it. This extra mask costs 1 MiB at High.
+- C13 distributes the live night-face floor across the surface. For local
+  reflectance luminance y and that face's mean m in [0,1], multiply its
+  target by (1+y)/(1+m). The mean target is unchanged when integrated
+  over the materials of the face, and each target stays below the U9 limit
+  of 5 % for the §6.5 floor of 2 %. Planetshine or emission already above
+  the local target stays intact. A point, a map or a photometer frame gets
+  no extra light. Compare the measured faces after atmospheric transport
+  separately from this surface calculation.
+- C14 reconstructs the air column at the render-pixel centres actually
+  sampled by the reduced-resolution pass, including odd image sizes.
+  At 2:1, the samples lie at 1.5, 3.5, … render pixels on each axis.
+  At silhouettes the filter keeps only neighbours on the same side.
+- C8 and C18 use local chart names in the E5 viewer. Near the system, a moon marker fades
+  into the parent marker when their footprints coincide. Both astronomical positions and
+  catalogue identifiers are retained. The labels include distance from the home system in pc.
+  Camera 28 exposed simultaneous old and new copies of two names during zoom.
+  E5 retains the 0.25 s transition of UNIVERSUM §7.2 but moves a single label
+  and its leader between placements. If the swept rectangle is obstructed,
+  the old placement fades out before the replacement fades in. The E4
+  comparison path still uses its original two-label blend.
+- C10 adds a precision request for the targeted body in the standard 1° eyepiece only.
+  Within the circular aperture, a body fitting the eyepiece asks for cells of at most 2 px
+  before budget pressure, using the existing refinement and scheduling code. For a body
+  filling more than the aperture let r be the projected reference edge divided by the
+  aperture diameter. Multiply the extra demand by t²(3−2t) for t = clamp(2−r,0,1).
+  This retains the full request for Thalassa in camera 11 and ordinary close-up sampling
+  when the viewer sees half an edge or less. The unconditional request gave 3,030
+  primary chunks for U24 pose 8 against the unchanged limit of 1,120. Use the same
+  intersection and weighting in live streaming and forecasting. Field of view, global
+  limits, streaming bias, the eye and all other views retain their previous definitions.
+  This is a proposed extension to STREAMING §7.2. Check effective resolution in
+  camera 11, then U20 and the timing gates.
+  Camera 14 has a second E5 capture two simulation ticks later, with the intervening frame.
+- The default and optional RT builds have separate CPU checks. Without hardware query
+  support the image part of C29 stays open. Use the actual exposure, camera and adapter
+  receipts from the capture series for evaluation.
 
 ## 11. Showcase, golden images, routes
 
@@ -558,7 +725,7 @@ Deterministic functions of route time like E4's (`UNIVERSUM.md` §8.3). §7's sc
 | G2 | frame budget | High at 100 %, both governors off, on U22's eight routes plus `forest` and `orbit`. Apply L36 (7)–(11) with the lock, idle recording, guard log, guarded reader and first three valid paced Vulkan runs per route. Report the largest value | On each route at High, Shadows ≤ 2.0, Lighting ≤ 1.6, Atmosphere ≤ 1.5, Post ≤ 1.45 ms, `shadow_cull` ≤ 0.20 ms, map sky ≤ 0.8 ms on `zoom`. Frame P99 < 16.6 ms and no frame > 20 ms. Separate E5 CPU P99 ≤ 0.2 ms (§3.2). High memory limits are VRAM < 3 GB, targets ≤ 400 MB and clipmaps ≤ 100 MB. Pipelines < 64. Report G-buffer and E3 visibility against §7. Report Ultra and Maximum times and bytes separately |
 | G3 | shadow stability | `cpe universe probe shadows --e5` at the shadow pair and at `night` (moon), reading the Shadow view and depth on ground cells of 0.25 m | Near and overhead views agree on ≥ 98 % of the cells both see (shadowed when visibility < 0.5). For a 40° yaw over 64 frames and a 2 m sideways move over 64 frames at `shadow-near`, per-cell std ≤ 2/255 outside the penumbra cells (A) |
 | G4 | TAA brightness jump (E3's O2) | `cpe probe fade --renderer universe --e5` with A9's method under `STREAMING.md` K3, K5 and K6 on the four flying routes in two passes, rendered by `VoxelRenderer::new` with the E5 resolve | the largest per-frame luminance step ≤ 0.25 of the family's total change in ≥ 99 % of ≥ 200 measured families |
-| G5 | tiers and ray tracing | cp-render and cp-app tests, `cpe caps`, separate RT image report | Suggest High on GTX 1080. Test all combinations of Cargo feature, adapter support and setting (§8.2). Require zero experimental features on GTX 1080 and “nicht verfügbar” in the menu. Compare BLAS and TLAS inputs with a reference and validate all RT shaders with `Capabilities::RAY_QUERY`. Until RT images are measurable, keep that part open (C29) and report at most “passed without RT images”. Require every tier to render the golden cameras without validation errors (Low and Medium once), keyboard access to every applicable setting, byte-identical settings round trip and changes effective next frame except for the restart in §8.4 |
+| G5 | tiers and ray tracing | cp-render and cp-app tests, `cpe caps`, separate RT image report | Suggest High on GTX 1080. Test all combinations of Cargo feature, adapter support and setting (§8.2). Require zero experimental features on GTX 1080 and “Unavailable” in the menu. Compare BLAS and TLAS inputs with a reference and validate all RT shaders with `Capabilities::RAY_QUERY`. Until RT images are measurable, keep that part open (C29) and report at most “passed without RT images”. Require every tier to render the golden cameras without validation errors (Low and Medium once), keyboard access to every applicable setting, byte-identical settings round trip and changes effective next frame except for the restart in §8.4 |
 | G6 | E4 regression | (a) U11 and U26 as defined. (b) Default `e4` preset on E4 cameras 0–48 against the accepted reference of §1.3. (c) High with the original U1–U24 methods, U22 timings from G2 and the paired E4 lighting delta from separate guarded `e4` replays | (a) Original limits. (b) ≤ 0.05 % differing pixels on Vulkan and DX12 against the corresponding backend. (c) Keep every numeric limit, including the E4 CPU P99 ≤ 0.5 ms (§3.2). Report original U16 and U17 results and any explicitly accepted C27–C28 conditions separately. No automatic changes to verdicts. U23 uses the §6.1 home hash. Record the 2026-12-08 U25 decision separately from the reopened 7/10 goal |
 | G7 | beauty | at most three rounds on the E5 showcase (§11) with the three judges of `ARCHITEKTUR.md` §9; each round's goals fixed before it from the checks of §10 and §11; the owner compares High with Maximum | G2–G4 and G6 hold after every fix; then the owner decides; open findings move to the milestone that changes that part of the image |
 | G8 | workspace | `check.ps1` | green |

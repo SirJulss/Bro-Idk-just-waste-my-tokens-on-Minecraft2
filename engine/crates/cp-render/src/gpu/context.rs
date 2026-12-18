@@ -189,7 +189,7 @@ impl GpuContext {
         let order = rank_adapters(&candidates, opts.power);
 
         let opened = first_success(&order, async |index| {
-            let opened = open_device(&adapters[index]).await;
+            let opened = open_device(&adapters[index], opts.ray_query).await;
             if let Err(error) = &opened {
                 log::warn!("{error}; trying the next adapter, if there is one");
             }
@@ -361,10 +361,47 @@ struct OpenedDevice {
     plan: DevicePlan,
 }
 
+// LICHT §8.2 and §15 (1). The ordinary device plan and whitelist stay independent.
+fn configure_queries(
+    plan: &mut DevicePlan,
+    requested: bool,
+    backend: wgpu::Backend,
+    offered: wgpu::Features,
+    limits: &wgpu::Limits,
+) -> wgpu::ExperimentalFeatures {
+    #[cfg(feature = "ray-query")]
+    {
+        let selection = crate::ray_query::select(requested, backend, offered);
+        if selection == crate::ray_query::Selection::Eligible {
+            plan.features |= selection.experimental_features();
+            plan.limits = plan
+                .limits
+                .clone()
+                .using_acceleration_structure_values(limits.clone());
+            // SAFETY: E5 explicitly opts into wgpu's experimental ray query API
+            // (including its implementation risks) only on a supporting Vulkan
+            // device after the build and runtime opt-ins. No other experimental
+            // feature is requested. Report implementation defects to wgpu.
+            #[allow(unsafe_code)]
+            return unsafe { wgpu::ExperimentalFeatures::enabled() };
+        }
+    }
+    #[cfg(not(feature = "ray-query"))]
+    let _ = (plan, requested, backend, offered, limits);
+    wgpu::ExperimentalFeatures::disabled()
+}
+
 /// Negotiates features and limits with `adapter` and opens the device.
-async fn open_device(adapter: &wgpu::Adapter) -> Result<OpenedDevice, GpuError> {
+async fn open_device(adapter: &wgpu::Adapter, requested: bool) -> Result<OpenedDevice, GpuError> {
     let profile = AdapterProfile::from_adapter(adapter);
-    let plan = profile.plan_device();
+    let mut plan = profile.plan_device();
+    let experimental_features = configure_queries(
+        &mut plan,
+        requested,
+        profile.info.backend,
+        profile.features,
+        &profile.limits,
+    );
     log::debug!(
         "opening GPU adapter {} ({}, {:?})",
         profile.info.name,
@@ -374,6 +411,7 @@ async fn open_device(adapter: &wgpu::Adapter) -> Result<OpenedDevice, GpuError> 
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("cubeplanet"),
         required_features: plan.features,
+        experimental_features,
         required_limits: plan.limits.clone(),
         ..Default::default()
     };
@@ -395,6 +433,45 @@ async fn open_device(adapter: &wgpu::Adapter) -> Result<OpenedDevice, GpuError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn e5_device_plan_only_extends_the_explicit_vulkan_request_with_build_opt_in() {
+        let query = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+        let ordinary = DevicePlan {
+            features: wgpu::Features::TIMESTAMP_QUERY,
+            limits: wgpu::Limits::default(),
+        };
+        let limits = wgpu::Limits {
+            max_blas_geometry_count: 12,
+            max_tlas_instance_count: 1024,
+            ..wgpu::Limits::default()
+        };
+        assert!(!GpuOptions::default().ray_query);
+        for requested in [false, true] {
+            for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Dx12] {
+                for offered in [wgpu::Features::empty(), query] {
+                    let mut plan = ordinary.clone();
+                    let token = configure_queries(&mut plan, requested, backend, offered, &limits);
+                    let wanted = cfg!(feature = "ray-query")
+                        && requested
+                        && backend == wgpu::Backend::Vulkan
+                        && offered.contains(query);
+                    assert_eq!(token.is_enabled(), wanted);
+                    if wanted {
+                        assert_eq!(plan.features, ordinary.features | query);
+                        assert_eq!(
+                            plan.limits,
+                            ordinary
+                                .limits
+                                .clone()
+                                .using_acceleration_structure_values(limits.clone())
+                        );
+                    } else {
+                        assert_eq!(plan, ordinary);
+                    }
+                }
+            }
+        }
+    }
     use crate::gpu::instance::{default_instance_flags, instance_descriptor};
     use crate::gpu::json::read::parse;
     use crate::gpu::{DrawPath, probe};

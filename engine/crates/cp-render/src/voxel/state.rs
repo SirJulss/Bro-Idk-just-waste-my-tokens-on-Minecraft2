@@ -42,12 +42,25 @@ pub(crate) struct LayerMesh {
 /// The mesh of a chunk that the GPU holds and draws.
 #[derive(Clone, Debug)]
 struct ResidentMesh {
+    #[cfg(feature = "ray-query")]
+    rays: Option<Box<super::scene::rays::RaySource>>,
     range: Option<PoolRange>,
     layers: [Option<LayerMesh>; MESH_LAYERS],
     items: [Option<u32>; MESH_LAYERS],
 }
 
 impl ResidentMesh {
+    #[cfg(feature = "ray-query")]
+    fn ray_walls(&mut self, walls: WallMask) {
+        if let Some(source) = &mut self.rays {
+            source.set_walls(
+                walls,
+                self.layers
+                    .map(|l| l.map_or(LayerCounts::EMPTY, |l| l.counts)),
+            );
+        }
+    }
+
     /// Draw items the mesh holds: its non-empty layers.
     fn item_count(&self) -> u32 {
         self.items.iter().flatten().count() as u32
@@ -162,6 +175,10 @@ pub(crate) struct ObjectEntry {
 /// Quads to copy into the pool: `quads` from pool index `first_quad`.
 #[derive(Debug)]
 pub(crate) struct QuadWrite {
+    #[cfg(feature = "ray-query")]
+    chunk: ChunkId,
+    #[cfg(feature = "ray-query")]
+    serial: u64,
     pub(crate) first_quad: u32,
     pub(crate) quads: Vec<PackedQuad>,
 }
@@ -1113,6 +1130,8 @@ impl SceneState {
             }
         }
         let resident = ResidentMesh {
+            #[cfg(feature = "ray-query")]
+            rays: None,
             range: upload.range,
             layers: upload.layers,
             items,
@@ -1121,9 +1140,68 @@ impl SceneState {
             .expect("checked above")
             .resident = Some(resident);
         (!upload.quads.is_empty()).then_some(QuadWrite {
+            #[cfg(feature = "ray-query")]
+            chunk: upload.chunk,
+            #[cfg(feature = "ray-query")]
+            serial: upload.serial,
             first_quad,
             quads: upload.quads,
         })
+    }
+
+    /// Only after the pool write. Later groups in the same flush may already
+    /// have removed or superseded the mesh that created this write.
+    #[cfg(feature = "ray-query")]
+    pub(super) fn retain_ray_upload(&mut self, write: QuadWrite) {
+        let Ok(chunk) = self.chunk_mut(write.chunk) else {
+            return;
+        };
+        let Some(mesh) = &mut chunk.resident else {
+            return;
+        };
+        if mesh.range.map(PoolRange::first_quad) != Some(write.first_quad) {
+            return;
+        }
+        mesh.rays = Some(Box::new(super::scene::rays::RaySource::new(
+            write.quads,
+            write.serial,
+        )));
+        mesh.ray_walls(chunk.walls);
+    }
+
+    /// Keep a single representative of each fading family. Threshold eight
+    /// is shared with shadow culling, including the independent grid fade.
+    #[cfg(feature = "ray-query")]
+    pub(super) fn ray_meshes(&self, clock_ms: u32) -> Vec<crate::ray_query::ResidentMesh<'_>> {
+        let mut active = Vec::new();
+        for (index, slot) in self.chunks.iter().enumerate() {
+            let Some(chunk) = &slot.chunk else { continue };
+            let Some(source) = chunk.resident.as_ref().and_then(|mesh| mesh.rays.as_ref()) else {
+                continue;
+            };
+            let (quads, revision) = source.active();
+            if quads.is_empty() || !chunk.fade.keeps(8, clock_ms) {
+                continue;
+            }
+            let Some(object) = &self.objects[chunk.object as usize] else {
+                continue;
+            };
+            if super::layout::object_fade_level(object.flags) <= 8 {
+                continue;
+            }
+            active.push(crate::ray_query::ResidentMesh {
+                chunk: ChunkId {
+                    index: index as u32,
+                    generation: slot.generation,
+                },
+                revision,
+                pose: object.desc.pose,
+                origin: chunk.origin,
+                level: chunk.level,
+                quads,
+            });
+        }
+        active
     }
 
     /// Removes the items of `mesh` and frees its pool range.
@@ -1164,6 +1242,12 @@ impl SceneState {
 
     /// Rebuilds the items of a resident chunk after its walls or fade changed.
     fn rebuild_items(&mut self, id: ChunkId) {
+        #[cfg(feature = "ray-query")]
+        if let Ok(chunk) = self.chunk_mut(id)
+            && let Some(mesh) = &mut chunk.resident
+        {
+            mesh.ray_walls(chunk.walls);
+        }
         let Ok(chunk) = self.chunk(id) else {
             return;
         };

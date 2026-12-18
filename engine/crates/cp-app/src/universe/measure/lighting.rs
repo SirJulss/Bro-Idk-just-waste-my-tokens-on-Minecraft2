@@ -89,6 +89,34 @@ struct Paired {
 /// Frames of the windows in which the replay localises its deltas (0.5 s, as the timeline).
 const WINDOW_FRAMES: usize = 30;
 
+/// G2 measures the selected E5 tier once. Its G6 control is a separate
+/// guarded E4 bench with the paired replay below, never a second renderer
+/// hidden inside the High, Ultra or Maximum route run.
+pub(super) fn for_bench(
+    name: RouteName,
+    count: u32,
+    check: bool,
+    settings: Option<super::Settings>,
+) -> Result<Json, Failure> {
+    if check || settings.is_some() {
+        return Ok(Json::Null);
+    }
+    replay(name, count)
+}
+
+#[test]
+fn g6_does_not_mix_an_e4_control_into_a_paced_e5_capture() {
+    let settings = crate::settings::Settings::measurement(None, None).unwrap();
+    for (name, check, settings) in [
+        (RouteName::Night, true, None),
+        (RouteName::Night, false, Some(settings)),
+        (RouteName::Forest, false, Some(settings)),
+        (RouteName::Orbit, true, Some(settings)),
+    ] {
+        assert_eq!(for_bench(name, 3, check, settings).unwrap(), Json::Null);
+    }
+}
+
 /// Pair two submissions of the same prepared scene with the same unjittered camera,
 /// clock, legacy lighting inputs and item buffers. Only the 8 KiB universe table changes.
 pub(super) fn replay(name: RouteName, count: u32) -> Result<Json, Failure> {

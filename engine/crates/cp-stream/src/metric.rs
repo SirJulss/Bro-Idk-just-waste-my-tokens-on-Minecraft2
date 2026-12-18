@@ -170,7 +170,9 @@ pub(crate) fn evaluate(ctx: &MetricCtx<'_>, node: NodeInput) -> Eval {
         if !inside {
             continue;
         }
-        let mut sigma = 1.0;
+        // LICHT §10 C10 extends §7.2 on the selected eyepiece only.
+        // Use the higher demand in both the threshold and its slack.
+        let mut sigma = view.detail_gain(&bounds);
         if view.is_omni() {
             if let Some(cube) = ctx.cube
                 && ctx.silhouette_gain > 1.0
@@ -281,7 +283,8 @@ pub(crate) fn priority(ctx: &MetricCtx<'_>, key: LodKey, skyline: bool) -> (f64,
                 in_primary = true;
             }
         }
-        let mut sigma = 1.0;
+        // Prioritise the same detail requested by evaluate.
+        let mut sigma = view.detail_gain(&bounds);
         if view.is_omni() {
             if let Some(cube) = ctx.cube
                 && ctx.silhouette_gain > 1.0

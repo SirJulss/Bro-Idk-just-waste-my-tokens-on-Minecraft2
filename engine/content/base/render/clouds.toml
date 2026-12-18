@@ -1,0 +1,66 @@
+# Local E5 cloud layers, in metres above the sea level set, linear RGB.
+# Seed zero selects the original fair-weather pattern. Zero coverage is clear sky.
+[layers."cubeplanet:heimat"]
+base_m = 1600.0
+top_m = 1900.0
+coverage = 0.54
+color = [1.0, 1.0, 1.0]
+seed = 0
+width_m = 2400.0
+
+[layers."cubeplanet:kiesel"]
+base_m = 100.0
+top_m = 200.0
+coverage = 0.0
+color = [1.0, 1.0, 1.0]
+seed = 1
+width_m = 1000.0
+
+# Local ash only. Cinder still has no atmospheric density.
+[layers."cubeplanet:cinder"]
+base_m = 420.0
+top_m = 740.0
+coverage = 0.94
+color = [0.32, 0.29, 0.27]
+seed = 524287
+width_m = 2200.0
+
+[layers."cubeplanet:ignis"]
+base_m = 950.0
+top_m = 1260.0
+coverage = 0.64
+color = [0.85, 0.72, 0.35]
+seed = 433
+width_m = 1950.0
+
+[layers."cubeplanet:thalassa"]
+base_m = 1150.0
+top_m = 1750.0
+coverage = 0.87
+color = [0.96, 0.95, 0.9]
+seed = 1103
+width_m = 3300.0
+
+[layers."cubeplanet:glacia"]
+base_m = 1350.0
+top_m = 1550.0
+coverage = 0.25
+color = [0.80, 0.87, 0.95]
+seed = 1709
+width_m = 3600.0
+
+[layers."cubeplanet:zephyr"]
+base_m = 640.0
+top_m = 1270.0
+coverage = 0.96
+color = [0.88, 0.87, 1.0]
+seed = 4349
+width_m = 2800.0
+
+[layers."cubeplanet:relikt"]
+base_m = 200.0
+top_m = 300.0
+coverage = 0.0
+color = [1.0, 1.0, 1.0]
+seed = 5647
+width_m = 1000.0

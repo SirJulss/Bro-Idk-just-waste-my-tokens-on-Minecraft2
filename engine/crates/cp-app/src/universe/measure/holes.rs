@@ -29,6 +29,23 @@ use std::collections::BTreeMap;
 /// Separate caps for reported cracks and logged back faces per inspected frame.
 const SAMPLES_PER_FRAME: usize = 6;
 
+#[test]
+fn e5_g6_c28_caps_only_the_e5_case_list() {
+    assert_eq!(crack_sample_limit(None), 6);
+    assert_eq!(
+        crack_sample_limit(Some(cp_render::settings::Tier::High)),
+        4096
+    );
+}
+
+fn crack_sample_limit(tier: Option<cp_render::settings::Tier>) -> usize {
+    if tier.is_some() {
+        4096
+    } else {
+        SAMPLES_PER_FRAME
+    }
+}
+
 /// One observation from the Holes colour and depth readbacks of the same render.
 struct BackFace {
     index: usize,
@@ -161,6 +178,14 @@ fn first_hit(
 struct Sea {
     centre: DVec3,
     radius: f64,
+    covered: bool,
+}
+
+// Mirrors the vertex displacement in gbuffer.wgsl for the diagnostic
+// displayed-level ray only. The level-zero oracle never calls it.
+fn lowers_water_top(level: u8, above: f64, covered: bool) -> bool {
+    let cell = f64::from(1u32 << level);
+    level > 0 && above > 0. && (above <= 0.5 * cell || (covered && level >= 4 && above < cell))
 }
 
 /// The first occupied cell of chunk `key` at its own level on the ray (lattice metres): the
@@ -220,7 +245,7 @@ fn chunk_hit(
             let inner = (0..3)
                 .filter(|&k| k != axis)
                 .all(|k| c[k].abs() - sea.radius <= -cell);
-            if inner && own > 0.0 && own <= 0.5 * cell {
+            if inner && lowers_water_top(key.level, own, sea.covered) {
                 // This cell's water is drawn up to the sea level only.
                 let altitude =
                     |t: f64| ((origin + dir * t)[axis] - sea.centre[axis]).abs() - sea.radius;
@@ -353,6 +378,7 @@ impl<'a> Rays<'a> {
         let sea = (self.frame == RefFrame::Body(w.id)).then(|| Sea {
             centre: DVec3::splat(f64::from(w.cube.grid_offset)),
             radius: s.scene.system().body(w.id).reference_radius(),
+            covered: s.renderer.render_settings().tier.is_some(),
         });
         s.scene
             .streamer()
@@ -474,6 +500,7 @@ pub(super) fn inspect(
     render(s, DebugView::Holes)?;
     let cracks = classified.values().filter(|hit| hit.is_some()).count();
     let apertures = union.enclosed().saturating_sub(cracks);
+    let limit = crack_sample_limit(s.renderer.render_settings().tier);
     let mut samples = Vec::new();
     let mut in_shown_data = 0;
     for (&index, hit) in &classified {
@@ -482,7 +509,7 @@ pub(super) fn inspect(
         };
         let shown = rays.shown_hit(s, body, index, images[&index]);
         in_shown_data += usize::from(shown.is_some());
-        if samples.len() == SAMPLES_PER_FRAME {
+        if samples.len() == limit {
             continue;
         }
         let w = &terrain.worlds[body];
@@ -561,6 +588,27 @@ mod tests {
         assert_eq!(samples[1].threshold, 4);
         assert_eq!(samples[1].distance(ray), None);
         assert_eq!(samples[2].index, 2);
+    }
+
+    #[test]
+    fn g6_covered_sea_preserves_the_cell_bottom_and_joins_at_the_sea_level() {
+        // The three magenta pixels in the recorded approach all cross the
+        // 21856 m lattice row. L4 and L5 must agree at the 21845 m sea.
+        for level in 0..=10 {
+            let size = f64::from(1u32 << level);
+            assert!(!lowers_water_top(level, -1., true));
+            assert!(!lowers_water_top(level, 0., true));
+            assert!(!lowers_water_top(level, size, true));
+            assert!(!lowers_water_top(level, size + 1., true));
+            assert_eq!(lowers_water_top(level, size * 0.5, true), level > 0);
+            assert_eq!(lowers_water_top(level, size * 0.75, true), level >= 4);
+            assert!(!lowers_water_top(level, size * 0.75, false));
+        }
+        let above = 21856. - 21845.;
+        assert!(lowers_water_top(4, above, true));
+        assert!(lowers_water_top(5, above, true));
+        assert!(!lowers_water_top(4, above, false));
+        assert!(lowers_water_top(5, above, false));
     }
 
     #[test]

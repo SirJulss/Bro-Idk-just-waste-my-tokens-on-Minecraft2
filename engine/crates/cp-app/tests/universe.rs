@@ -333,3 +333,211 @@ fn additional_moon_streams_for_120_frames() {
         r.wait_for_gpu(&g).unwrap();
     }
 }
+
+// A shared Cargo output directory can make the executable resolve a different
+// base pack from the one used by the U23 canonical hash tests.
+fn verify_home_system(root: &Path) {
+    let identity = |base: &Path| {
+        let path = base.join("systems/home.toml");
+        let text = fs::read_to_string(&path).expect("read home.toml for the U23 identity check");
+        cp_universe::SystemDef::from_toml(&text, &path)
+            .expect("parse home.toml for the U23 identity check")
+            .canonical_hash()
+    };
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base");
+    assert_eq!(
+        identity(root),
+        identity(&expected),
+        "High selected {}",
+        root.display()
+    );
+}
+
+fn high_moon_pack() -> PathBuf {
+    fn copy(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).expect("create the High fixture directory");
+        for entry in fs::read_dir(src).expect("read base pack directory") {
+            let item = entry.expect("read base pack entry");
+            let path = dst.join(item.file_name());
+            if item.file_type().expect("inspect base pack entry").is_dir() {
+                copy(&item.path(), &path);
+            } else {
+                fs::copy(item.path(), path).expect("copy base pack file");
+            }
+        }
+    }
+    let root =
+        cp_app::content_check::default_pack_dir().expect("resolve base pack for the moon fixture");
+    verify_home_system(&root);
+    let dst = dir("high-extra-moon");
+    copy(&root, &dst);
+    let path = dst.join("systems/home.toml");
+    let source = fs::read_to_string(&path).expect("read the copied home system");
+    let moon = source
+        .split("[[body]]")
+        .find(|body| body.contains("key = \"cubeplanet:kiesel\""))
+        .expect("find the original moon in the fixture")
+        .replace("cubeplanet:kiesel", "fixture:moon")
+        .replace("120_000.0", "320_000.0");
+    fs::write(path, format!("{source}\n[[body]]{moon}")).expect("write the extended home system");
+    dst
+}
+
+fn check_high_transfer_receipt(path: &Path) {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".json");
+    let report =
+        Json::parse(&fs::read_to_string(name).expect("read High transfer capture receipt"))
+            .expect("parse High transfer capture receipt");
+    let high = cp_app::settings::Settings::measurement(Some(cp_render::settings::Tier::High), None)
+        .expect("resolve High capture settings");
+    let expected = ShotSource::Route {
+        route: RouteName::Transfer,
+        time_s: 1.0,
+    };
+    assert_eq!(
+        report.at("source").and_then(Json::as_str),
+        Some(format!("{expected:?}").as_str())
+    );
+    assert_eq!(
+        report.at("renderer").and_then(Json::as_str),
+        Some("universe-e5")
+    );
+    assert_eq!(
+        report.at("settings.tier").and_then(Json::as_str),
+        Some("high")
+    );
+    assert_eq!(
+        report.at("settings_hash").and_then(Json::as_str),
+        Some(format!("{:016x}", high.fingerprint()).as_str())
+    );
+}
+
+#[test]
+fn u7_high_extra_moon_120_frames_under_the_gpu_lock() {
+    use cp_app::{
+        assets::Assets,
+        settings::Settings,
+        shot::SHOT_FORMAT,
+        stage,
+        universe::{FrameControls, UniverseOptions, UniverseScene, governor::Mode},
+    };
+    use cp_render::settings::Tier;
+    let _guard = GPU.lock().expect("lock the U7 test GPU");
+    if !adapter() {
+        return;
+    }
+    let copy = high_moon_pack();
+    let mut engine = stage::Engine::new().expect("open the engine for U7");
+    engine.assets = Assets::load(&[copy]).expect("load the extended base pack");
+    let gpu = stage::open_headless().expect("open the headless GPU for U7");
+    let mut renderer = stage::make_renderer(
+        &gpu,
+        &engine.assets,
+        &stage::renderer_config(&gpu, SHOT_FORMAT),
+    )
+    .expect("create the U7 universe renderer");
+    let target = cp_render::headless::HeadlessTarget::new(&gpu, 320, 180, SHOT_FORMAT)
+        .expect("allocate the U7 target");
+    let mut scene = UniverseScene::load(
+        &mut renderer,
+        &gpu,
+        &engine,
+        &UniverseOptions {
+            mode: cp_stream::StreamMode::DETERMINISTIC,
+            ..Default::default()
+        },
+    )
+    .expect("load the extended universe scene");
+    let settings =
+        Settings::measurement(Some(Tier::High), None).expect("resolve the High preset for U7");
+    scene
+        .configure_e5(&mut renderer, &gpu, settings, Mode::Deterministic)
+        .expect("apply the High preset for U7");
+    let id = scene
+        .system()
+        .find("fixture:moon")
+        .expect("find the added moon");
+    let sample = scene.showcase(0).expect("resolve the first showcase pose");
+    scene.set_sample(&sample);
+    scene
+        .settle(&mut renderer, &gpu, target.size())
+        .expect("settle the nine-grid system");
+    let controls = FrameControls {
+        dt_s: 1.0 / 60.0,
+        warp: 0,
+        fly: Default::default(),
+        route_sample: Some(sample),
+    };
+    for _ in 0..120 {
+        scene
+            .frame(&mut renderer, &gpu, target.view(), target.size(), &controls)
+            .expect("render the U7 fixture frame");
+        scene
+            .streamer()
+            .validate()
+            .expect("validate all stream grids");
+        assert_eq!(renderer.render_settings(), settings.render);
+        assert_eq!(scene.stats().grids.len(), 9);
+        assert!(
+            scene
+                .stats()
+                .grids
+                .iter()
+                .any(|g| g.grid == cp_core::ids::GridId::Body(id))
+        );
+        renderer
+            .wait_for_gpu(&gpu)
+            .expect("finish the U7 fixture frame");
+    }
+}
+
+#[test]
+fn u23_high_repeated_transfer_shots_under_the_gpu_lock() {
+    use cp_render::settings::Tier;
+    use options::{E5Args, E5Command, E5Route, E5Settings, E5ShotSource};
+    let _guard = GPU.lock().expect("lock the U23 test GPU");
+    if !adapter() {
+        return;
+    }
+    verify_home_system(
+        &cp_app::content_check::default_pack_dir().expect("resolve base pack for U23"),
+    );
+    let directory = dir("high-transfer");
+    let source = E5ShotSource::Route {
+        route: E5Route::Existing(RouteName::Transfer),
+        time_s: 1.0,
+    };
+    let [a, b] = ["a.png", "b.png"].map(|file| {
+        let out = directory.join(file);
+        universe::run_e5(
+            &E5Args {
+                command: E5Command::Shot {
+                    source,
+                    out: out.clone(),
+                },
+                settings: E5Settings::Tier(Tier::High),
+            },
+            &mut Vec::new(),
+        )
+        .expect("capture the High transfer shot");
+        check_high_transfer_receipt(&out);
+        out
+    });
+    let diff = cp_app::metrics::image_difference(&decode(&a), &decode(&b), 1920, 1080);
+    eprintln!(
+        "U23 High: {}/{} pixels, maximum channel difference {}, PNG byte-identical {}",
+        diff.pixels,
+        diff.total,
+        diff.max_channel,
+        fs::read(a).expect("read the first High shot")
+            == fs::read(b).expect("read the repeated High shot")
+    );
+    assert!(diff.total > 0 && diff.share() <= 0.0005 && diff.max_channel <= 2);
+}
+
+#[test]
+fn high_measurements_use_the_u23_home_system() {
+    let root = cp_app::content_check::default_pack_dir().expect("resolve the active base pack");
+    verify_home_system(&root);
+}

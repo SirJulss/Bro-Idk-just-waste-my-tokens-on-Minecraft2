@@ -21,6 +21,12 @@ struct UniverseData {
 }
 @group(0) @binding(5) var<uniform> universe: UniverseData;
 
+// Only visible solar in-scattering and cloud light share the eye's hold
+// at sunset. The sky irradiance meter always sees unmodified flux.
+fn e5_solar_sky_gain() -> f32 {
+    return 1. - bitcast<f32>(universe.reserved_header[0].x);
+}
+
 // H-F2 sets these per fragment on the far path. sky(direction,false) already
 // includes air(); clouds(direction,0) supplies straight RGB and coverage.
 // If frame colours carry P, undo it on both RGB inputs before calling.
@@ -180,8 +186,72 @@ fn universe_ambient(position: vec3<f32>) -> f32 {
     return min(smoothstep(-6.0,20.0,e)/max(universe.air.extinction_day.w,0.05),1.0);
 }
 
-fn universe_far_pixel(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
-                      albedo: vec3<f32>, emissive: vec3<f32>) -> vec4<f32> {
+// Three reserved vec4<u32> rows carry sixteen unorm8 samples per channel.
+// Evaluate the source elevation on the receiver, even on a face whose up
+// is perpendicular to the camera's. Match FarHaze::packed in the app.
+fn e5_haze_sample(slot: u32, i: u32) -> vec3f {
+    let word = i >> 2u;
+    let lane = i & 3u;
+    return vec3f(unpack4x8unorm(universe.lights[slot].reserved[0][word])[lane],
+                 unpack4x8unorm(universe.lights[slot].reserved[1][word])[lane],
+                 unpack4x8unorm(universe.lights[slot].reserved[2][word])[lane]);
+}
+
+fn e5_haze_colour(slot: u32, elevation: f32) -> vec3f {
+    let t = clamp((degrees(elevation)+90.)/12.,0.,15.);
+    let i = u32(t);
+    let tint = mix(e5_haze_sample(slot,i),e5_haze_sample(slot,min(i+1u,15u)),fract(t));
+    return tint * universe.lights[slot].solar_rgb.rgb * 0.25;
+}
+
+// The live floor belongs to a face as a whole. Preserve material contrast
+// at the same mean energy as its analytic hull. For reflectances in [0,1]
+// this affine response averages to one and never exceeds twice the mean.
+// The face order and tie break match the dominant-axis filter below.
+fn e5_night_response(slot: u32, up: vec3f, albedo: vec3f, luma: vec3f) -> f32 {
+    let local = body_unrotate(universe.lights[slot].rotation, up);
+    let q = abs(local);
+    var axis = select(0u, 1u, q.y > q.x);
+    if q.z > max(q.x, q.y) { axis = 2u; }
+    let k = 2u * axis + u32(local[axis] < 0.);
+    let mean = universe.face_albedo[slot][k].rgb;
+    return (1. + saturate(dot(albedo, luma))) / (1. + saturate(dot(mean, luma)));
+}
+
+// E5 perception only. rim.z remains zero on the ground, in the map,
+// for points, in E4 and in every fixed-exposure photometer frame.
+// Gain is 1 on linear orbital radiance and P on the detailed surface.
+fn e5_night_face(slot: u32, up: vec3f, albedo: vec3f, color: vec3f, gain: f32) -> vec3f {
+    let floor_y = universe.lights[slot].rim.z * gain;
+    if floor_y<=0. { return color; }
+    let sine = dot(up,universe.lights[slot].sun_angle.xyz);
+    if sine >= 0.1 { return color; }
+    let luma = vec3f(0.2126,0.7152,0.0722);
+    let face = floor_y * (1.-smoothstep(0.,0.1,sine));
+    let missing = max(0., face * e5_night_response(slot, up, albedo, luma) - dot(color,luma));
+    let tint = mix(vec3f(1.),albedo,0.65);
+    return color + tint*(missing/max(1e-6,dot(tint,luma)));
+}
+
+// The E5 receiver writes (face coverage, unresolved share, live). E4 and
+// map entries never opt in. Keep fixed-exposure photometry linear.
+var<private> e5_terminator: vec3f;
+
+fn e5_sunlit_gain(area: f32, strength: f32, peak: f32, limit: f32) -> f32 {
+    return (1. - strength) + strength * area * min(1., limit / max(peak, 1e-20));
+}
+
+fn e5_sunlit_face(rgb: vec3f) -> vec3f {
+    if e5_terminator.y <= 0. { return rgb; }
+    let peak = max(rgb.x, max(rgb.y, rgb.z)) * universe.exposure_fill.x;
+    // A subpixel sliver uses the small-disc ceiling (RESOLVED_DISC_LIT)
+    // on its peak channel. A common gain preserves the illuminated hue.
+    let limit = select(max(peak, 1.), 0.7, e5_terminator.z > 0.);
+    return rgb * e5_sunlit_gain(e5_terminator.x, e5_terminator.y, peak, limit);
+}
+
+fn universe_far_model(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
+                      albedo: vec3<f32>, emissive: vec3<f32>, e5: bool, transmission: vec3f) -> vec4<f32> {
     var s = universe_surface(slot,position);
     var normal = sample_normal;
     let far = universe.lights[slot].far;
@@ -221,21 +291,53 @@ fn universe_far_pixel(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
     // where the orbital shading takes over from the near shading (far.y); slots ≥ 1 keep none.
     if slot == 0u && universe.header.w != 0u { shine += vec3<f32>(universe.exposure_fill.y); }
     var radiance = material*(direct+shine)/3.14159265359 + emissive;
+    if e5 && e5_terminator.y > 0. {
+        radiance = e5_sunlit_face(material*direct/3.14159265359)
+            + material*shine/3.14159265359 + emissive;
+    }
+    if e5 { radiance = e5_night_face(slot,s.up,material,radiance,1.); }
+    // The orbital footprint already covers unresolved relief before N is
+    // released. Its own haze must be independent of the current slot.
+    let local_orbit = e5 && slot == 0u && universe.header.w == 0u;
+    let through_shell = radiance * transmission + universe_scatter;
     let view = normalize(position);
     let air = universe.lights[slot].extinction_top;
     if air.w > 0.0 {
-        let haze = universe.lights[slot].haze;
+        var haze = universe.lights[slot].haze;
+        if e5 && (slot > 0u || local_orbit) { haze = vec4f(e5_haze_colour(slot,e),haze.w); }
         let transmit = exp(-air.rgb*(haze.w/max(dot(s.up,-view),0.05)));
-        radiance = mix(haze.rgb*sqrt(max(dot(s.up,sun.xyz),0.0)),radiance,transmit);
+        var lit_haze = haze.rgb*sqrt(max(dot(s.up,sun.xyz),0.0));
+        if e5 { lit_haze = e5_sunlit_face(lit_haze); }
+        radiance = mix(lit_haze,radiance,transmit);
+    }
+    // At low altitude the camera's actual atmospheric column also
+    // covers the unresolved ground. Crossfade the two complete paths
+    // before relinquishing N. Never apply the local shell to own haze.
+    if local_orbit {
+        let radius = max(universe.lights[0].centre_radius.w,1e-6);
+        let share = smoothstep(8.*radius,20.*radius,universe.exposure_fill.z);
+        return vec4f(mix(through_shell,radiance,share),0.);
     }
     let camera = universe.air;
-    if camera.up_column.w > 0.0 {
+    if e5 {
+        radiance *= transmission;
+    } else if camera.up_column.w > 0.0 {
         let elevation = degrees(universe_elevation(camera.up_column.xyz,view));
         radiance *= exp(-camera.extinction_day.rgb*(universe_air_mass(elevation)*camera.up_column.w));
     }
     // Keep an unweighted terrain history. The displayed terrain and cube use
     // complementary weights from the same frame after the temporal resolve.
     return vec4<f32>(mix(radiance+universe_scatter,universe_cloud.rgb,universe_cloud.a), 0.);
+}
+
+fn universe_far_pixel(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
+                      albedo: vec3<f32>, emissive: vec3<f32>) -> vec4<f32> {
+    return universe_far_model(slot,position,sample_normal,albedo,emissive,false,vec3f(1.));
+}
+
+fn universe_far_pixel_e5(slot: u32, position: vec3f, sample_normal: vec3f,
+                         albedo: vec3f, emissive: vec3f, transmission: vec3f) -> vec4f {
+    return universe_far_model(slot,position,sample_normal,albedo,emissive,true,transmission);
 }
 
 struct NearFace {

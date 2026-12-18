@@ -543,7 +543,7 @@ pub(super) fn phases(s: &mut Session) -> Result<Json, Failure> {
                 .then_some((t, components[1]))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
-        .ok_or_else(|| failure("no uneclipsed Kiesel phase epoch"))?
+        .ok_or_else(|| failure("no uneclipsed Pebble phase epoch"))?
         .0;
     let time = SimTime::at(tick);
     let f = sys.frames_at(time);

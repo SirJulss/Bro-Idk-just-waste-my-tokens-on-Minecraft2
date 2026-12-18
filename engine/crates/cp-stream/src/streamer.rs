@@ -84,6 +84,8 @@ struct Turn {
     old: Option<Frustum>,
     new_eye: DVec3,
     new: Option<Frustum>,
+    /// Old and new C10 cone and whole-body weight for the same optics.
+    apertures: Option<[crate::view::Aperture; 2]>,
 }
 
 /// `inside_v` of a Frustum view (§7.2): the box meets its demand frustum (always without one).
@@ -152,6 +154,8 @@ pub(crate) struct Core<M> {
     pub scratch: Vec<u32>,
     pub scratch_ready: Vec<u32>,
     pub lag_heat: bool,
+    /// Explicit E5 telescope demand, isolated from primary and map views.
+    eyepiece: Option<(GridId, crate::ViewId)>,
     pub heat_cursor: usize,
     pub forced: Vec<(u32, ForcedCut)>,
     pub pending_roots: Vec<(GridId, RootSet)>,
@@ -226,6 +230,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             scratch: Vec::new(),
             scratch_ready: Vec::new(),
             lag_heat: false,
+            eyepiece: None,
             heat_cursor: 0,
             forced: Vec::new(),
             pending_roots: Vec::new(),
@@ -805,13 +810,17 @@ impl<M: Clone + Send + 'static> Core<M> {
                     continue;
                 };
                 let bias = det::clamp(det::max(desc.lod_bias, pressure_bias), 1.0, 1.5);
-                views.push(ViewParams::new(
+                let mut params = ViewParams::new(
                     desc,
                     view,
                     &self.config,
                     bias,
                     self.grids[g].desc.cube.as_ref(),
-                ));
+                );
+                if self.eyepiece == Some((gf.grid, desc.id)) {
+                    params.request_eyepiece_detail(self.config.tau_px);
+                }
+                views.push(params);
             }
             views.sort_by_key(|v| v.id);
             self.grids[g].views = views;
@@ -848,7 +857,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             if memo.len() != grid.memo.len() {
                 full = true;
             } else {
-                for (now, before) in memo.iter().zip(&grid.memo) {
+                for (i, (now, before)) in memo.iter().zip(&grid.memo).enumerate() {
                     if now.id != before.id
                         || now.kind != before.kind
                         || now.eye_side != before.eye_side
@@ -864,7 +873,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                         // `2^L · f · σ · k / (τ · b)` (k = 1.15 for split nodes); b₁ of level 1
                         // moves at most as much as b.
                         let sigma = if now.kind == ViewKind::Frustum {
-                            1.0
+                            grid.views[i].eyepiece_gain
                         } else {
                             gain
                         };
@@ -884,6 +893,11 @@ impl<M: Clone + Send + 'static> Core<M> {
                                 old: before.demand,
                                 new_eye: now.eye,
                                 new: now.demand,
+                                apertures: grid.views[i].aperture_change(
+                                    before.eye,
+                                    before.rotation,
+                                    grid.desc.cube.as_ref(),
+                                ),
                             },
                         ));
                     }
@@ -935,7 +949,14 @@ impl<M: Clone + Send + 'static> Core<M> {
             let bounds = metric::bounds_of(key);
             let before = inside_demand(turn.old.as_ref(), turn.old_eye, &bounds);
             let after = inside_demand(turn.new.as_ref(), turn.new_eye, &bounds);
-            if before != after {
+            // Inside the unchanged 5% rectangle a circle can move across
+            // a box, or the apparent size can change the C10 gain.
+            if before != after
+                || (before
+                    && turn.apertures.is_some_and(|[old, new]| {
+                        old.weight(turn.old_eye, &bounds) != new.weight(turn.new_eye, &bounds)
+                    }))
+            {
                 self.make_due(n);
             }
             let Some(children) = self.tree.children(n) else {
@@ -1306,24 +1327,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             if self.role(n, NONE).is_in() {
                 self.mark_around(n);
             }
-            self.make_due(n);
-            // A chunk that turned out Opaque may complete the opaque shell of a neighbour
-            // (the buried rule, §7.3), which is evaluated again only when it is due: a
-            // neighbour that stood still kept its "not buried" for ever, and the full walk of
-            // the walk check, which looks the shell up anew, disagreed (gate A16).
-            let node = self.tree.node(n);
-            if node.is_opaque() {
-                let (g, key) = (usize::from(node.grid), node.key);
-                for face in cp_core::face::Face::ALL {
-                    let near = LodKey::new(key.level, key.pos + face.normal());
-                    if let Some(m) = self.find(g, near) {
-                        let other = self.tree.node(m);
-                        if other.is_opaque() && !other.opaque_shell {
-                            self.make_due(m);
-                        }
-                    }
-                }
-            }
+            self.class_due(n);
         }
     }
 
@@ -2194,6 +2198,19 @@ impl<B: MeshBackend> Streamer<B> {
         self.core.update(frame, sink, self.producer.as_mut())
     }
 
+    /// Opt in to the E5 one-degree telescope demand (LICHT §10 C10).
+    /// Request at most two pixels per cell at nominal bias on this one
+    /// frustum and grid. The usual admission limits and fades still apply.
+    /// Pass `None` on leaving that eyepiece, including on entry to the map.
+    pub fn set_eyepiece_detail(&mut self, target: Option<(GridId, crate::ViewId)>) {
+        if self.core.eyepiece != target {
+            self.core.eyepiece = target;
+            // Same camera, different split distances: previously accumulated
+            // travel slack no longer describes the target cut.
+            self.core.walk.full = true;
+        }
+    }
+
     /// Changes the scheduling mode.
     pub fn set_mode(&mut self, mode: StreamMode) {
         self.core.set_mode(mode, self.producer.as_mut());
@@ -2369,6 +2386,341 @@ mod tests {
                 pending_bytes: 0,
             }
         }
+    }
+
+    #[test]
+    fn eclipse_cached_opaque_neighbour_wakes_the_stationary_buried_leaf() {
+        use crate::produce::tests_support::{hills_tables, hills_world};
+        use crate::seam::MeshSummary;
+
+        let jobs = JobSystem::with_policy(WorkerPolicy::new(2, 2), "cached-shell");
+        let mut stream = Streamer::new(
+            StreamConfig {
+                mode: StreamMode::Inline,
+                ..StreamConfig::default()
+            },
+            jobs.spawner(),
+            Arc::new(RecordingBackend::default()),
+            hills_tables(),
+        )
+        .unwrap();
+        // Recreate the discovery order in probe-eclipse. The mock records
+        // supply the mesh classes. The snapshot must not prove a shell by
+        // its shape alone, otherwise a cache hit cannot change the decision.
+        let snapshot = Arc::new(hills_world(7).snapshot());
+        let grid = GridId::Body(BodyId(1));
+        let key = LodKey::new(3, IVec3::new(-23, 2, 83));
+        let last = LodKey::new(key.level, key.pos + IVec3::Z);
+        stream
+            .add_grid(
+                GridDesc {
+                    grid,
+                    roots: RootSet {
+                        level: key.level,
+                        min: key.pos - IVec3::ONE,
+                        max: key.pos + IVec3::ONE,
+                    },
+                    cache_salt: None,
+                    cube: None,
+                },
+                &snapshot,
+            )
+            .unwrap();
+        let view = ViewDesc {
+            id: ViewId(0),
+            kind: ViewKind::Primary,
+            fov_y: 30f64.to_radians(),
+            aspect: 16. / 9.,
+            viewport_px: [1920, 1080],
+            lod_bias: 1.,
+            priority_weight: 1.,
+        };
+        let observed = 1.072_929_891_658_118_3;
+        // Tick 61680, ground eye reconstructed from the orbit depth at (932, 548).
+        let eye = DVec3::new(-3_163.584_226_053_585, 1_016.282_446_365_946, 21_846.7);
+        let camera = GridView {
+            view: view.id,
+            eye,
+            view_to_grid: DQuat::IDENTITY,
+            velocity: DVec3::ZERO,
+            up: DVec3::Z,
+            draw: true,
+        };
+        let input = StreamFrame {
+            frame: 133,
+            clock_ms: 2217,
+            taa_cut: false,
+            views: &[view],
+            grids: &[GridFrame {
+                grid,
+                snapshot: &snapshot,
+                receipts: &[],
+                views: &[camera],
+            }],
+        };
+        let core = &mut stream.core;
+        let producer = stream.producer.as_mut();
+        core.ingest(&input, producer);
+        let centre = core.find(0, key).unwrap();
+        let neighbour = core.find(0, last).unwrap();
+        assert_eq!(snapshot.quick_class(last), None);
+        // Initial state: one unclassified neighbour remains.
+        for k in std::iter::once(key).chain(
+            Face::ALL
+                .into_iter()
+                .map(|f| LodKey::new(key.level, key.pos + f.normal())),
+        ) {
+            if k != last {
+                let n = core.find(0, k).unwrap();
+                core.tree.node_mut(n).class = Some(NodeClass::Opaque);
+            }
+        }
+        core.walk_step();
+        assert!(core.walk.complete);
+        assert!(core.wants_change(centre));
+        assert!((core.tree.node(centre).e - observed).abs() < 1e-12);
+        core.check_walk().unwrap();
+        // Prefetch arrived before the child existed. Its first class is
+        // learned from the memory cache after the walk passed the neighbour.
+        let mesh = Recorded(0);
+        producer.keep(
+            ChunkKey::new(grid, last),
+            CachedMesh {
+                revision: snapshot.revision(last),
+                class: NodeClass::Opaque,
+                mesh,
+                summary: MeshSummary::default(),
+                bytes: RecordingBackend::bytes(&mesh),
+            },
+        );
+        assert!(core.fetch_cached(neighbour, producer));
+        assert!(!core.walk.full);
+        core.walk_step();
+        core.check_walk().unwrap();
+        assert!(core.tree.node(centre).never_split);
+        assert_eq!(core.tree.node(centre).e, 0.);
+        assert!(!core.wants_change(centre));
+        assert_eq!(core.report.visits, 2, "only the two affected nodes");
+        // A later reload of this known class must preserve the new slack.
+        core.drop_content(neighbour);
+        assert!(core.fetch_cached(neighbour, producer));
+        core.walk_step();
+        assert_eq!(core.report.visits, 0, "stationary cells must sleep again");
+        stream.shutdown(&mut ImmediateSink(0));
+    }
+
+    // Real ingest, including the view memo and odometer. The projection is
+    // UNIVERSUM §2, Thalassa from 2190 km through a one-degree eyepiece.
+    fn with_telescope(
+        test: impl FnOnce(
+            &mut Streamer<RecordingBackend>,
+            GridId,
+            &mut dyn FnMut(&mut Streamer<RecordingBackend>, f64),
+        ),
+    ) {
+        let jobs = JobSystem::with_policy(WorkerPolicy::new(2, 2), "eyepiece");
+        let mut stream = Streamer::new(
+            StreamConfig {
+                mode: StreamMode::Inline,
+                ..StreamConfig::default()
+            },
+            jobs.spawner(),
+            Arc::new(RecordingBackend::default()),
+            stream_tables(),
+        )
+        .unwrap();
+        let snapshot = Arc::new(shaped_world().snapshot());
+        let grid = GridId::Body(BodyId(9));
+        let root = LodKey::new(2, IVec3::new(0, 0, 7));
+        stream
+            .add_grid(
+                GridDesc {
+                    grid,
+                    roots: RootSet {
+                        level: root.level,
+                        min: root.pos,
+                        max: root.pos,
+                    },
+                    cache_salt: None,
+                    cube: None,
+                },
+                &snapshot,
+            )
+            .unwrap();
+        let eye = DVec3::new(32., 32., 2_190_000.);
+        let primary = ViewDesc {
+            id: ViewId(0),
+            kind: ViewKind::Primary,
+            fov_y: std::f64::consts::FRAC_PI_3,
+            aspect: 16. / 9.,
+            viewport_px: [1920, 1080],
+            lod_bias: 1.5,
+            priority_weight: 1.,
+        };
+        let primary_grid = GridView {
+            view: primary.id,
+            eye,
+            view_to_grid: DQuat::IDENTITY,
+            velocity: DVec3::ZERO,
+            up: DVec3::Z,
+            draw: true,
+        };
+        let mut frame = 0;
+        let mut ingest = |s: &mut Streamer<RecordingBackend>, bias| {
+            frame += 1;
+            let telescope = ViewDesc {
+                id: ViewId(1),
+                kind: ViewKind::Frustum,
+                fov_y: 1f64.to_radians(),
+                lod_bias: bias,
+                ..primary
+            };
+            let input = StreamFrame {
+                frame,
+                clock_ms: frame as u32 * 16,
+                taa_cut: false,
+                views: &[primary, telescope],
+                grids: &[GridFrame {
+                    grid,
+                    snapshot: &snapshot,
+                    receipts: &[],
+                    views: &[
+                        primary_grid,
+                        GridView {
+                            view: telescope.id,
+                            ..primary_grid
+                        },
+                    ],
+                }],
+            };
+            s.core.ingest(&input, s.producer.as_mut());
+        };
+        test(&mut stream, grid, &mut ingest);
+        stream.shutdown(&mut ImmediateSink(0));
+    }
+
+    fn detail(s: &Streamer<RecordingBackend>, level: u8, x: i32) -> (metric::Eval, f64) {
+        let key = LodKey::new(level, IVec3::new(x, 0, -1));
+        let ctx = s.core.ctx(0);
+        let eval = metric::evaluate(
+            &ctx,
+            metric::NodeInput {
+                key,
+                split: false,
+                skyline: false,
+                occlusion_memo: None,
+            },
+        );
+        (eval, metric::priority(&ctx, key, false).0)
+    }
+
+    #[test]
+    fn eyepiece_detail_requests_two_pixels_with_the_original_frustum_and_priority() {
+        with_telescope(|s, grid, ingest| {
+            ingest(s, 1.);
+            let (before, _) = detail(s, 7, 0);
+            let outside = detail(s, 7, 12);
+            assert!(before.e < 1.);
+            let focal = s.core.grids[0].views[1].focal;
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            ingest(s, 1.);
+            let (now, p) = detail(s, 7, 0);
+            assert!(now.e > 1. && now.e < 2.);
+            assert!((now.e - p).abs() < 1e-12 && (now.e - 3. * before.e).abs() < 1e-12);
+            let fine = detail(s, 6, 0).0;
+            assert!(fine.e < 1. && 64. * focal / 2_190_000. < 2.);
+            assert_eq!(now.e_eye, before.e_eye);
+            assert_eq!(outside, detail(s, 7, 12));
+            assert_eq!(s.core.grids[0].views[1].focal, focal);
+            assert_eq!(s.config().tau_px, 6.);
+        });
+    }
+
+    #[test]
+    fn eyepiece_detail_is_opt_in_for_exactly_one_grid_and_ends_on_close() {
+        with_telescope(|s, grid, ingest| {
+            ingest(s, 1.);
+            let before = detail(s, 7, 0);
+            for wrong in [(grid, ViewId(0)), (GridId::Body(BodyId(10)), ViewId(1))] {
+                s.set_eyepiece_detail(Some(wrong));
+                ingest(s, 1.);
+                assert_eq!(before, detail(s, 7, 0));
+            }
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            ingest(s, 1.);
+            assert_ne!(before, detail(s, 7, 0));
+            s.core.walk.full = false;
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            ingest(s, 1.);
+            assert!(!s.core.walk.full);
+            s.set_eyepiece_detail(None);
+            ingest(s, 1.);
+            assert!(s.core.walk.full);
+            assert_eq!(before, detail(s, 7, 0));
+        });
+    }
+
+    #[test]
+    fn eyepiece_detail_stops_at_the_round_mask_inside_the_standard_frustum() {
+        with_telescope(|s, grid, ingest| {
+            ingest(s, 1.);
+            // 6*4096 m from the axis is inside the 16:9 demand rectangle,
+            // outside the visible 19.1 km radius at this distance.
+            let masked = detail(s, 7, 6);
+            assert!(masked.0.e > 0.5);
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            ingest(s, 1.);
+            assert_eq!(detail(s, 7, 6), masked);
+            assert!(detail(s, 7, 0).0.e > 1.);
+        });
+    }
+
+    #[test]
+    fn eyepiece_detail_rolls_off_for_closeups_without_a_body_id_exception() {
+        with_telescope(|s, grid, ingest| {
+            let mut projected =
+                |s: &mut Streamer<RecordingBackend>, distance: f64, half_edge: f64| {
+                    s.core.grids[0].desc.cube = Some(crate::CubeFrame {
+                        centre: DVec3::new(32., 32., 2_190_000. - distance),
+                        half_edge,
+                    });
+                    ingest(s, 1.);
+                    detail(s, 7, 0).0.e
+                };
+            let base = projected(s, 109_300., 2750.);
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            // UNIVERSUM §2.5, the close-up and both whole-body projections.
+            assert_eq!(projected(s, 109_300., 2750.), base);
+            for distance in [2_190_000., 7_472_418.] {
+                assert!((projected(s, distance, 19_000.) / base - 3.).abs() < 1e-12);
+            }
+            let radius = 2_190_000. * det::tan(0.5f64.to_radians());
+            for (multiple, gain) in [
+                (1., 3.),
+                (1.25, 2.6875),
+                (1.5, 2.),
+                (1.75, 1.3125),
+                (2., 1.),
+            ] {
+                assert!((projected(s, 2_190_000., radius * multiple) / base - gain).abs() < 1e-10);
+            }
+        });
+    }
+
+    #[test]
+    fn eyepiece_detail_includes_pressure_and_bias_shift_in_the_odometer() {
+        with_telescope(|s, grid, ingest| {
+            s.set_eyepiece_detail(Some((grid, ViewId(1))));
+            ingest(s, 1.);
+            let demand = detail(s, 7, 0).0.e;
+            let before = s.core.grids[0].odo.drift;
+            ingest(s, 1.5);
+            let expected =
+                s.core.grids[0].views[1].focal * 3. * s.config().merge_factor() * (1. - 1. / 1.5)
+                    / 6.;
+            assert!((s.core.grids[0].odo.drift - before - expected).abs() < 1e-8);
+            assert!((detail(s, 7, 0).0.e - demand / 1.5).abs() < 1e-12);
+        });
     }
 
     #[test]

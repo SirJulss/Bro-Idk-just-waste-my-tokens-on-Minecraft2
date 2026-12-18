@@ -1,9 +1,24 @@
 //! The showcase of UNIVERSUM §8.5: the 32 fixed stills and motion pairs, then the owner set of
 //! the beauty review ([`owner`]).
+mod e5;
 mod owner;
 use super::{camera::look, route::camera, *};
 use cp_core::{math::DVec3, time::Tick};
 use cp_universe::{PARSEC, RefFrame, SimTime};
+#[cfg(test)]
+pub(super) use e5::noon_test_view;
+pub use e5::{E5Capture, resolve_e5};
+
+#[cfg(test)]
+pub(super) fn relic_test_view(
+    sys: &cp_universe::SystemDef,
+    home: cp_core::ids::BodyId,
+    start: DVec3,
+    eye: &owner::SurfaceEye<'_>,
+) -> RouteSample {
+    owner::resolve(sys, home, start, eye, 47).unwrap()
+}
+
 pub struct ShowcaseShot {
     pub index: usize,
     pub name: &'static str,

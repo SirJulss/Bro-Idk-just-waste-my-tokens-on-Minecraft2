@@ -6,6 +6,11 @@ use super::{CORONA_REACH, CORONA_SHARE, CORONA_WIDTH, MAX_POINTS, SkyFrame, SkyP
 use bytemuck::{Pod, Zeroable};
 use cp_core::math::{DMat4, DQuat, DVec2, DVec3};
 
+#[cfg(test)]
+mod gpu;
+#[cfg(test)]
+mod tests;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct SolarFace {
@@ -19,14 +24,15 @@ pub(super) struct SolarFace {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct Solar {
     faces: [SolarFace; 3],
-    // Directed unit endpoints of the four or six silhouette arcs.
+    // Directed unit endpoints of the four or six silhouette arcs. The two
+    // spare components locate an E5 loop on the projected chord.
     arcs: [[f32; 4]; 12],
     pub(super) params: [f32; 4], // number of faces, outline edges, core scale, corona scale
     sampling: [f32; 4],          // inverse half edge, projected area, unresolved flag, reserved
     source: [f32; 4],            // centre direction and bounding chord length
     flux_width: [f32; 4],        // full incident RGB and angular e-fold width
     bounds: [f32; 4],            // pixel bounds of the core, expanded for filtering
-    texture: [f32; 4],           // share of the granulation and edge darkening, reserved
+    texture: [f32; 4],           // pattern share, E5 visual detail, reserved
 }
 
 fn solid_angle(a: DVec3, b: DVec3, c: DVec3) -> f64 {
@@ -105,7 +111,56 @@ fn integrate(tri: [DVec3; 3], level: u32, weight: &impl Fn(DVec3) -> f64) -> f64
         .sum()
 }
 
-pub(super) fn prepare(f: &SkyFrame, clip: DMat4, u: &mut Uniforms) -> bool {
+/// Anchors refer to the physical cube edge, independent of which of its two
+/// faces is visible. Coordinates increase along the remaining local axis.
+fn loop_anchor(axis: usize, sign: f64, other: usize, side: f64, forward: bool) -> [f64; 2] {
+    let free = 3 - axis - other;
+    let mut positive = [0; 3];
+    positive[axis] = usize::from(sign > 0.);
+    positive[other] = usize::from(side > 0.);
+    let index = 4 * free + 2 * positive[(free + 1) % 3] + positive[(free + 2) % 3];
+    let (u, radius) = [
+        (0.26, 0.045),
+        (0.68, 0.026),
+        (0.35, 0.),
+        (0.74, 0.062),
+        (0.62, 0.),
+        (0.78, 0.048),
+        (0.34, 0.057),
+        (0.42, 0.022),
+        (0.77, 0.029),
+        (0.66, 0.),
+        (0.21, 0.035),
+        (0.31, 0.051),
+    ][index];
+    [if forward { u } else { 1. - u }, radius]
+}
+
+/// Deepen the filter's amber while preserving its incident luminance.
+/// The physical sky, unresolved sun and eclipse photometer keep their spectra.
+pub(super) fn appearance(s: &mut Solar, visual: bool, filtered: bool) {
+    let fraction = s.texture[0];
+    if !visual || fraction <= 0. {
+        return;
+    }
+    s.texture[1] = 1.;
+    if filtered {
+        let [r, g, b, width] = s.flux_width;
+        let before = DVec3::new(r.into(), g.into(), b.into());
+        let y = DVec3::new(0.2126, 0.7152, 0.0722);
+        let after = before * DVec3::new(1.18, 0.88, 0.54);
+        if y.dot(after) > 0. {
+            let tint = after * (y.dot(before) / y.dot(after));
+            s.flux_width = before
+                .lerp(tint, fraction.into())
+                .as_vec3()
+                .extend(width)
+                .to_array();
+        }
+    }
+}
+
+pub(super) fn prepare(f: &SkyFrame, clip: DMat4, u: &mut Uniforms, visual: bool) -> bool {
     let r = f64::from(f.sun_half_edge_m);
     if r <= 0.0 {
         return false;
@@ -194,6 +249,19 @@ pub(super) fn prepare(f: &SkyFrame, clip: DMat4, u: &mut Uniforms) -> bool {
             if eye[adjacent] * side <= 1.0 {
                 u.solar.arcs[n_edges * 2] = wire(q * dirs[i]);
                 u.solar.arcs[n_edges * 2 + 1] = wire(q * dirs[j]);
+                if visual {
+                    let free = 3 - axis - adjacent;
+                    let [centre, radius] =
+                        loop_anchor(axis, sign, adjacent, side, local[j][free] > local[i][free]);
+                    // Project the two footpoints onto the chord between unit
+                    // rays. Perspective matters particularly in edge-on views.
+                    let (left, right) = (local[i].length(), local[j].length());
+                    let project = |v: f64| v * right / ((1. - v) * left + v * right);
+                    let lo = project(centre - radius);
+                    let hi = project(centre + radius);
+                    u.solar.arcs[n_edges * 2][3] = (0.5 * (hi + lo)) as f32;
+                    u.solar.arcs[n_edges * 2 + 1][3] = (0.5 * (hi - lo)) as f32;
+                }
                 perimeter += dirs[i].cross(dirs[j]).length().atan2(dirs[i].dot(dirs[j]));
                 n_edges += 1;
             }

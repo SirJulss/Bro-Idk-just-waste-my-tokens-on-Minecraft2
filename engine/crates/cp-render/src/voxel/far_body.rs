@@ -22,6 +22,12 @@ use crate::shader::ShaderLibrary;
 
 /// Terrain transfer with the transmission, silhouette depth, additive light and HDR limit.
 pub(crate) const FAR_BODY_PIPELINES: usize = 4;
+const FAR_BODY_E5_PIPELINES: usize = 2;
+
+// Map views continue to use their existing neutral fill and have no camera air.
+fn eye_hulls(table: Option<&UniverseData>) -> bool {
+    table.is_some_and(|table| table.header[3] == 0)
+}
 // Three visible faces, a point footprint and the silhouette per slot.
 const MAX_FACES: usize = 5 * MAX_LIGHT_SLOTS;
 /// How far beyond the projected bound of a body's geometry `far_terrain`'s 3×3 search can
@@ -436,6 +442,8 @@ struct Group {
 
 #[derive(Debug)]
 pub(crate) struct FarBodies {
+    e5: Option<[wgpu::RenderPipeline; FAR_BODY_E5_PIPELINES]>,
+    eye_hulls: bool,
     faces: wgpu::RenderPipeline,
     limit: wgpu::RenderPipeline,
     terrain: wgpu::RenderPipeline,
@@ -455,6 +463,95 @@ pub(crate) struct FarBodies {
     reach: FarTerrainReach,
     groups: Vec<Group>,
     active: usize,
+}
+
+fn far_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    stages: &wgpu::PipelineLayout,
+    label: &str,
+    fragment: &str,
+) -> wgpu::RenderPipeline {
+    use wgpu::*;
+    let attributes =
+        vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4];
+    let screen = matches!(fragment, "far_terrain" | "far_terrain_e5");
+    let operation = if fragment == "far_face_limit" {
+        BlendOperation::Min
+    } else {
+        BlendOperation::Add
+    };
+    let mask = fragment == "far_mask";
+    let buffers = [Some(VertexBufferLayout {
+        array_stride: size_of::<FaceInstance>() as u64,
+        step_mode: VertexStepMode::Instance,
+        attributes: &attributes,
+    })];
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(stages),
+        vertex: VertexState {
+            module,
+            entry_point: Some(if screen {
+                "far_screen"
+            } else {
+                "far_face_vertex"
+            }),
+            compilation_options: Default::default(),
+            buffers: if screen { &[] } else { &buffers },
+        },
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        fragment: Some(FragmentState {
+            module,
+            entry_point: Some(fragment),
+            compilation_options: Default::default(),
+            targets: &[Some(ColorTargetState {
+                format: HDR_FORMAT,
+                blend: (!screen).then_some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation,
+                    },
+                    alpha: BlendComponent::REPLACE,
+                }),
+                // The silhouettes write the receiver depth alone.
+                write_mask: if screen {
+                    ColorWrites::ALL
+                } else if mask {
+                    ColorWrites::empty()
+                } else {
+                    ColorWrites::COLOR
+                },
+            })],
+        }),
+        multisample: Default::default(),
+        depth_stencil: (screen || mask).then_some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(if screen {
+                CompareFunction::Always
+            } else {
+                CompareFunction::GreaterEqual
+            }),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn display_face([r, g, b, visibility]: [f32; 4], night_floor: f32) -> [f32; 3] {
+    if night_floor > 0. {
+        // The live producer applied visibility before the night floor.
+        [r, g, b]
+    } else {
+        [r, g, b].map(|v| v * visibility)
+    }
 }
 
 impl FarBodies {
@@ -517,102 +614,16 @@ impl FarBodies {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
-            let attributes = vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4];
-            let make = |label, fragment, operation, dst_factor, screen| {
-                let mask = fragment == "far_mask";
-                let buffers = [Some(VertexBufferLayout {
-                    array_stride: size_of::<FaceInstance>() as u64,
-                    step_mode: VertexStepMode::Instance,
-                    attributes: &attributes,
-                })];
-                device.create_render_pipeline(&RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&stages),
-                    vertex: VertexState {
-                        module: &module,
-                        entry_point: Some(if screen {
-                            "far_screen"
-                        } else {
-                            "far_face_vertex"
-                        }),
-                        compilation_options: Default::default(),
-                        buffers: if screen { &[] } else { &buffers },
-                    },
-                    primitive: PrimitiveState {
-                        topology: PrimitiveTopology::TriangleStrip,
-                        ..Default::default()
-                    },
-                    fragment: Some(FragmentState {
-                        module: &module,
-                        entry_point: Some(fragment),
-                        compilation_options: Default::default(),
-                        targets: &[Some(ColorTargetState {
-                            format: HDR_FORMAT,
-                            blend: (!screen).then_some(BlendState {
-                                color: BlendComponent {
-                                    src_factor: BlendFactor::One,
-                                    dst_factor,
-                                    operation,
-                                },
-                                alpha: BlendComponent::REPLACE,
-                            }),
-                            // The silhouettes write the receiver depth alone.
-                            write_mask: if screen {
-                                ColorWrites::ALL
-                            } else if mask {
-                                ColorWrites::empty()
-                            } else {
-                                ColorWrites::COLOR
-                            },
-                        })],
-                    }),
-                    multisample: Default::default(),
-                    depth_stencil: (screen || mask).then_some(DepthStencilState {
-                        format: TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(if screen {
-                            CompareFunction::Always
-                        } else {
-                            CompareFunction::GreaterEqual
-                        }),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
+            let make = |label, fragment| far_pipeline(device, &module, &stages, label, fragment);
             Self {
-                mask: make(
-                    "far silhouette",
-                    "far_mask",
-                    BlendOperation::Add,
-                    BlendFactor::One,
-                    false,
-                ),
+                mask: make("far silhouette", "far_mask"),
                 mask_start: 0,
                 sky_depth: None,
-                faces: make(
-                    "far body faces",
-                    "far_face_fragment",
-                    BlendOperation::Add,
-                    BlendFactor::One,
-                    false,
-                ),
-                limit: make(
-                    "far body HDR limit",
-                    "far_face_limit",
-                    BlendOperation::Min,
-                    BlendFactor::One,
-                    false,
-                ),
-                terrain: make(
-                    "far terrain share",
-                    "far_terrain",
-                    BlendOperation::Add,
-                    BlendFactor::Zero,
-                    true,
-                ),
+                faces: make("far body faces", "far_face_fragment"),
+                limit: make("far body HDR limit", "far_face_limit"),
+                terrain: make("far terrain share", "far_terrain"),
+                e5: None,
+                eye_hulls: false,
                 instances: device.create_buffer(&BufferDescriptor {
                     label: Some("far body faces"),
                     size: (MAX_FACES * size_of::<FaceInstance>()) as u64,
@@ -637,12 +648,54 @@ impl FarBodies {
         })
     }
 
+    /// Reuse the lighting pass's sky and cloud bindings. No new textures, per-frame
+    /// groups or E4 pipelines are allocated by the E5 terrain handover.
+    pub(crate) fn enable_e5(
+        &mut self,
+        gpu: &GpuContext,
+        shading: &wgpu::BindGroupLayout,
+    ) -> Result<(), RenderError> {
+        if self.e5.is_some() {
+            return Ok(());
+        }
+        let module = ShaderLibrary::builtin().create_module(gpu, "universe/far_body.wgsl")?;
+        self.e5 = Some(capture(gpu, "E5 far body pipelines", |device| {
+            let stages = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("E5 far body"),
+                bind_group_layouts: &[Some(&self.layout), None, None, Some(shading)],
+                immediate_size: 0,
+            });
+            [
+                far_pipeline(
+                    device,
+                    &module,
+                    &stages,
+                    "E5 terrain share",
+                    "far_terrain_e5",
+                ),
+                far_pipeline(
+                    device,
+                    &module,
+                    &stages,
+                    "E5 body faces",
+                    "far_face_fragment_e5",
+                ),
+            ]
+        })?);
+        Ok(())
+    }
+
+    pub(crate) fn e5_pipeline_count(&self) -> usize {
+        usize::from(self.e5.is_some()) * FAR_BODY_E5_PIPELINES
+    }
+
     pub(crate) fn instance_bytes(&self) -> u64 {
         self.instances.size() + self.hulls.size()
     }
 
     /// Takes the far faces of the valid slots of an active table; `None` draws nothing.
     pub(crate) fn set(&mut self, table: Option<&UniverseData>) {
+        self.eye_hulls = eye_hulls(table);
         self.bodies.clear();
         self.weighted = 0;
         self.resolved_terrain = false;
@@ -674,7 +727,7 @@ impl FarBodies {
             let [qx, qy, qz, qw] = light.rotation.map(f64::from);
             let centre = DVec3::new(x, y, z);
             let rotation = DQuat::from_xyzw(qx, qy, qz, qw).normalize();
-            let face_light = faces.map(|[r, g, b, visibility]| [r, g, b].map(|v| v * visibility));
+            let face_light = faces.map(|face| display_face(face, light.rim[2]));
             let to_eye = rotation.conjugate() * -centre.normalize_or_zero();
             let projected = (0..3)
                 .map(|axis| {
@@ -881,8 +934,19 @@ impl FarBodies {
         !self.groups.is_empty() || self.sky_depth.is_some()
     }
 
-    pub(crate) fn record_terrain(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.terrain);
+    pub(crate) fn record_terrain(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        shading: Option<&wgpu::BindGroup>,
+    ) {
+        if let Some(([terrain, _], group)) =
+            self.e5.as_ref().zip(shading).filter(|_| self.eye_hulls)
+        {
+            pass.set_pipeline(terrain);
+            pass.set_bind_group(3, group, &[]);
+        } else {
+            pass.set_pipeline(&self.terrain);
+        }
         pass.set_bind_group(0, &self.groups[self.active].group, &[]);
         pass.draw(0..3, 0..1);
         if self.mask_start < self.count {
@@ -894,7 +958,12 @@ impl FarBodies {
 
     /// Adds the faces to the sky layer. `limit` bounds additive overlaps where no
     /// full-screen HDR limit follows in the same pass.
-    pub(crate) fn record(&self, pass: &mut wgpu::RenderPass<'_>, limit: bool) {
+    pub(crate) fn record(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        limit: bool,
+        shading: Option<&wgpu::BindGroup>,
+    ) {
         if self.count == 0 {
             return;
         }
@@ -903,7 +972,13 @@ impl FarBodies {
         };
         pass.set_bind_group(0, &bindings.sky, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.set_pipeline(&self.faces);
+        if let Some(([_, faces], group)) = self.e5.as_ref().zip(shading).filter(|_| self.eye_hulls)
+        {
+            pass.set_pipeline(faces);
+            pass.set_bind_group(3, group, &[]);
+        } else {
+            pass.set_pipeline(&self.faces);
+        }
         pass.draw(0..4, 0..self.mask_start);
         if limit {
             pass.set_pipeline(&self.limit);
@@ -915,6 +990,252 @@ impl FarBodies {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn e5_far_terrain_only_uses_the_light_group_on_a_non_map_frame() {
+        let mut table = UniverseData::zeroed();
+        assert!(!eye_hulls(None));
+        table.header[3] = 1;
+        assert!(!eye_hulls(Some(&table)));
+        table.header[3] = 0;
+        assert!(eye_hulls(Some(&table)));
+        assert_eq!(FAR_BODY_E5_PIPELINES, 2);
+    }
+
+    #[test]
+    fn e5_far_terrain_and_faces_link_the_sky_and_keep_the_old_groups() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "universe/far_body.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        for (fs, screen, bindings) in [
+            ("far_terrain", true, &[][..]),
+            ("far_face_fragment", false, &[]),
+            ("far_terrain_e5", true, &[0, 2, 3, 4, 8]),
+            ("far_face_fragment_e5", false, &[0]),
+        ] {
+            let vs = if screen {
+                "far_screen"
+            } else {
+                "far_face_vertex"
+            };
+            let layout = shader.stage_layout(Some((vs, false)), fs, screen, &[HDR_FORMAT]);
+            let mut active = Vec::new();
+            for (g, entry) in layout {
+                assert_eq!(entry.visibility, wgpu::ShaderStages::FRAGMENT);
+                if g == 0 {
+                    assert!(matches!(entry.binding, 0 | 1 | 3 | 4 | 5 | 7 | 8 | 9));
+                } else {
+                    assert_eq!(g, 3, "{fs}");
+                    active.push(entry.binding);
+                }
+            }
+            active.sort_unstable();
+            assert_eq!(active, bindings, "{fs}");
+        }
+    }
+
+    #[test]
+    fn e5_far_rim_partitions_the_pixel_between_terrain_cube_and_open_sky() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "universe/far_body.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        let (_, f) = shader
+            .module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some("e5_rim_weights"))
+            .unwrap();
+        let wgpu::naga::Expression::Compose { components, .. } = &f.expressions[result(f)] else {
+            panic!("expected the three rim weights")
+        };
+        assert_eq!(components.len(), 3);
+        // Reference for LICHT §7.2. The analytic face pass contributes the
+        // cube independently. Test all three shares, including cloud opacity.
+        for i in 0..=16 {
+            let area = i as f32 / 16.;
+            for j in 0..=8 {
+                let edge = j as f32 / 8.;
+                for share in [0., 0.125, 0.5, 0.875, 1.] {
+                    for old_t in [0., 0.01, 0.8, 1.] {
+                        for geometry in [0.25, 1.] {
+                            let cover = geometry * area;
+                            let old = (1. - share) * (1. - edge);
+                            let terrain = old * (1. - old_t) + (1. - share) * edge * cover;
+                            let at =
+                                |i: usize| weight(f, components[i], [edge, share, area, cover]);
+                            assert_eq!(at(0), old);
+                            assert_eq!(at(0) + at(1) + at(2), 1.);
+                            assert!((at(0) * (1. - old_t) + at(1) - terrain).abs() < 2e-6);
+                            let cube = share * cover;
+                            let sky = old * old_t + (1. - old) * (1. - cover);
+                            for t in [0., 0.375, 1.] {
+                                let total: f32 = t * (terrain + cube + sky) + (1. - t);
+                                assert!((total - 1.).abs() < 2e-6);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Evaluate the shader's scalar blend factors directly from the validated
+    // expression tree. This also catches drift from CPU photometric examples.
+    fn weight(
+        f: &wgpu::naga::Function,
+        id: wgpu::naga::Handle<wgpu::naga::Expression>,
+        args: [f32; 4],
+    ) -> f32 {
+        use wgpu::naga::{BinaryOperator as Op, Expression as E, Literal, MathFunction};
+        let read = |id| weight(f, id, args);
+        match f.expressions[id] {
+            E::Literal(Literal::F32(v)) => v,
+            E::FunctionArgument(i) => args[i as usize],
+            E::AccessIndex { base, index }
+                if matches!(f.expressions[base], E::FunctionArgument(0)) =>
+            {
+                args[index as usize]
+            }
+            E::Binary { op, left, right } => match op {
+                Op::Add => read(left) + read(right),
+                Op::Subtract => read(left) - read(right),
+                Op::Multiply => read(left) * read(right),
+                Op::Divide => read(left) / read(right),
+                _ => panic!("unexpected factor operation"),
+            },
+            E::Math {
+                fun: MathFunction::Min,
+                arg,
+                arg1: Some(b),
+                ..
+            } => cp_core::det::min(read(arg), read(b)),
+            E::Math {
+                fun: MathFunction::Max,
+                arg,
+                arg1: Some(b),
+                ..
+            } => cp_core::det::max(read(arg), read(b)),
+            _ => panic!("unexpected blend factor: {:?}", f.expressions[id]),
+        }
+    }
+
+    fn result(f: &wgpu::naga::Function) -> wgpu::naga::Handle<wgpu::naga::Expression> {
+        let Some(wgpu::naga::Statement::Return { value: Some(id) }) = f.body.last() else {
+            panic!("missing return")
+        };
+        *id
+    }
+
+    #[test]
+    fn e5_terminator_projects_both_signs_only_from_the_e5_receivers() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "voxel/lighting_e5.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        let global = shader
+            .module
+            .global_variables
+            .iter()
+            .find(|(_, v)| v.name.as_deref() == Some("e5_terminator"))
+            .unwrap()
+            .0;
+        for (i, entry) in shader.module.entry_points.iter().enumerate() {
+            let usage = shader.info.get_entry_point(i)[global];
+            assert_eq!(
+                usage.contains(wgpu::naga::valid::GlobalUse::WRITE),
+                entry.name.starts_with("fs_e5"),
+                "{}",
+                entry.name
+            );
+        }
+        let (_, f) = shader
+            .module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some("e5_face_height"))
+            .unwrap();
+        let value = result(f);
+        for side in [-1., 1.] {
+            for distance in [0.25, 1., 1.5, 20.] {
+                assert_eq!(
+                    weight(f, value, [side, side * distance, 0., 0.]),
+                    distance - 1.
+                );
+                assert!(weight(f, value, [side, -side * distance, 0., 0.]) < 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn e5_terminator_does_not_jump_when_reference_coverage_starts() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "voxel/lighting_e5.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        let (_, f) = shader
+            .module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some("e5_sliver_share"))
+            .unwrap();
+        let value = result(f);
+        for i in 0..=64 {
+            let t = i as f32 / 64.;
+            for args in [[1., t, 0., 0.], [1., 0., t, 0.], [1., t, t, 0.]] {
+                assert_eq!(weight(f, value, args), 1. - t);
+            }
+            assert_eq!(weight(f, value, [t, 0., 0., 0.]), t);
+        }
+    }
+
+    #[test]
+    fn e5_analytic_cube_keeps_the_live_floor_in_an_eclipse() {
+        let face = [0.02, 0.02, 0.02, 0.];
+        assert_eq!(display_face(face, 0.), [0.; 3]);
+        assert_eq!(display_face(face, 0.02), [0.02; 3]);
+        let partial = [0.25, 0.5, 1., 0.5];
+        assert_eq!(display_face(partial, 0.), [0.125, 0.25, 0.5]);
+        assert_eq!(display_face(partial, 0.02), [0.25, 0.5, 1.]);
+    }
+
+    #[test]
+    fn e5_terminator_sunlight_conserves_area_and_caps_only_live_slivers() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "universe/light.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        let (_, f) = shader
+            .module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some("e5_sunlit_gain"))
+            .unwrap();
+        let value = result(f);
+        for peak in [0.001, 0.2, 0.7, 1., 40., 6400.] {
+            for i in 0..=32 {
+                let area = i as f32 / 32.;
+                let live = weight(f, value, [area, 1., peak, 0.7]);
+                assert!((live * peak - area * cp_core::det::min(peak, 0.7)).abs() < 1e-6);
+                let physical = weight(f, value, [area, 1., peak, peak]);
+                assert_eq!(physical, area);
+                let adjacent = weight(f, value, [1. - area, 1., peak, peak]);
+                assert_eq!(physical + adjacent, 1.);
+                assert_eq!(weight(f, value, [area, 0., peak, 0.7]), 1.);
+            }
+        }
+    }
 
     fn area(corners: &[[f32; 2]; 4]) -> f64 {
         let mut sum = 0.0;

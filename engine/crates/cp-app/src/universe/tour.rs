@@ -194,7 +194,7 @@ pub(super) fn run(keys: Option<&[String]>, dir: &Path, log: &mut dyn Write) -> R
     let mut names = Vec::new();
     for (row, id) in ids.into_iter().enumerate() {
         let body = sys.body(id);
-        let name = body.display_name.clone();
+        let name = super::hud::name(&body.key, &body.display_name);
         let short = short_key(&body.key);
         let stem = if sys
             .bodies()

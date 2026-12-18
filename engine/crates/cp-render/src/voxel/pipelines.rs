@@ -2,6 +2,12 @@
 //! the per-frame buffers, the static index buffer and the frame graph declaration (contract
 //! §5.3 "No shader stutter").
 
+pub(crate) mod e5;
+pub(crate) mod lighting;
+pub(crate) mod resolve;
+
+pub(crate) use e5::{E5GraphOptions, graph_desc_e5};
+
 use cp_core::quad::{QUAD_INDEX_PATTERN, QUAD_VERTICES};
 
 use super::hiz::HiZLayouts;

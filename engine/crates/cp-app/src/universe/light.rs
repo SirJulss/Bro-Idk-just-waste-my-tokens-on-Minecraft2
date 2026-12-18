@@ -11,6 +11,7 @@ use cp_core::{
     math::{DQuat, DVec3, Vec3},
 };
 use cp_render::{
+    atmosphere::SkyIrradiance,
     bodies::{CameraAir, LightRecord, OccluderRecord, SelfShadow, UniverseData},
     sky::{SkyFrame, SkyPoint},
     voxel::Lighting,
@@ -24,6 +25,209 @@ fn air_mass(e: f64) -> f64 {
     let e = e.max(-2.0);
     1.0 / (e.to_radians().sin() + 0.50572 * (e + 6.07995).powf(-1.6364)).max(0.02)
 }
+/// E5 optics only. The E4 light records and their solar column stay unchanged.
+pub(super) fn medium(
+    worlds: &Worlds,
+    env: Option<BodyId>,
+) -> Result<cp_render::atmosphere::Medium, crate::Failure> {
+    body_medium(&worlds.sys, env)
+}
+
+fn body_medium(
+    sys: &cp_universe::SystemDef,
+    env: Option<BodyId>,
+) -> Result<cp_render::atmosphere::Medium, crate::Failure> {
+    let Some((id, air)) = env.and_then(|id| sys.atmosphere(id).map(|air| (id, air))) else {
+        return Ok(cp_render::atmosphere::Medium::default());
+    };
+    let def = air.def();
+    cp_render::atmosphere::Profile {
+        top: def.top,
+        scale_height: def.scale_height,
+        taper: def.taper,
+        extinction: def.extinction,
+        rayleigh: def.rayleigh,
+        mie: def.mie,
+        mie_g: def.mie_g,
+        absorption: def.absorption,
+        tint: def.tint,
+    }
+    .medium()
+    .map(|m| m.with_reference_radius(sys.body(id).reference_radius()))
+    .map_err(super::failure)
+}
+// The new Mie tint belongs to E5 optics. Preserve the previous default
+// palette for E4, and the legacy tint-only form in older external packs.
+fn legacy_haze(def: &cp_universe::AtmosphereDef) -> [f64; 3] {
+    const E4: [f64; 3] = [0.45, 0.62, 0.90];
+    if def.rayleigh.is_some() && def.mie.is_some() && def.absorption.is_some() {
+        E4
+    } else {
+        def.tint.unwrap_or(E4)
+    }
+}
+
+/// Unit-irradiance haze palettes and field meter tables, prepared on entering E5.
+/// No scene-global palette, file reads or quadrature on the rendering path.
+pub(super) struct FarHaze {
+    colours: Vec<[[f32; 3]; 16]>,
+    packed: Vec<[[u32; 4]; 3]>,
+    sky: Vec<SkyIrradiance>,
+}
+impl FarHaze {
+    pub(super) fn load(world: &Worlds) -> Result<Self, crate::Failure> {
+        Self::for_system(&world.sys)
+    }
+
+    fn for_system(sys: &cp_universe::SystemDef) -> Result<Self, crate::Failure> {
+        let mut colours = vec![[[0.; 3]; 16]; sys.ids().count()];
+        let mut sky: Vec<_> = sys.ids().map(|_| SkyIrradiance::default()).collect();
+        for id in sys.ids() {
+            let Some(air) = sys.atmosphere(id) else {
+                continue;
+            };
+            let medium = body_medium(sys, Some(id))?;
+            colours[id.index()] = medium.far_haze();
+            let columns = std::array::from_fn(|i| {
+                f64::from(air.column_fraction(air.def().top * i as f64 / 15.) as f32)
+            });
+            sky[id.index()] = SkyIrradiance::new(medium, columns);
+        }
+        let packed = colours
+            .iter()
+            .map(|palette| {
+                std::array::from_fn(|c| {
+                    std::array::from_fn(|group| {
+                        u32::from_le_bytes(std::array::from_fn(|lane| {
+                            let tint = Self::tint(Vec3::from_array(palette[group * 4 + lane]));
+                            (tint[c] * 255.).round() as u8
+                        }))
+                    })
+                })
+            })
+            .collect();
+        Ok(Self {
+            colours,
+            packed,
+            sky,
+        })
+    }
+
+    // Exactly three vec4<u32> rows in the spare tail of each LightRecord.
+    // The slot's solar irradiance supplies the magnitude, so unorm8 covers
+    // the whole chromatic range at a precision of half a code or better.
+    fn packed(&self, id: BodyId) -> [[u32; 4]; 3] {
+        self.packed[id.index()]
+    }
+
+    fn colour(&self, id: BodyId, sine: f32) -> [f32; 3] {
+        let palette = &self.colours[id.index()];
+        let u = (sine.clamp(-1., 1.).asin().to_degrees() + 90.) / 12.;
+        let lower = (u as usize).min(15);
+        let a = Vec3::from_array(palette[lower]);
+        let b = Vec3::from_array(palette[(lower + 1).min(15)]);
+        Self::tint(a.lerp(b, u.fract()))
+    }
+
+    fn tint(value: Vec3) -> [f32; 3] {
+        // A neutral atmosphere has three bright channels. Matching the
+        // strongest channel of the former blue palette would give it
+        // extra integrated flux during the switch to its own haze.
+        // Preserve the broadband reference or the gamut, whichever
+        // binds first. One scale factor retains the scattering colour.
+        let luma = Vec3::new(0.2126, 0.7152, 0.0722);
+        let reference = Vec3::new(0.45, 0.62, 0.90).dot(luma);
+        let scale =
+            (reference / value.dot(luma).max(1e-20)).min(value.max_element().max(1e-20).recip());
+        (value * scale).to_array()
+    }
+
+    fn apply(
+        &self,
+        light: &mut LightFrame,
+        ids: impl Iterator<Item = BodyId>,
+        env: Option<BodyId>,
+    ) {
+        for (index, id) in ids.enumerate() {
+            let slot = super::slot(index, id, env);
+            let record = &mut light.data.lights[slot];
+            if record.extinction_top[3] <= 0. {
+                continue;
+            }
+            // L17 starts before the observer releases the environment. The
+            // prefiltered surface must use the same palette on both sides.
+            record.reserved = self.packed(id);
+            if slot == 0 {
+                continue;
+            }
+            let [x, y, z, _] = record.centre_radius;
+            let to_camera = -Vec3::new(x, y, z).normalize_or_zero();
+            let [x, y, z, _] = record.sun_angle;
+            let sun = Vec3::new(x, y, z);
+            let tint = self.colour(id, to_camera.dot(sun));
+            for (i, c) in tint.into_iter().enumerate() {
+                record.haze[i] = c * record.solar_rgb[i] * 0.25;
+            }
+        }
+    }
+}
+/// Per-scene tables shared by the rendered frame and its measurement replays.
+/// Keep the original root-material snapshot of each probe independent of residency.
+pub(super) struct Layers {
+    pub clouds: super::clouds::CloudTable,
+    pub haze: FarHaze,
+}
+impl Layers {
+    fn pack(
+        &self,
+        frame: &mut LightFrame,
+        sys: &cp_universe::SystemDef,
+        ids: impl Iterator<Item = BodyId>,
+        env: Option<BodyId>,
+        clouds_enabled: bool,
+    ) {
+        self.clouds.apply(frame, sys, env, clouds_enabled);
+        // All E5 cloud passes share the existing 8 KiB universe binding.
+        // Sample the CPU twin of the terrain LUT at the layer midpoint,
+        // retaining all sixteen elevation bins, including twilight. One
+        // height per layer approximates the vertical variation of skylight.
+        let rows = &mut frame.data.reserved_tail;
+        rows[2..14].fill([0; 4]);
+        let [base, top, coverage, _] = rows[0].map(f32::from_bits);
+        if let Some(id) = env.filter(|_| coverage > 0.) {
+            let sky = &self.haze.sky[id.index()];
+            let height = f64::from(base + top) * 0.5;
+            for i in 0..16 {
+                let sine = 2. * i as f64 / 15. - 1.;
+                for (channel, flux) in sky.sample(height, sine).into_iter().enumerate() {
+                    rows[2 + 4 * channel + i / 4][i % 4] = (flux as f32).to_bits();
+                }
+            }
+        }
+        self.haze.apply(frame, ids, env);
+        frame.apply_e5_reflector_angles();
+    }
+
+    pub(super) fn prepare(
+        &self,
+        frame: &mut LightFrame,
+        world: &Worlds,
+        env: Option<BodyId>,
+        mode: &ViewMode,
+        renderer: &mut cp_render::voxel::VoxelRenderer,
+    ) -> Result<(), crate::Failure> {
+        self.pack(
+            frame,
+            &world.sys,
+            world.worlds.iter().map(|w| w.id),
+            env,
+            renderer.render_settings().clouds,
+        );
+        renderer.set_medium(medium(world, env)?, super::frame::allows_haze(mode));
+        Ok(())
+    }
+}
+
 pub(super) fn exposure(old: f64, target: f64, dt: f64) -> f64 {
     if old <= 0.0 {
         return target;
@@ -182,6 +386,37 @@ fn brightest_face(
 /// The weight with which a cap holds at edge-on size `size` (px).
 fn resolved_weight(size: f64) -> f64 {
     smooth(RESOLVED_PX.0, RESOLVED_PX.1, size)
+}
+
+// LICHT §6.5. The value in rim.z is luminance before the observer's air
+// and exposure. A point has no resolved night side. On slot 0 the existing
+// surface/orbit hand-over suppresses perception light on the ground.
+fn night_face_target(lit: f64, size: f64, orbital: f64) -> f64 {
+    0.02 * lit * resolved_weight(size) * orbital
+}
+
+// The analytic hull and the terrain shader use the same unexposed floor.
+// Add only the missing light, preserving stronger planetshine and emission.
+fn night_face(radiance: DVec3, albedo: DVec3, sun_sine: f64, target: f64) -> DVec3 {
+    if target <= 0. || sun_sine >= 0.1 {
+        return radiance;
+    }
+    let luma = DVec3::new(0.2126, 0.7152, 0.0722);
+    let missing = (target * (1. - smooth(0., 0.1, sun_sine)) - radiance.dot(luma)).max(0.);
+    let tint = DVec3::ONE.lerp(albedo, 0.65);
+    radiance + tint * (missing / tint.dot(luma))
+}
+
+// Match the receiver's order, even during a total eclipse. A live cube
+// with a nonzero target carries its final light in far_faces.rgb.
+fn resolved_cube_light(
+    direct: DVec3,
+    albedo: DVec3,
+    sun_sine: f64,
+    floor: f64,
+    visibility: f64,
+) -> DVec3 {
+    night_face(direct * visibility, albedo, sun_sine, floor)
 }
 
 /// The weight of the field meter's cap (a) for a body of edge-on size `size` (px) in a frame of
@@ -380,16 +615,29 @@ fn sky_lighting(
 
 pub(super) struct LightFrame {
     pub data: UniverseData,
+    // Keep these out of the E4 upload. Each angle belongs to the exact
+    // reflector whose direction and flux won the light slot's selection.
+    reflector_angles: [f32; cp_render::bodies::MAX_LIGHT_SLOTS],
     pub lighting: Lighting,
     pub diffuse_gain: f32,
     /// The panorama's contrast exponent ([`DIFFUSE_CONTRAST`] at night, 0 otherwise), with the
     /// reference [`DIFFUSE_REFERENCE`].
     pub diffuse_contrast: f32,
     pub sky: SkyFrame,
+    /// Local dark adaptation on airless ground. Kept out of the exposure meter.
+    pub local_rod_weight: f32,
     pub space: f32,
     pub clouds: f32,
 }
 impl LightFrame {
+    /// E5 night cascades need the angular radius in radians. Call only
+    /// for the E5 upload, after constructing the unchanged E4 records.
+    pub(super) fn apply_e5_reflector_angles(&mut self) {
+        for (light, angle) in self.data.lights.iter_mut().zip(self.reflector_angles) {
+            light.shine_dir[3] = angle;
+        }
+    }
+
     /// Sets the sky pass's diffuse gain and contrast to this frame's.
     pub fn apply_diffuse(&self, sky: &mut cp_render::sky::SkyRenderer) {
         sky.set_diffuse_gain(self.diffuse_gain);
@@ -412,9 +660,40 @@ pub(super) struct LightInput<'a> {
     /// physical image, on which U13–U16 measure.
     pub perception: bool,
 }
+impl LightInput<'_> {
+    fn physical(self) -> Self {
+        Self {
+            perception: false,
+            ..self
+        }
+    }
+}
+
 pub(super) fn calculate(world: &Worlds, input: LightInput<'_>) -> LightFrame {
     let lit: Vec<(BodyId, &CubeDef)> = world.worlds.iter().map(|w| (w.id, &w.cube)).collect();
     light_frame(&world.sys, &albedos(world), &lit, input, &[])
+}
+
+/// Keep the E4 branch byte-for-byte, including its legacy sky meter.
+pub(super) fn calculate_e5(
+    world: &Worlds,
+    input: LightInput<'_>,
+    tables: Option<&FarHaze>,
+    e5_us: &mut f64,
+) -> LightFrame {
+    let Some(tables) = tables else {
+        return calculate(world, input);
+    };
+    let lit: Vec<_> = world.worlds.iter().map(|w| (w.id, &w.cube)).collect();
+    light_frame_with_irradiance(
+        &world.sys,
+        &albedos(world),
+        &lit,
+        input,
+        &[],
+        Some(tables),
+        e5_us,
+    )
 }
 
 /// Measurement controls of one body's light record; they combine.
@@ -445,14 +724,19 @@ pub(super) fn calculate_controlled(
     world: &Worlds,
     input: LightInput<'_>,
     controls: &[BodyControl],
+    layers: Option<&Layers>,
 ) -> LightFrame {
     // Take one snapshot of each emitter's root materials for all receivers in this frame.
     let lit: Vec<(BodyId, &CubeDef)> = world.worlds.iter().map(|w| (w.id, &w.cube)).collect();
-    let input = LightInput {
-        perception: false,
-        ..input
-    };
-    light_frame(&world.sys, &albedos(world), &lit, input, controls)
+    light_frame_with_irradiance(
+        &world.sys,
+        &albedos(world),
+        &lit,
+        input.physical(),
+        controls,
+        layers.map(|v| &v.haze),
+        &mut 0.,
+    )
 }
 
 /// The six face albedos of every body, indexed by body, as the light frame reads them: the D19
@@ -494,6 +778,38 @@ fn light_frame(
     lit: &[(BodyId, &CubeDef)],
     input: LightInput<'_>,
     controls: &[BodyControl],
+) -> LightFrame {
+    light_frame_with_irradiance(sys, albedos, lit, input, controls, None, &mut 0.)
+}
+
+// LICHT §4.1. The filter uses the apparent solar radius, not the larger
+// corner bound of the cube used for eclipse culling in LightRecord.
+fn solar_shadow_radius(half_edge_m: f64, distance_m: f64) -> f32 {
+    cp_core::det::asin(half_edge_m / cp_core::det::max(distance_m, half_edge_m)) as f32
+}
+
+// The eye meter lifts the land by up to 4.5 at sunset. Apply the
+// matching sky hold only to visible, sunlit air. The night sky keeps
+// the calibrated airglow and moon, with no second exposure adjustment.
+fn e5_sky_hold(daylight: f32, surface: f64) -> f32 {
+    (1. / (1. + surface * (1. / f64::from(daylight) - 1.))) as f32
+}
+
+// On an airless surface the field meter can be dominated by a bright
+// planet next to very dim local ground. Allow the local response to
+// recede smoothly as sunlight reaches the ground and the eye leaves it.
+fn airless_rod_weight(surface: f64, solar_elevation_deg: f64) -> f32 {
+    (surface * (1. - smooth(0., 15., solar_elevation_deg))) as f32
+}
+
+fn light_frame_with_irradiance(
+    sys: &cp_universe::SystemDef,
+    albedos: &[[DVec3; 6]],
+    lit: &[(BodyId, &CubeDef)],
+    input: LightInput<'_>,
+    controls: &[BodyControl],
+    tables: Option<&FarHaze>,
+    e5_us: &mut f64,
 ) -> LightFrame {
     let LightInput {
         frames: f,
@@ -552,6 +868,10 @@ fn light_frame(
         (-ext * (column * air_mass(d.dot(up).clamp(-1.0, 1.0).asin().to_degrees()))).exp()
     };
     l.sun_direction = dir(sun).as_vec3();
+    if tables.is_some() {
+        // Use the same observer as the direction, including on airless bodies.
+        l.sun_angular_radius = solar_shadow_radius(r, eye.distance(star.position));
+    }
     l.up = dir(up).as_vec3();
     l.sun_color = (optical(sun)
         * (irradiance
@@ -559,11 +879,45 @@ fn light_frame(
             * smooth(-1.0, 3.0, elevation)
             * (1.0 + 1.5 * (1.0 - smooth(0.0, 15.0, elevation)))))
     .as_vec3();
-    let sky_horizontal = atmosphere.map_or(0.0, |_| {
-        0.25 * f64::from(
-            l.sky_zenith.max_element() + l.sky_horizon.max_element() + l.sky_sunset.max_element(),
-        )
-    });
+    // LICHT §7.1. Evaluate irradiance in the eye's own horizontal plane.
+    // Only the stellar contribution sees the local eclipse. For the sky's
+    // indirect moonlight use the same reflector and gating as the shader.
+    let started = tables.map(|_| std::time::Instant::now());
+    let flux = env
+        .zip(tables)
+        .filter(|_| atmosphere.is_some())
+        .map(|(id, tables)| {
+            let lut = &tables.sky[id.index()];
+            let sky = |sine| DVec3::from_array(lut.sample(alt, sine));
+            let solar = sky(up.dot(sun)) * irradiance;
+            let reflected = if elevation < -6. {
+                sys.sky_objects(f, f[id.index()].position, Some(id))
+                    .into_iter()
+                    .filter(|o| o.body != root)
+                    .map(|o| (o.direction, reflected_flux(&o)))
+                    .max_by(|a, b| a.1.dot(luminance).total_cmp(&b.1.dot(luminance)))
+                    .filter(|(direction, _)| up.dot(*direction) > 0.)
+                    .map_or(DVec3::ZERO, |(direction, rgb)| sky(up.dot(direction)) * rgb)
+            } else {
+                DVec3::ZERO
+            };
+            (solar, reflected)
+        });
+    let sky_horizontal = flux.map_or_else(
+        || {
+            atmosphere.map_or(0.0, |_| {
+                0.25 * f64::from(
+                    l.sky_zenith.max_element()
+                        + l.sky_horizon.max_element()
+                        + l.sky_sunset.max_element(),
+                )
+            })
+        },
+        |(solar, reflected)| (solar * visible + reflected).max_element(),
+    );
+    if let Some(started) = started {
+        *e5_us += started.elapsed().as_secs_f64() * 1e6;
+    }
     let horizontal =
         f64::from(l.sun_color.max_element()) * up.dot(sun).max(0.0) + moon + sky_horizontal;
     // At the surface the eye adapts to horizontal illuminance. At orbital
@@ -714,6 +1068,9 @@ fn light_frame(
                     + open.sky_horizon.max_element()
                     + open.sky_sunset.max_element(),
             );
+        let open_sky = flux.map_or(open_sky, |(solar, reflected)| {
+            (solar + reflected).max_element()
+        });
         let open_sun = optical(sun).max_element()
             * irradiance
             * smooth(-1.0, 3.0, elevation)
@@ -776,6 +1133,7 @@ fn light_frame(
         up_column: row(dir(up), column),
         extinction_day: row(ext, smooth(-6.0, 20.0, elevation)),
     };
+    let mut reflector_angles = [0.; cp_render::bodies::MAX_LIGHT_SLOTS];
     let mut data = UniverseData {
         header: [1, 0, 0, u32::from(matches!(mode, ViewMode::Map(_)))],
         star: row(rel(star.position), r),
@@ -802,6 +1160,12 @@ fn light_frame(
         ..Default::default()
     };
     if let Some(a) = atmosphere {
+        if tables.is_some() && perception && matches!(mode, ViewMode::Eye) {
+            // Storing the loss keeps a zeroed uniform neutral. Apply it
+            // at the solar source, before adding moonlight and airglow.
+            let hold = e5_sky_hold(l.sky_gain, surface_weight);
+            data.reserved_header[0][0] = (1. - hold).to_bits();
+        }
         for (i, v) in data.columns.iter_mut().flatten().enumerate() {
             *v = a.column_fraction(a.def().top * i as f64 / 15.0) as f32
         }
@@ -984,20 +1348,18 @@ fn light_frame(
         if let Some(a) = sys.atmosphere(id) {
             let ad = a.def();
             rec.extinction_top = row(DVec3::from_array(ad.extinction), ad.top);
-            rec.haze = row(
-                DVec3::from_array(ad.tint.unwrap_or([0.45, 0.62, 0.90])) * e / 4.0,
-                0.1,
-            );
+            rec.haze = row(DVec3::from_array(legacy_haze(ad)) * e / 4.0, 0.1);
         }
-        if let Some((shine, rgb)) = sys
+        if let Some((shine, rgb, angle)) = sys
             .sky_objects(f, b.position, Some(id))
             .into_iter()
             .filter(|o| o.body != root)
-            .map(|o| (o.direction, reflected_flux(&o)))
+            .map(|o| (o.direction, reflected_flux(&o), o.angular_radius))
             .max_by(|a, b| a.1.dot(luminance).total_cmp(&b.1.dot(luminance)))
         {
             rec.shine_dir = row(dir(shine), 0.0);
             rec.shine_rgb = row(rgb * shown, 0.0);
+            reflector_angles[slot] = angle as f32;
         }
         let size = pixels(2.0 * radius, distance, c.fov_y, height);
         let weight = 1.0 - f32::from(fade(size)) / 16.0;
@@ -1038,6 +1400,17 @@ fn light_frame(
         if drawn {
             // A nearer body's rim keeps its relief in front of this disc (§6.6).
             rec.rim[1] = 1.;
+            if tables.is_some() && perception && !matches!(mode, ViewMode::Map(_)) && orbital > 0. {
+                let begin = std::time::Instant::now();
+                let lit = brightest_face(&alb, DVec3::ONE, b.orientation, to_sun, -toward_body, e);
+                rec.rim[2] = night_face_target(lit, size, orbital) as f32;
+                if rec.rim[2] > 0. && rec.far[3] == 0. {
+                    // The prefilter did not upload these values. The resolved
+                    // night floor uses the same means as the analytic hull.
+                    data.face_albedo[slot] = albedos[id.index()].map(|c| row(c, 0.));
+                }
+                *e5_us += begin.elapsed().as_secs_f64() * 1e6;
+            }
         }
         if far < 1. && drawn && size < 2. * cells && !controls.contains(&BodyControl::NoRim(id)) {
             rec.rim[0] = (orbital * rim_weight(size, cells)) as f32;
@@ -1092,7 +1465,18 @@ fn light_frame(
                 for (face, out) in data.far_faces[slot].iter_mut().enumerate() {
                     let sign = if face % 2 == 0 { 1.0 } else { -1.0 };
                     let cosine = (sun_local[face / 2] * sign).max(0.0);
-                    let radiance = alb[face] * filter * (e * cosine / std::f64::consts::PI);
+                    let radiance = if rec.rim[2] > 0. {
+                        let physical = alb[face] * (e * cosine / std::f64::consts::PI);
+                        resolved_cube_light(
+                            physical,
+                            alb[face],
+                            sun_local[face / 2] * sign,
+                            f64::from(rec.rim[2]),
+                            face_vis[face],
+                        ) * filter
+                    } else {
+                        alb[face] * filter * (e * cosine / std::f64::consts::PI)
+                    };
                     *out = radiance.as_vec3().extend(face_vis[face] as f32).to_array();
                 }
             }
@@ -1132,6 +1516,12 @@ fn light_frame(
         volume_weight: volume as f32,
     };
     LightFrame {
+        reflector_angles,
+        local_rod_weight: if perception && airless && matches!(mode, ViewMode::Eye) {
+            airless_rod_weight(surface_weight, elevation)
+        } else {
+            0.
+        },
         space: atmosphere.map_or(1.0, |a| smooth(0.5, 1.0, alt / a.def().top)) as f32,
         clouds: cloud_opacity(
             atmosphere.is_some() && env.is_some() && env == sys.find(LANDMARK_BODY),
@@ -1165,6 +1555,607 @@ fn cloud_opacity(cloud_body: bool, in_body_frame: bool, altitude_m: f64) -> f32 
 mod tests {
     use super::*;
     use cp_core::math::DQuat;
+
+    #[test]
+    fn e5_cube_applies_the_stellar_visibility_before_the_perception_floor() {
+        let alb = DVec3::splat(0.42);
+        let day = DVec3::splat(1.);
+        // A visible sliver still follows the physical fraction. A dark face
+        // receives the same minimum as the resolved terrain at any occlusion.
+        for visibility in [0., 0.125, 0.5, 1.] {
+            assert_eq!(
+                resolved_cube_light(day, alb, 0.5, 0.02, visibility),
+                day * visibility
+            );
+            let night = resolved_cube_light(DVec3::ZERO, alb, -0.5, 0.02, visibility);
+            assert!((night.x - 0.02).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn e5_the_night_face_preserves_existing_light_and_never_illuminates_a_point() {
+        let albedo = DVec3::new(0.13, 0.42, 0.22);
+        let rec709 = DVec3::new(0.2126, 0.7152, 0.0722);
+        let lit = 0.21;
+        let floor = night_face_target(lit, 1080., 1.);
+        let dark = night_face(DVec3::ZERO, albedo, -0.5, floor);
+        assert!((dark.dot(rec709) / lit - 0.02).abs() < 1e-10);
+        assert!(dark.y > dark.x);
+        assert_eq!(night_face_target(lit, 2., 1.), 0.);
+        assert_eq!(night_face_target(lit, 1080., 0.), 0.);
+        assert_eq!(night_face(DVec3::ZERO, albedo, 0.8, floor), DVec3::ZERO);
+        assert_eq!(night_face(albedo, albedo, -0.8, floor), albedo);
+        assert_eq!(night_face(DVec3::ZERO, albedo, -0.8, 0.), DVec3::ZERO);
+        let ramp: Vec<_> = (0..100)
+            .map(|i| night_face_target(lit, f64::from(i) * 0.15, 1.))
+            .collect();
+        assert!(ramp.windows(2).all(|p| p[1] >= p[0] && p[1] <= floor));
+    }
+
+    #[test]
+    fn e5_photometer_and_visual_replay_share_the_local_layers_without_changing_the_receiver() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let layers = Layers {
+            clouds: super::super::clouds::CloudTable::load(&sys).unwrap(),
+            haze: FarHaze::for_system(&sys).unwrap(),
+        };
+        let lit: Vec<_> = sys
+            .ids()
+            .filter_map(|id| sys.body(id).cube().map(|cube| (id, cube)))
+            .collect();
+        let ids = || lit.iter().map(|(id, _)| *id);
+        let albedos = body_albedos(&sys, |_, _| None);
+        let f = sys.frames_at(cp_universe::SimTime::at(cp_core::time::Tick(214_800)));
+        let env = Some(home);
+        let input = || LightInput {
+            frames: &f,
+            camera: UniverseCamera {
+                frame: cp_universe::RefFrame::Body(home),
+                position: DVec3::Z * (sys.body(home).reference_radius() + 1.7),
+                orientation: DQuat::IDENTITY,
+                velocity: DVec3::ZERO,
+                fov_y: 1.,
+            },
+            env,
+            mode: &ViewMode::Eye,
+            width: 1920,
+            height: 1080,
+            old_exposure: 65536.,
+            dt: 0.,
+            isolate: None,
+            perception: true,
+        };
+        let controls = [BodyControl::NoDirect(home), BodyControl::NoRim(home)];
+        let mut physical = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            input().physical(),
+            &controls,
+            Some(&layers.haze),
+            &mut 0.,
+        );
+        let mut visual = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            input(),
+            &[],
+            Some(&layers.haze),
+            &mut 0.,
+        );
+        let e4 = light_frame(&sys, &albedos, &lit, input().physical(), &controls);
+        assert!(
+            e4.data
+                .lights
+                .iter()
+                .all(|l| l.shine_dir[3] == 0. && l.reserved == [[0; 4]; 3])
+        );
+        assert_eq!(e4.data.reserved_tail[0], [0; 4]);
+        assert_eq!(e4.data.reserved_tail, [[0; 4]; 16]);
+        assert_eq!(e4.data.reserved_header, [[0; 4]; 6]);
+        assert_eq!(physical.data.reserved_header, [[0; 4]; 6]);
+        for frame in [&mut physical, &mut visual] {
+            layers.pack(frame, &sys, ids(), env, true);
+            assert!(frame.data.lights.iter().any(|l| l.shine_dir[3] > 0.));
+            assert!(frame.data.lights.iter().any(|l| l.reserved != [[0; 4]; 3]));
+            assert_eq!(frame.data.lights[0].reserved, layers.haze.packed(home));
+            assert_ne!(frame.data.lights[0].reserved, [[0; 4]; 3]);
+            assert!(frame.clouds > 0.);
+            assert!(f32::from_bits(frame.data.reserved_tail[0][2]) > 0.);
+            let rows = &frame.data.reserved_tail;
+            let [base, top, _, _] = rows[0].map(f32::from_bits);
+            let height = f64::from(base + top) * 0.5;
+            assert_eq!(SkyIrradiance::SIZE[1], 16);
+            for i in 0..16 {
+                let sine = 2. * i as f64 / 15. - 1.;
+                let expected = layers.haze.sky[home.index()].sample(height, sine);
+                for (channel, flux) in expected.into_iter().enumerate() {
+                    let bits = rows[2 + 4 * channel + i / 4][i % 4];
+                    assert_eq!(bits, (flux as f32).to_bits());
+                }
+            }
+            // The body radius exposes the upper atmosphere at sine -0.2.
+            assert!(f32::from_bits(rows[3][2]) > 0.);
+            assert!(f32::from_bits(rows[5][3]) > 0.);
+            assert_eq!(rows[14..], [[0; 4]; 2]);
+        }
+        assert_eq!(physical.data.reserved_tail, visual.data.reserved_tail);
+        assert_eq!(physical.sky.exposure, 65536.);
+        assert_eq!(physical.data.exposure_fill[0], 65536.);
+        assert_eq!(physical.data.exposure_fill[3], 0.);
+        assert_eq!(physical.data.lights[0].solar_rgb, [0.; 4]);
+        assert!(physical.data.lights.iter().all(|l| l.rim[2] == 0.));
+        assert!(visual.data.lights[0].solar_rgb[0] > 0.);
+        layers.pack(&mut visual, &sys, ids(), env, false);
+        assert_eq!(visual.data.reserved_tail[..2], [[0; 4]; 2]);
+        assert_eq!(visual.data.reserved_tail, [[0; 4]; 16]);
+        assert_eq!(visual.clouds, 0.);
+        let replay = light_frame(&sys, &albedos, &lit, input().physical(), &controls);
+        assert_eq!(replay.data.bytes(), e4.data.bytes());
+    }
+
+    #[test]
+    fn e5_sky_meter_uses_local_altitude_and_keeps_fixed_exposure_and_e4() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let lut = FarHaze::for_system(&sys).unwrap();
+        let sky = &lut.sky[home.index()];
+        let top = sys.atmosphere(home).unwrap().def().top;
+        let day = sky.sample(0., 0.9);
+        let night = sky.sample(0., -0.8);
+        assert!(day[1] > 0.01);
+        assert_eq!(night, [0.; 3]);
+        assert_eq!(sky.sample(top, 0.9), [0.; 3]);
+        let moon = sys.find("cubeplanet:kiesel").unwrap();
+        assert_eq!(lut.sky[moon.index()].sample(0., 1.), [0.; 3]);
+        let lit: Vec<_> = sys
+            .ids()
+            .filter_map(|id| sys.body(id).cube().map(|cube| (id, cube)))
+            .collect();
+        let albedos = body_albedos(&sys, |_, _| None);
+        let f = sys.frames_at(cp_universe::SimTime::at(cp_core::time::Tick(0)));
+        let input = |perception| LightInput {
+            frames: &f,
+            camera: UniverseCamera {
+                frame: cp_universe::RefFrame::Body(home),
+                position: DVec3::Z * (sys.body(home).reference_radius() + 1.7),
+                orientation: DQuat::IDENTITY,
+                velocity: DVec3::ZERO,
+                fov_y: 1.,
+            },
+            env: Some(home),
+            mode: &ViewMode::Eye,
+            width: 1920,
+            height: 1080,
+            old_exposure: if perception { 0. } else { 17. },
+            dt: 0.,
+            isolate: None,
+            perception,
+        };
+        let e4 = light_frame(&sys, &albedos, &lit, input(true), &[]);
+        let mut extra_us = 0.;
+        let fallback = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            input(true),
+            &[],
+            None,
+            &mut extra_us,
+        );
+        assert_eq!(extra_us, 0.);
+        assert_eq!(e4.data.bytes(), fallback.data.bytes());
+        let target = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            input(false),
+            &[],
+            Some(&lut),
+            &mut extra_us,
+        );
+        assert_eq!(target.sky.exposure, 17.);
+        let measured = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            input(true),
+            &[],
+            Some(&lut),
+            &mut extra_us,
+        );
+        assert!(extra_us.is_finite() && extra_us >= 0.);
+        assert!(measured.sky.exposure > 0. && measured.sky.exposure.is_finite());
+        assert_eq!(measured.data.lights[0].rim[2], 0.);
+        assert!(e4.data.lights.iter().all(|l| l.rim[2] == 0.));
+        assert!(target.data.lights.iter().all(|l| l.rim[2] == 0.));
+        let mut orbit = input(true);
+        orbit.camera.position =
+            DVec3::new(0.28, 0.32, 1.) * (sys.body(home).reference_radius() + 300_000.);
+        let orbital = light_frame_with_irradiance(
+            &sys,
+            &albedos,
+            &lit,
+            orbit,
+            &[],
+            Some(&lut),
+            &mut extra_us,
+        );
+        assert!(orbital.data.lights[0].rim[2] > 0.);
+        assert_eq!(
+            orbital.data.face_albedo[0],
+            albedos[home.index()].map(|c| row(c, 0.)),
+            "resolved night faces need a reference even without the material prefilter"
+        );
+    }
+
+    #[test]
+    fn e5_sky_hold_airless_rods_follow_grazing_light_and_fade_into_orbit() {
+        assert_eq!(airless_rod_weight(0., -15.), 0.);
+        assert_eq!(airless_rod_weight(1., -15.), 1.);
+        assert_eq!(airless_rod_weight(1., 0.), 1.);
+        assert_eq!(airless_rod_weight(0.5, 7.5), 0.25);
+        assert_eq!(airless_rod_weight(1., 15.), 0.);
+        let mut last = 1.;
+        for i in -90..=90 {
+            let w = airless_rod_weight(1., f64::from(i));
+            assert!((0.0..=last).contains(&w));
+            last = w;
+        }
+    }
+
+    #[test]
+    fn e5_sky_hold_follows_the_eye_meter_and_preserves_other_sources_and_orbit() {
+        let hold = 1. / 4.1;
+        assert_eq!(e5_sky_hold(hold, 1.), hold);
+        assert_eq!(e5_sky_hold(hold, 0.), 1.);
+        assert_eq!(e5_sky_hold(1., 1.), 1.);
+        for i in 0..=100 {
+            let w = f64::from(i) / 100.;
+            let sky = f64::from(e5_sky_hold(hold, w)) * (1. + 3.5 * w);
+            assert!((1.0..1.098).contains(&sky));
+        }
+    }
+
+    #[test]
+    fn e5_solar_shadow_radius_uses_the_disc_and_stays_finite_at_the_star() {
+        // LICHT §4.1 lists angular diameters at the mean orbital distances.
+        for (distance, diameter) in [
+            (3_000_000., 2.674),
+            (8_192_000., 0.979),
+            (19_500_000., 0.411),
+        ] {
+            let radius = solar_shadow_radius(70_000., distance);
+            assert!((2. * radius.to_degrees() - diameter).abs() < 0.001);
+        }
+        for distance in [0., 1., 70_000.] {
+            assert_eq!(
+                solar_shadow_radius(70_000., distance),
+                std::f32::consts::FRAC_PI_2
+            );
+        }
+    }
+
+    #[test]
+    fn e5_solar_shadow_radius_follows_the_eye_in_live_and_fixed_exposure_frames() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let lut = FarHaze::for_system(&sys).unwrap();
+        let albedos = body_albedos(&sys, |_, _| None);
+        let lit: Vec<_> = sys
+            .ids()
+            .filter_map(|id| sys.body(id).cube().map(|cube| (id, cube)))
+            .collect();
+        let frames = sys.frames_at(cp_universe::SimTime::at(cp_core::time::Tick(214_800)));
+        let star = frames[sys.root().index()].position;
+        let half_edge = sys.body(sys.root()).reference_radius();
+        for id in [
+            sys.find("cubeplanet:cinder").unwrap(),
+            home,
+            sys.find("cubeplanet:relikt").unwrap(),
+        ] {
+            let body = frames[id.index()];
+            let toward = body.point_to_body(star);
+            let position =
+                toward / toward.abs().max_element() * (sys.body(id).reference_radius() + 1.7);
+            let distance = body.point_to_parent(position).distance(star);
+            let input = |perception| LightInput {
+                frames: &frames,
+                camera: UniverseCamera {
+                    frame: cp_universe::RefFrame::Body(id),
+                    position,
+                    orientation: DQuat::IDENTITY,
+                    velocity: DVec3::ZERO,
+                    fov_y: 1.,
+                },
+                env: Some(id),
+                mode: &ViewMode::Eye,
+                width: 1920,
+                height: 1080,
+                old_exposure: 1.,
+                dt: 0.,
+                isolate: None,
+                perception,
+            };
+            let e4 = light_frame(&sys, &albedos, &lit, input(true), &[]);
+            assert_eq!(e4.lighting.sun_angular_radius, 0.004_65);
+            for live in [true, false] {
+                let e5 = light_frame_with_irradiance(
+                    &sys,
+                    &albedos,
+                    &lit,
+                    input(live),
+                    &[],
+                    Some(&lut),
+                    &mut 0.,
+                );
+                let angle = f64::from(e5.lighting.sun_angular_radius);
+                assert!((angle.sin() * distance - half_edge).abs() < 0.01);
+                assert_eq!(e5.data.lights[0].sun_angle, e4.data.lights[0].sun_angle);
+                assert_eq!(e5.reflector_angles, e4.reflector_angles);
+            }
+        }
+    }
+
+    #[test]
+    fn e5_reflector_radius_matches_the_selected_body_without_changing_the_e4_record() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let moon = sys.find("cubeplanet:kiesel").unwrap();
+        let f = sys.frames_at(cp_universe::SimTime::at(cp_core::time::Tick(51_135 * 60)));
+        let position = DVec3::NEG_X * (sys.body(moon).reference_radius() + 1.7);
+        let lit: Vec<_> = sys
+            .ids()
+            .filter_map(|id| sys.body(id).cube().map(|cube| (id, cube)))
+            .collect();
+        let input = LightInput {
+            frames: &f,
+            camera: UniverseCamera {
+                frame: cp_universe::RefFrame::Body(moon),
+                position,
+                orientation: DQuat::IDENTITY,
+                velocity: DVec3::ZERO,
+                fov_y: 1.,
+            },
+            env: Some(moon),
+            mode: &ViewMode::Eye,
+            width: 1280,
+            height: 720,
+            old_exposure: 0.,
+            dt: 0.,
+            isolate: None,
+            perception: false,
+        };
+        let mut frame = light_frame(&sys, &body_albedos(&sys, |_, _| None), &lit, input, &[]);
+        assert!(frame.data.lights.iter().all(|l| l.shine_dir[3] == 0.));
+        let expected = sys
+            .sky_objects(&f, f[moon.index()].position, Some(moon))
+            .into_iter()
+            .find(|o| o.body == home)
+            .unwrap();
+        let original = frame.data;
+        frame.apply_e5_reflector_angles();
+        assert_eq!(
+            frame.data.lights[0].shine_dir[3],
+            expected.angular_radius as f32
+        );
+        for light in &mut frame.data.lights {
+            light.shine_dir[3] = 0.;
+        }
+        assert_eq!(frame.data.bytes(), original.bytes());
+    }
+
+    #[test]
+    fn e5_sky_single_scattering_matches_dense_f64_reference_in_100_directions() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        use cp_render::atmosphere::Transport;
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let air = sys.atmosphere(home).unwrap();
+        let gravity = sys.gravity(home);
+        let medium = body_medium(&sys, Some(home)).unwrap();
+        let top = air.def().top;
+        let radius = sys.body(home).cube().unwrap().half_edge();
+        let origin = DVec3::Z * (radius + 1.7);
+        let columns: [f64; 16] = std::array::from_fn(|i| air.column_fraction(top * i as f64 / 15.));
+        for n in 0..100 {
+            // Equal-area hemisphere about the subsolar face. The near-horizon
+            // rays cross its edges and enter the rounded outer transition.
+            let z = (f64::from(n) + 0.5) / 100.;
+            let (s, c) = (2.39996323 * f64::from(n)).sin_cos();
+            let ray = DVec3::new(c, s, 0.) * (1. - z * z).sqrt() + DVec3::Z * z;
+            let extent = ((top - 1.7) / z).min((radius + top) / ray.x.abs().max(ray.y.abs()));
+            let march = |steps: u32, table: bool| {
+                let mut result = Transport::default();
+                let mut start = 0.;
+                for i in 1..=steps {
+                    let f = f64::from(i) / f64::from(steps);
+                    let end = extent * if table { f * f * (3. - 2. * f) } else { f };
+                    let pos = origin + ray * (0.5 * (start + end));
+                    let a = gravity.altitude(pos);
+                    if a < top {
+                        let e = gravity.up(pos).z.clamp(-1., 1.).asin().to_degrees();
+                        let u = (15. * a / top).clamp(0., 15.);
+                        let j = u as usize;
+                        let fraction =
+                            columns[j] + (columns[(j + 1).min(15)] - columns[j]) * u.fract();
+                        let sun = air
+                            .def()
+                            .extinction
+                            .map(|k| (-k * air_mass(e) * fraction).exp());
+                        result = result.then(medium.segment(a, end - start, z, sun, false));
+                    }
+                    start = end;
+                }
+                result
+            };
+            let table = march(32, true);
+            let reference = march(512, false);
+            for channel in 0..3 {
+                let relative = (table.scatter[channel] / reference.scatter[channel] - 1.).abs();
+                assert!(
+                    relative <= 0.02,
+                    "direction {n} channel {channel}: {relative}"
+                );
+                assert!(
+                    (table.transmission[channel] - reference.transmission[channel]).abs() <= 0.02
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn e5_home_optics_cover_all_six_atmospheres_and_leave_two_vacua() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, _) = load_body(&systems, HEIMAT).unwrap();
+        let id = |key: &str| sys.find(&format!("cubeplanet:{key}")).unwrap();
+        for key in ["kiesel", "cinder"] {
+            assert!(sys.atmosphere(id(key)).is_none());
+        }
+        let optics = |key: &str| {
+            let air = sys.atmosphere(id(key)).unwrap().def();
+            assert!(
+                air.rayleigh.is_some()
+                    && air.mie.is_some()
+                    && air.absorption.is_some()
+                    && air.mie_g.is_some()
+                    && air.tint.is_some(),
+                "missing optics for {key}"
+            );
+            let m = body_medium(&sys, Some(id(key))).unwrap();
+            let zenith = m.segment(0., m.column_m(), 0.5, [1.; 3], false).scatter;
+            (air, DVec3::from_array(zenith))
+        };
+        let (_, home) = optics("heimat");
+        assert!(home.z > home.y && home.y > home.x);
+        let (ignis, mustard) = optics("ignis");
+        let a = ignis.absorption.unwrap();
+        assert!(a[2] > a[1] && a[1] > a[0]);
+        assert!(mustard.x > mustard.y && mustard.y > 2. * mustard.z);
+        let (thalassa, pearl) = optics("thalassa");
+        assert!(thalassa.mie.unwrap() > thalassa.rayleigh.unwrap()[2]);
+        assert!(pearl.max_element() < 1.5 * pearl.min_element());
+        let (_, steel) = optics("glacia");
+        assert!(steel.z > steel.y && steel.y > steel.x);
+        let (_, lavender) = optics("zephyr");
+        assert!(lavender.z > lavender.x && lavender.x > lavender.y);
+        let (_, dim) = optics("relikt");
+        let y = DVec3::new(0.2126, 0.7152, 0.0722);
+        assert!(dim.dot(y) <= 0.15 * home.dot(y));
+    }
+
+    #[test]
+    fn e5_haze_colour_preserves_achromatic_energy_and_respects_the_gamut() {
+        // A white atmosphere cannot receive more broadband energy from
+        // the same illuminant simply because its channels peak together.
+        let luma = Vec3::new(0.2126, 0.7152, 0.0722);
+        let reference = Vec3::new(0.45, 0.62, 0.90).dot(luma);
+        for colour in [
+            Vec3::ONE,
+            Vec3::new(0.63, 0.77, 0.86),
+            Vec3::new(1., 0.8, 0.5),
+        ] {
+            let tint = Vec3::from_array(FarHaze::tint(colour));
+            assert!((tint.dot(luma) - reference).abs() <= 2e-6);
+            assert!((tint.normalize() - colour.normalize()).length() < 2e-6);
+            assert!(tint.abs_diff_eq(Vec3::from_array(FarHaze::tint(0.1 * colour)), 2e-6));
+        }
+        assert_eq!(FarHaze::tint(Vec3::ZERO), [0.; 3]);
+        let blue = Vec3::from_array(FarHaze::tint(Vec3::Z));
+        assert_eq!(blue, Vec3::Z);
+        assert!(blue.dot(luma) <= reference);
+    }
+
+    #[test]
+    fn e5_haze_palette_fits_the_reserved_words_and_reconstructs_all_sixteen_samples() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let palette = FarHaze::for_system(&sys).unwrap();
+        let rgb = palette.packed(home);
+        assert_eq!(size_of_val(&rgb), 48);
+        let sample =
+            |i: usize| rgb.map(|channel| f32::from(channel[i / 4].to_le_bytes()[i % 4]) / 255.);
+        for i in 0..16 {
+            let angle = (-90. + 12. * i as f32).to_radians();
+            let expected = palette.colour(home, angle.sin());
+            for (shown, value) in sample(i).into_iter().zip(expected) {
+                assert!(
+                    (shown - value).abs() <= 0.51 / 255.,
+                    "sample {i} | {shown} {value}"
+                );
+            }
+        }
+        assert_eq!(sample(0), [0.; 3]);
+        assert!(sample(15)[2] > sample(15)[0]);
+        assert_ne!(sample(8), sample(15));
+        assert_eq!(
+            palette.packed(sys.find("cubeplanet:cinder").unwrap()),
+            [[0; 4]; 3]
+        );
+    }
+
+    #[test]
+    fn e5_far_haze_palette_uses_the_body_optics_and_keeps_e4_haze_unchanged() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let palette = FarHaze::for_system(&sys).unwrap();
+        let ignis = sys.find("cubeplanet:ignis").unwrap();
+        let a = palette.colour(home, 0.5);
+        let b = palette.colour(ignis, 0.5);
+        assert!(a[2] > a[0]);
+        assert!(b[0] > b[2]);
+        assert_eq!(
+            palette.colour(sys.find("cubeplanet:cinder").unwrap(), 0.5),
+            [0.; 3]
+        );
+        assert_eq!(
+            legacy_haze(sys.atmosphere(home).unwrap().def()),
+            [0.45, 0.62, 0.90]
+        );
+    }
+
+    #[test]
+    fn e5_media_follow_the_real_home_system_columns_and_vacuum() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let vacuum = cp_render::atmosphere::Medium::default();
+        assert_eq!(body_medium(&sys, None).unwrap(), vacuum);
+        assert_ne!(body_medium(&sys, Some(home)).unwrap(), vacuum);
+        for id in sys.ids() {
+            let medium = body_medium(&sys, Some(id)).unwrap();
+            let Some(air) = sys.atmosphere(id) else {
+                assert_eq!(medium, vacuum);
+                continue;
+            };
+            let def = air.def();
+            let dz = def.top / 4096.;
+            let column: f64 = (0..4096)
+                .map(|i| air.density_at_altitude((i as f64 + 0.5) * dz) * dz / def.surface_density)
+                .sum();
+            for (beta, k) in medium.extinction_per_m().into_iter().zip(def.extinction) {
+                assert!((beta * column - k).abs() <= 0.01 * k + 1e-8);
+            }
+        }
+    }
     #[test]
     fn u16_planets_light_terrain_but_only_kiesel_colours_the_night_sky() {
         use crate::scene::cube::{HEIMAT, load_body};
@@ -2042,6 +3033,8 @@ mod tests {
         };
         let (live, physical) = (frame(true), frame(false));
         // The ground's light: Heimat's shine on the horizontal (no sun, no sky).
+        assert_eq!(live.local_rod_weight, 1.);
+        assert_eq!(physical.local_rod_weight, 0.);
         let objects = sys.sky_objects(&f, eye, None);
         let shine: f64 = objects
             .iter()

@@ -1,0 +1,341 @@
+//! Typed selectors for the opt-in universe renderer (LICHT §§2, 11 and 12).
+//! The CLI never loads player data. The caller resolves the default by command.
+
+use super::{InitialView, ProbeName, RouteName, ShotSource, Tick, UniverseArgs, UsageError, err};
+use cp_render::settings::Tier;
+use std::path::PathBuf;
+
+/// E4 remains a distinct invocation, with no E5 settings to apply.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParsedUniverse {
+    E4(UniverseArgs),
+    E5(E5Args),
+}
+
+/// Explicit choice of renderer settings. Default means High for measurements and
+/// the player's configuration for the interactive viewer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum E5Settings {
+    #[default]
+    Default,
+    Tier(Tier),
+    File(PathBuf),
+}
+
+/// An E5 invocation has at most one explicit source of settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct E5Args {
+    pub command: E5Command,
+    pub settings: E5Settings,
+}
+
+/// Universe commands for which LICHT defines E5 behaviour.
+#[derive(Clone, Debug, PartialEq)]
+pub enum E5Command {
+    /// Read saved G2 attempts and G6 control runs without opening the GPU.
+    Acceptance,
+    Run {
+        route: Option<E5Route>,
+        warp: u32,
+        start_tick: Tick,
+        view: InitialView,
+    },
+    Shot {
+        source: E5ShotSource,
+        out: PathBuf,
+    },
+    Bench {
+        route: E5Route,
+        check: bool,
+        frames: Option<u32>,
+        out: PathBuf,
+    },
+    Probe(E5Probe),
+}
+
+/// A single source per capture. Named E5 shots have no E4 camera number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum E5ShotSource {
+    Camera(usize),
+    Named(E5Shot),
+    /// Supplemental headless diagnostics, never part of G1 or G7.
+    Interface(E5Interface),
+    Route {
+        route: E5Route,
+        time_s: f64,
+    },
+}
+
+/// Interactive UI states captured over the unmodified first showcase pose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum E5Interface {
+    /// The English controls shown when starting a flight.
+    Flight,
+    /// The F10 graphics panel with the adapter's actual query support.
+    Graphics,
+}
+
+impl E5Interface {
+    /// Stable names in diagnostic receipts and the E5 shot command.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Flight => "flight-ui",
+            Self::Graphics => "graphics-ui",
+        }
+    }
+
+    pub(super) fn from_id(name: &str) -> Option<Self> {
+        [Self::Flight, Self::Graphics]
+            .into_iter()
+            .find(|screen| screen.id() == name)
+    }
+}
+
+/// G3 adds a shadow probe. G4 is a top-level fade probe, outside this parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum E5Probe {
+    Existing(ProbeName),
+    Shadows,
+    Inspection(E5Instrument),
+}
+
+/// Supplemental U18–U23 measurements. Their E4 entry point remains the
+/// original acceptance runner. G6 calls each explicitly with E5 settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum E5Instrument {
+    Transfer,
+    Zoom,
+    Telescope,
+    Observer,
+    Resources,
+}
+
+impl E5Instrument {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Transfer => "transfer",
+            Self::Zoom => "zoom",
+            Self::Telescope => "telescope",
+            Self::Observer => "observer",
+            Self::Resources => "resources",
+        }
+    }
+
+    pub(super) fn from_id(name: &str) -> Option<Self> {
+        [
+            Self::Transfer,
+            Self::Zoom,
+            Self::Telescope,
+            Self::Observer,
+            Self::Resources,
+        ]
+        .into_iter()
+        .find(|i| i.id() == name)
+    }
+}
+
+/// The eight U22 routes plus the two G2 routes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum E5Route {
+    Existing(RouteName),
+    Forest,
+    Orbit,
+}
+
+impl E5Route {
+    /// Route consumed by the viewer, captures and benchmarks after E5 opt-in.
+    pub const fn runtime(self) -> RouteName {
+        match self {
+            Self::Existing(route) => route,
+            Self::Forest => RouteName::Forest,
+            Self::Orbit => RouteName::Orbit,
+        }
+    }
+
+    /// Stable CLI spelling, also used in measurement reports.
+    pub const fn id(self) -> &'static str {
+        match self.runtime() {
+            RouteName::Kiesel => "kiesel",
+            RouteName::Thalassa => "thalassa",
+            RouteName::Transfer => "transfer",
+            RouteName::Telescope => "telescope",
+            RouteName::Zoom => "zoom",
+            RouteName::Night => "night",
+            RouteName::Eclipse => "eclipse",
+            RouteName::Observer => "observer",
+            RouteName::Forest => "forest",
+            RouteName::Orbit => "orbit",
+        }
+    }
+
+    pub(super) fn parse(text: &str) -> Result<Self, UsageError> {
+        use RouteName::*;
+        [
+            Self::Existing(Kiesel),
+            Self::Existing(Thalassa),
+            Self::Existing(Transfer),
+            Self::Existing(Telescope),
+            Self::Existing(Zoom),
+            Self::Existing(Night),
+            Self::Existing(Eclipse),
+            Self::Existing(Observer),
+            Self::Forest,
+            Self::Orbit,
+        ]
+        .into_iter()
+        .find(|route| route.id() == text)
+        .ok_or_else(|| err(format!("unknown universe route {text}")))
+    }
+
+    fn into_e4(self) -> Result<RouteName, UsageError> {
+        match self.runtime() {
+            RouteName::Forest | RouteName::Orbit => {
+                Err(err(format!("route {} requires --e5", self.id())))
+            }
+            route => Ok(route),
+        }
+    }
+}
+
+/// Golden shots (§11.1) and the additional showcase (§11.2), including the
+/// two names with paired views. The capture code selects the frame of a pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum E5Shot {
+    Noon,
+    Dusk,
+    Night,
+    Cave,
+    Orbit,
+    ShadowNear,
+    ShadowOver,
+    PlanetsDusk,
+    KieselGround,
+    KieselHigh,
+    ThalassaTerminator,
+    TeleRelief,
+    TeleTrack,
+    TelePoints,
+    Interplanetary,
+    MapOrbit,
+    MapNeighbours,
+    MapGalaxy,
+}
+
+impl E5Shot {
+    /// Stable CLI spelling in showcase order.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Noon => "noon",
+            Self::Dusk => "dusk",
+            Self::Night => "night",
+            Self::Cave => "cave",
+            Self::Orbit => "orbit",
+            Self::ShadowNear => "shadow-near",
+            Self::ShadowOver => "shadow-over",
+            Self::PlanetsDusk => "planets-dusk",
+            Self::KieselGround => "kiesel-ground",
+            Self::KieselHigh => "kiesel-high",
+            Self::ThalassaTerminator => "thalassa-terminator",
+            Self::TeleRelief => "tele-relief",
+            Self::TeleTrack => "tele-track",
+            Self::TelePoints => "tele-points",
+            Self::Interplanetary => "interplanetary",
+            Self::MapOrbit => "map-orbit",
+            Self::MapNeighbours => "map-neighbours",
+            Self::MapGalaxy => "map-galaxy",
+        }
+    }
+
+    pub(super) fn parse(text: &str) -> Result<Self, UsageError> {
+        use E5Shot::*;
+        [
+            Noon,
+            Dusk,
+            Night,
+            Cave,
+            Orbit,
+            ShadowNear,
+            ShadowOver,
+            PlanetsDusk,
+            KieselGround,
+            KieselHigh,
+            ThalassaTerminator,
+            TeleRelief,
+            TeleTrack,
+            TelePoints,
+            Interplanetary,
+            MapOrbit,
+            MapNeighbours,
+            MapGalaxy,
+        ]
+        .into_iter()
+        .find(|shot| shot.id() == text)
+        .ok_or_else(|| err(format!("unknown E5 shot {text}")))
+    }
+}
+
+impl E5Command {
+    /// Reuse an existing command's parameters without assigning a substitute
+    /// pose, route or probe to any operation that only E5 defines.
+    pub fn into_e4(self) -> Result<UniverseArgs, UsageError> {
+        self.into_args(E5Route::into_e4)
+    }
+
+    /// Reuse the route and numbered-camera runtime for the E5 renderer.
+    /// Named cameras and the shadow probe require their dedicated fixtures.
+    pub fn into_runtime(self) -> Result<UniverseArgs, UsageError> {
+        self.into_args(|route| Ok(route.runtime()))
+    }
+
+    fn into_args(
+        self,
+        convert: fn(E5Route) -> Result<RouteName, UsageError>,
+    ) -> Result<UniverseArgs, UsageError> {
+        Ok(match self {
+            Self::Acceptance => return Err(err("E5 guarded reports require their own reader")),
+            Self::Run {
+                route,
+                warp,
+                start_tick,
+                view,
+            } => UniverseArgs::Run {
+                route: route.map(convert).transpose()?,
+                warp,
+                start_tick,
+                view,
+            },
+            Self::Shot { source, out } => UniverseArgs::Shot {
+                source: match source {
+                    E5ShotSource::Camera(i) => ShotSource::Camera(i),
+                    E5ShotSource::Route { route, time_s } => ShotSource::Route {
+                        route: convert(route)?,
+                        time_s,
+                    },
+                    E5ShotSource::Named(shot) => {
+                        return Err(err(format!("shot {} requires --e5", shot.id())));
+                    }
+                    E5ShotSource::Interface(screen) => {
+                        return Err(err(format!("UI diagnostic {} requires --e5", screen.id())));
+                    }
+                },
+                out,
+            },
+            Self::Bench {
+                route,
+                check,
+                frames,
+                out,
+            } => UniverseArgs::Bench {
+                route: convert(route)?,
+                check,
+                frames,
+                out,
+            },
+            Self::Probe(E5Probe::Existing(probe)) => UniverseArgs::Probe(probe),
+            Self::Probe(E5Probe::Shadows) => return Err(err("probe shadows requires --e5")),
+            Self::Probe(E5Probe::Inspection(name)) => {
+                return Err(err(format!("probe {} requires --e5", name.id())));
+            }
+        })
+    }
+}

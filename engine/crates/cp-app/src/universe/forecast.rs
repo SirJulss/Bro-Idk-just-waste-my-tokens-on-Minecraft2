@@ -11,6 +11,15 @@ use cp_universe::RefFrame;
 use cp_voxel::{VoxelWorld, WorldConfig};
 #[test]
 fn u24_multi_body_forecast() {
+    multi_body_forecast(false);
+}
+
+#[test]
+fn e5_u24_checks_the_same_24_poses_with_the_eyepiece_demand() {
+    multi_body_forecast(true);
+}
+
+fn multi_body_forecast(e5: bool) {
     let (s, h) = home();
     let m = s.find("cubeplanet:kiesel").unwrap();
     let planet = s.find("cubeplanet:thalassa").unwrap();
@@ -135,9 +144,22 @@ fn u24_multi_body_forecast() {
                         .0
                 })
                 .collect::<Vec<_>>();
-            let report = forecast(&config, desc, snap, &vd, &gv, &|k| src.classify(k), &|k| {
-                src.subtree_empty(k)
-            });
+            let report = if e5 {
+                cp_stream::forecast_with_eyepiece(
+                    &config,
+                    desc,
+                    snap,
+                    &vd,
+                    &gv,
+                    &|k| src.classify(k),
+                    &|k| src.subtree_empty(k),
+                    frame::detail_target(true, &mode),
+                )
+            } else {
+                forecast(&config, desc, snap, &vd, &gv, &|k| src.classify(k), &|k| {
+                    src.subtree_empty(k)
+                })
+            };
             total += report.drawn;
             primary += report.in_frustum;
             by_grid.push((&s.body(*id).key, report.drawn, report.in_frustum));

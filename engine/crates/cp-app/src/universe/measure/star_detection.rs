@@ -131,7 +131,8 @@ pub(super) fn on_off(
 ) -> Result<(RgbaImage, RgbaImage), Failure> {
     let c = displayed(s, pose, frame)?;
     let f = world.sys.frames_at(pose.time);
-    let mut light = light::calculate(
+    let layers = s.scene.layers.as_ref();
+    let mut light = light::calculate_e5(
         world,
         light::LightInput {
             frames: &f,
@@ -151,9 +152,21 @@ pub(super) fn on_off(
             // The live frame's light, as the shot draws it.
             perception: true,
         },
+        layers.map(|v| &v.haze),
+        &mut 0.,
     );
+    if let Some(layers) = layers {
+        layers.prepare(
+            &mut light,
+            world,
+            frame.environment,
+            &pose.view,
+            &mut s.renderer,
+        )?;
+    }
     let camera = c.render();
     let mut extras = Extras::load(&s.gpu, &s.engine, s.target.format())?;
+    extras.sky.set_e5_sun(layers.is_some(), false);
     light.apply_diffuse(&mut extras.sky);
     extras.sky.set_frame(&light.sky);
     s.renderer.set_pre_exposure(light.sky.exposure);

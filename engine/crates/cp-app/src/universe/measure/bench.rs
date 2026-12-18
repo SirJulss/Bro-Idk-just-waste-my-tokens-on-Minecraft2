@@ -17,17 +17,49 @@ use cp_stream::StreamMode;
 use cp_universe::RefFrame;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// Keep E4's exact sampling rule. The E5 reader compares the independent
+// total with the recorded cases and rejects an incomplete list.
+fn sample_capacity(e5: bool, used: usize) -> usize {
+    let limit: usize = if e5 { 65_536 } else { 240 };
+    limit.saturating_sub(used)
+}
+
+#[test]
+fn e5_g6_keeps_detail_past_the_e4_limit_and_bounds_catastrophic_failures() {
+    assert_eq!(sample_capacity(false, 0), 240);
+    assert_eq!(sample_capacity(false, 240), 0);
+    assert_eq!(sample_capacity(true, 240), 65_296);
+    assert_eq!(sample_capacity(true, 65_535), 1);
+    assert_eq!(sample_capacity(true, usize::MAX), 0);
+}
+
 /// Measures a route from its first sample, including the arrival on full runs.
 pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json, Failure> {
+    with_settings(name, check, frames, None)
+}
+pub(super) fn with_settings(
+    name: RouteName,
+    check: bool,
+    frames: Option<u32>,
+    settings: Option<super::Settings>,
+) -> Result<Json, Failure> {
     if frames == Some(0) {
         return Err(failure("frame count must be positive"));
     }
-    let mut s = Session::open(if check {
-        StreamMode::DETERMINISTIC
-    } else {
-        StreamMode::Realtime
-    })?;
+    let mut s = Session::open_render(
+        if check {
+            StreamMode::DETERMINISTIC
+        } else {
+            StreamMode::Realtime
+        },
+        None,
+        false,
+        settings,
+    )?;
     let route = s.scene.route(name)?;
+    if settings.is_some() && name == RouteName::Zoom {
+        s.scene.prepare_catalogue(&s.gpu, super::SIZE)?;
+    }
     // Sample the same level-zero terrain columns as the runtime, outside the timed frame.
     let terrain = s.reference_world()?;
     let full = (route.duration_s() * 60.0).ceil() as u32 + 1;
@@ -98,8 +130,7 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             cracks += found.cracks as u64;
             apertures += found.apertures as u64;
             cracks_shown += found.in_shown_data as u64;
-            // At most 240 samples in the report.
-            let room = 240usize.saturating_sub(crack_samples.len());
+            let room = sample_capacity(settings.is_some(), crack_samples.len());
             crack_samples.extend(
                 found
                     .samples
@@ -169,7 +200,12 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
                 }
             }
             run.drawn_levels.push(levels);
-            run.memory.push(s.renderer.memory());
+            let usage = if settings.is_some() {
+                s.measured_memory()
+            } else {
+                s.renderer.memory()
+            };
+            run.memory.push(usage);
         }
         universe.record(stats, &r, i as usize, &sample.view);
         universe.record_far_terrain(i as usize, s.renderer.far_terrain_reach());
@@ -215,16 +251,28 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             .with("stream_invariant_failures", run.stats.invariant_failures)
             .with("walk_mismatches", run.stats.walk_mismatches)
     });
-    let header = report::header(&s, name, check);
+    let mut header = report::header(&s, name, check);
+    if settings.is_some() {
+        let (bytes, pipelines) = s.scene.catalogue_resources();
+        header = header
+            .with("e5_pipeline_count", s.live_pipelines()?)
+            .with("e5_catalogue_pipelines", pipelines)
+            .with("e5_catalogue_bytes", bytes)
+            .with(
+                "e5_peak_targets_bytes",
+                run.memory
+                    .iter()
+                    .map(|m| m.targets + m.history)
+                    .max()
+                    .unwrap_or_default(),
+            )
+            .with("e5_clipmap_bytes", s.renderer.clipmap_bytes());
+    }
     run.generation = super::generation::sample(&s, &terrain)?;
     let startup = s.scene.stats().startup_ms;
     let settles = s.settles;
     drop(s);
-    let lighting = if check {
-        Json::Null
-    } else {
-        super::lighting::replay(name, count)?
-    };
+    let lighting = super::lighting::for_bench(name, count, check, settings)?;
     // Additive: a GPU clock trace maps to the route frames through these stamps.
     let submitted = submitted
         .into_iter()
@@ -248,7 +296,7 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
         .with(
             "universe",
             universe
-                .json(&run, startup, lighting)
+                .json_with_settings(&run, startup, lighting, settings)
                 .with("frame_submit_unix_ms", submitted),
         ))
 }

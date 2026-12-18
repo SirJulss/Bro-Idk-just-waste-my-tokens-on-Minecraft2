@@ -166,6 +166,10 @@ fn sunlight(ray: vec3f, pixel: vec2f, t: f32) -> vec4f {
     }
     // The glare share of a small resolved sun is drawn by its splat (`splat.wgsl`).
     radiance *= 1. - sky.solar.sampling.w;
+    if sky.solar.texture.y > 0. && coverage < 1. && t > 0. {
+        let loop_light = solar_prominences(ray) * ((1. - coverage) * t * sky.solar.params.z);
+        return vec4f(sky.solar.flux_width.rgb * sky.viewport.w * (vec3f(radiance) + loop_light) * extinction(ray), coverage);
+    }
     return vec4f(sky.solar.flux_width.rgb * (sky.viewport.w * radiance) * extinction(ray), coverage);
 }
 

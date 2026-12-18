@@ -3,17 +3,22 @@
 mod albedo;
 mod camera;
 mod clock;
+pub(crate) mod clouds;
+mod exposure;
 mod faint;
+pub mod fixtures;
 mod flight;
 #[cfg(test)]
 mod forecast;
 mod frame;
 mod generators;
 mod glue;
+pub mod governor;
 mod hud;
 mod light;
 pub mod map;
 mod maps;
+mod menu;
 pub mod options;
 #[cfg(test)]
 mod previews;
@@ -21,6 +26,7 @@ mod represent;
 pub mod route;
 mod run;
 pub mod showcase;
+mod sky;
 mod sky_data;
 pub mod telescope;
 #[cfg(test)]
@@ -96,6 +102,8 @@ pub struct UniverseStats {
     pub stars_drawn: u32,
     pub points_drawn: u32,
     pub cpu_us: [f64; 4],
+    /// E5-only preparation, exclusive of the four E4 buckets and render encoding.
+    pub e5_cpu_us: f64,
     /// The report statistics inside `cpu_us[1]` (views), on their own (§8.4, L37 (7)).
     pub report: ReportCost,
     pub startup_ms: f64,
@@ -143,6 +151,37 @@ fn slot(index: usize, id: BodyId, env: Option<BodyId>) -> usize {
     if env == Some(id) { 0 } else { index + 1 }
 }
 pub mod measure;
+
+/// Keep the opt-in at the command boundary. No player file is opened by a measurement.
+pub fn run_e5(args: &options::E5Args, out: &mut dyn Write) -> Result<(), Failure> {
+    use options::E5Command;
+    if let E5Command::Run {
+        route,
+        warp,
+        start_tick,
+        view,
+    } = &args.command
+    {
+        let route = route.map(options::E5Route::runtime);
+        return run::window_e5(route, *warp, *start_tick, *view, &args.settings, out);
+    }
+    measure::run_e5(&args.command, measurement_settings(&args.settings)?, out)
+}
+
+pub(crate) fn measurement_settings(
+    choice: &options::E5Settings,
+) -> Result<crate::settings::Settings, Failure> {
+    use crate::settings::Settings;
+    use options::E5Settings;
+    let settings = match choice {
+        E5Settings::Default => Settings::measurement(None, None),
+        E5Settings::Tier(tier) => Settings::measurement(Some(*tier), None),
+        E5Settings::File(path) => Settings::measurement(None, Some(path)),
+    }
+    .map_err(failure)?;
+    Ok(settings)
+}
+
 pub fn run_command(args: &options::UniverseArgs, out: &mut dyn Write) -> Result<(), Failure> {
     match args {
         options::UniverseArgs::Run {

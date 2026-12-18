@@ -20,7 +20,7 @@ impl Transfer {
     pub fn find(s: &SystemDef, h: BodyId, m: BodyId, landing: DVec3) -> Result<Self, Failure> {
         let moon = s
             .orbit(m)
-            .ok_or_else(|| Failure::new("Kiesel needs an orbit"))?;
+            .ok_or_else(|| Failure::new("Pebble needs an orbit"))?;
         let table = SoiTable::new(s);
         let mu = table.entry(h).mu;
         let start = moon.state(0.0);

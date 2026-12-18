@@ -37,6 +37,14 @@ pub(super) fn star_vertex(s: &cp_universe::SkyStar) -> StarVertex {
     }
 }
 impl Extras {
+    /// Logical GPU bytes in static sky textures, catalogue, frame and overlay
+    /// buffers, and map bins. The three subtotals are disjoint.
+    #[must_use]
+    pub fn resident_bytes(&self) -> (u64, u64, u64) {
+        let (textures, buffers, bins) = self.sky.resident_bytes();
+        (textures, buffers + self.map.resident_bytes(), bins)
+    }
+
     pub fn load(g: &GpuContext, e: &Engine, format: wgpu::TextureFormat) -> Result<Self, Failure> {
         let star_worker = std::thread::spawn(|| {
             StarCatalogue::new(cp_universe::HOME_SYSTEM_SEED).observed_sky(

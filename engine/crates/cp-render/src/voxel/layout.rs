@@ -856,7 +856,8 @@ pub struct GpuFrame {
     pub sky_zenith: [f32; 4],
     /// rgb: sky colour at the horizon (also the fog colour). w: vertical jitter in NDC.
     pub sky_horizon: [f32; 4],
-    /// rgb: colour of the ground hemisphere for ambient light.
+    /// rgb: colour of the ground hemisphere for ambient light. w: 1 for
+    /// the conservative coarse water surface in E5, zero in E4 and E3.
     pub ground: [f32; 4],
     /// xyz: the local up direction (away from gravity); w: 1 when path A culls in two phases
     /// against the Hi-Z pyramid this frame, 0 otherwise.

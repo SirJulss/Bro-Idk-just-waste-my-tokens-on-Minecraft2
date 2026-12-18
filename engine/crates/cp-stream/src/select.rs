@@ -184,6 +184,27 @@ impl<M: Clone + Send + 'static> Core<M> {
         self.grids[usize::from(self.tree.node(n).grid)].odo
     }
 
+    /// A newly learned opaque class can close another chunk's six-face
+    /// shell (§7.3) without moving the eye. Both a build and a first cache
+    /// hit must invalidate that decision using the affected grid's clock.
+    pub(crate) fn class_due(&mut self, n: u32) {
+        self.make_due(n);
+        let node = self.tree.node(n);
+        if !node.is_opaque() {
+            return;
+        }
+        let (g, key) = (usize::from(node.grid), node.key);
+        for face in Face::ALL {
+            let near = LodKey::new(key.level, key.pos + face.normal());
+            if let Some(m) = self.find(g, near) {
+                let other = self.tree.node(m);
+                if other.is_opaque() && !other.opaque_shell {
+                    self.make_due(m);
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // Metric context
     // ---------------------------------------------------------------------------------------

@@ -27,7 +27,11 @@ impl Pipelines {
             let texture = |binding, sample_type, view_dimension| {
                 entry(
                     binding,
-                    ShaderStages::FRAGMENT,
+                    if binding == 1 {
+                        ShaderStages::FRAGMENT | ShaderStages::COMPUTE
+                    } else {
+                        ShaderStages::FRAGMENT
+                    },
                     BindingType::Texture {
                         sample_type,
                         view_dimension,
@@ -41,7 +45,7 @@ impl Pipelines {
                 entries: &[
                     entry(
                         0,
-                        ShaderStages::VERTEX_FRAGMENT,
+                        ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
                         BindingType::Buffer {
                             ty: BufferBindingType::Uniform,
                             has_dynamic_offset: false,

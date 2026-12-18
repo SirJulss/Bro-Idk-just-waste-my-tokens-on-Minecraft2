@@ -51,6 +51,7 @@ struct Frame {
     sun_color: vec4<f32>,
     sky_zenith: vec4<f32>,
     sky_horizon: vec4<f32>,
+    // rgb: ambient ground. w: enable the L29 conservative water surface.
     ground: vec4<f32>,
     // xyz: the local up direction; w: 1 when path A culls in two phases against the Hi-Z
     // pyramid this frame.

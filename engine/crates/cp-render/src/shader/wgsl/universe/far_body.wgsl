@@ -3,7 +3,7 @@
 // the face radiance times the exact area of the face inside that pixel, so the sum
 // over the footprint is the face's flux at every size and sub-pixel position.
 
-#include "voxel/lighting.wgsl"
+#include "voxel/lighting_e5.wgsl"
 struct FaceVertex {
     @builtin(position) position: vec4<f32>,
     // Corners in output pixels, in perimeter order.
@@ -111,6 +111,17 @@ fn camera_cloud(pixel: vec2f) -> vec4f {
     return clouds(normalize(unproject(pixel_ndc(pixel), 1.)), 0.);
 }
 
+fn e5_camera_cloud(pixel: vec2f, enabled: bool, scatter: vec3f) -> vec4f {
+    if !enabled { return vec4f(0.); }
+    return e5_clouds(frame, normalize(unproject(pixel_ndc(pixel), 1.)), 0., scatter);
+}
+
+fn face_cloud_t(pixel: vec2f, e5: bool, enabled: bool) -> f32 {
+    // The alpha-only path is independent of the colour of the air column.
+    if e5 { return 1. - e5_camera_cloud(pixel,enabled,vec3f(0.)).a; }
+    return 1. - camera_cloud(pixel).a;
+}
+
 // A relief sample on the same body can be nearer than the reference cube.
 // The material belongs to the native depth only, never to a different hull.
 fn own_receiver(in: FaceVertex, pixel: vec2i, scene: f32) -> bool {
@@ -194,12 +205,21 @@ fn hull_area(ab: vec4f, cd: vec4f, ef: vec4f, origin: vec2f) -> f32 {
 }
 @fragment
 fn far_face_fragment(in: FaceVertex) -> @location(0) vec4<f32> {
+    return face_light(in, false, false);
+}
+
+@fragment
+fn far_face_fragment_e5(in: FaceVertex) -> @location(0) vec4<f32> {
+    return face_light(in, true, light_frame.features.y != 0u);
+}
+
+fn face_light(in: FaceVertex, e5: bool, enabled: bool) -> vec4f {
     if in.body.y == 1. {
         let at = vec2i(in.position.xy);
         let scene = textureLoad(depth_texture,at,0);
         if scene > 0. && !own_receiver(in, at, scene) { discard; }
         let transmit = clamp(textureLoad(resolved,at,0).a,0.,1.);
-        let missing = max(0.,1.-camera_cloud(in.position.xy).a-transmit);
+        let missing = max(0.,face_cloud_t(in.position.xy,e5,enabled)-transmit);
         let flux = in.radiance_depth.rgb;
         let weight = point_profile(in.position.xy, in.body.zw, flux) * missing;
         if weight <= 0. { discard; }
@@ -211,7 +231,7 @@ fn far_face_fragment(in: FaceVertex) -> @location(0) vec4<f32> {
     }
     let pixel = vec2<i32>(in.position.xy);
     let scene = textureLoad(depth_texture, pixel, 0);
-    let cloud_t = 1. - camera_cloud(in.position.xy).a;
+    let cloud_t = face_cloud_t(in.position.xy,e5,enabled);
     var visibility = cloud_t;
     if scene > 0. && in.radiance_depth.w > scene {
         visibility = 1.;
@@ -224,6 +244,13 @@ fn far_face_fragment(in: FaceVertex) -> @location(0) vec4<f32> {
         let origin = floor(in.position.xy);
         let own = owner(pixel, in.position.xy);
         let self_slot = u32(in.body.x);
+        // The instance carries the nominal cube share. Where a farther
+        // terrain disc keeps this rim's relief, reduce the cube by the
+        // same factor as the terrain pass applied to its handover.
+        if e5 && own.depth > 0. && own.slot == self_slot {
+            let share = universe.lights[self_slot].far.x;
+            if share > 0. { visibility *= hand_over(self_slot,origin).share / share; }
+        }
         var skip = self_slot;
         if own.depth > in.radiance_depth.w && own.slot != self_slot {
             let t = clamp(textureLoad(terrain_history,pixel,0).a/max(cloud_t,1e-6),0.,1.);
@@ -358,6 +385,71 @@ fn far_terrain(v: FullscreenVertex) -> SkyReceiver {
         }
     }
     if inside(v.position.xy, footprints.region) {
+        for (var j=0u; j<16u; j++) {
+            if j != skip { color.a *= hull_transmission(j,vec2f(pixel)); }
+        }
+    }
+    return SkyReceiver(color,scene);
+}
+
+// E5's temporal resolve excludes other light slots. A solid neighbour
+// already contains the complete surface radiance, including camera air.
+// Keep that value bounded at a jittered silhouette. Never divide colour
+// by inferred occupancy, which is unstable as a footprint shrinks.
+fn e5_rim_weights(hand: HandOver) -> vec3f {
+    let terrain = 1. - hand.share;
+    let history = terrain * (1. - hand.edge);
+    let fill = terrain * hand.edge * hand.cover;
+    let background = hand.share + terrain * hand.edge * (1. - hand.cover);
+    return vec3f(history, fill, background);
+}
+
+fn e5_far_scatter(xy: vec2f, distant: bool) -> vec3f {
+    var scatter = vec3f(0.);
+    if universe.lights[0].extinction_top.w > 0. {
+        let ray = normalize(unproject(pixel_ndc(xy), 1.));
+        sample_air(xy * frame.viewport.zw, 0., ray, distant);
+        e5_exterior_shell();
+        scatter = receiver.scatter;
+    }
+    return scatter;
+}
+
+@fragment
+fn far_terrain_e5(v: FullscreenVertex) -> SkyReceiver {
+    let xy = v.position.xy;
+    let pixel = vec2i(xy);
+    let history = textureLoad(resolved, pixel, 0);
+    let scene = textureLoad(depth_texture, pixel, 0);
+    if !in_reach(xy) { return SkyReceiver(history, scene); }
+    let own = owner(pixel,xy);
+    var color = history;
+    var skip = 16u;
+    if own.depth > 0. && (universe.lights[own.slot].far.x > 0. || universe.lights[own.slot].rim.x > 0.) {
+        skip = own.slot;
+        let hand = hand_over(own.slot,vec2f(pixel));
+        let weights = e5_rim_weights(hand);
+        if weights.z > 0. || scene == 0. || history.a > 0. {
+            let replace_air = scene > 0. && weights.z > 0.;
+            var scatter = vec3f(0.);
+            if replace_air { scatter = e5_far_scatter(xy, own.slot > 0u); }
+            let cloud = e5_camera_cloud(xy, light_frame.features.y != 0u, scatter);
+            let cloud_t = 1. - cloud.a;
+            let t = saturate(history.a/max(cloud_t,1e-6));
+            var surface = history.rgb;
+            if scene == 0. && weights.y > 0. {
+                surface = textureLoad(resolved, own.at, 0).rgb;
+            }
+            var air_light = history.rgb;
+            if replace_air { air_light = mix(scatter, cloud.rgb, cloud.a); }
+            // The analytic face adds hand.share * hand.cover of the body's
+            // radiance in the sky layer. Alpha gives precisely the remainder
+            // to the background, including overlapping nearer silhouettes.
+            color = vec4f(weights.x * history.rgb + weights.y * surface + weights.z * air_light,
+                          cloud_t * terrain_transmission(hand,t));
+        }
+    }
+    if inside(xy, footprints.region) {
         for (var j=0u; j<16u; j++) {
             if j != skip { color.a *= hull_transmission(j,vec2f(pixel)); }
         }

@@ -15,6 +15,7 @@ use std::{
 
 mod evaluate;
 pub use evaluate::evaluate;
+pub(super) use evaluate::with_conditions;
 type Records = BTreeMap<String, Json>;
 const E3_BASELINE: &str = "d4f65059";
 const ROUTES: [RouteName; 8] = [
@@ -29,6 +30,24 @@ const ROUTES: [RouteName; 8] = [
 ];
 fn engine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Evaluate saved E5 budgets and the paired E4 controls. Never launches a replay.
+///
+/// # Errors
+/// The report cannot be written, or at least one required timing is missing or fails.
+pub fn e5_guarded(out: &mut dyn Write) -> Result<(), Failure> {
+    let root = engine();
+    let report = evaluate::read_e5(&root).map_err(failure)?;
+    let path = root.join("docs/bench/e5/g2.json");
+    write_file(&path, super::encode::report(&report).as_bytes())?;
+    writeln!(out, "{}", path.display()).map_err(failure)?;
+    if report.get("all_pass") != Some(&Json::Bool(true)) {
+        return Err(failure(
+            "G2 or the guarded G6 checks failed or are incomplete. See g2.json",
+        ));
+    }
+    Ok(())
 }
 fn read(path: &Path) -> Result<Json, Failure> {
     let s =

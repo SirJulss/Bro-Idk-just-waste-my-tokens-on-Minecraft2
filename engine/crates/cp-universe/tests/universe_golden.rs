@@ -133,6 +133,34 @@ fn pinned_home_on_one_four_and_nine_workers() {
     .expect("valid home system")
     .remove(0);
     let s = &system;
+    // C-E5 adds optical data only. Retain the exact pre-C-E5 pin as an
+    // independent check of every body, generator and atmospheric profile.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/base/systems/home.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut in_air = false;
+    let mut omitted = 0;
+    let mut pre_optics = String::new();
+    for line in source.lines() {
+        if line.starts_with('[') {
+            in_air = line == "[body.atmosphere]";
+        }
+        let key = line.split_once('=').map(|(key, _)| key.trim());
+        if in_air
+            && matches!(
+                key,
+                Some("rayleigh_per_m" | "mie_per_m" | "mie_g" | "absorption_per_m" | "tint")
+            )
+        {
+            omitted += 1;
+            continue;
+        }
+        pre_optics.push_str(line);
+        pre_optics.push('\n');
+    }
+    assert_eq!(omitted, 6 * 5);
+    let original = SystemDef::from_toml(&pre_optics, &path).expect("valid home system before C-E5");
+    assert_eq!(original.canonical_hash(), 13254411290689743043);
     let table = SoiTable::new(s);
     let soi = &table;
     for n in [1, 4, 9] {
@@ -164,7 +192,8 @@ fn pinned_home_on_one_four_and_nine_workers() {
                 18060070027870220213,
                 13793690577155781222,
                 1510625610354996507,
-                13254411290689743043
+                // C-E5, LICHT §6.1: explicit optical coefficients on the six atmospheres.
+                17109074910114543017
             ],
             "workers {n}"
         );

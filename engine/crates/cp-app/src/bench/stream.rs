@@ -30,12 +30,13 @@ use cp_mesh::{ChunkMesh, Layer, MeshInput, Mesher};
 use cp_render::debug_view::DebugView;
 use cp_render::gpu::GpuContext;
 use cp_render::headless::HeadlessTarget;
-use cp_render::voxel::{DrawMode, FrameInput, FrameStats, VoxelRenderer};
+use cp_render::settings::RenderSettings;
+use cp_render::voxel::{DrawMode, FrameInput, FrameStats, VoxelRenderer, VoxelRendererConfig};
 use cp_render::wgpu;
 use cp_stream::{DiskCacheConfig, FadeCmd, FrameReport, StreamConfig, StreamMode};
 use cp_voxel::{FamilyScratch, PADDED_VOLUME};
 
-use crate::assets::mesh_tables;
+use crate::assets::{Assets, mesh_tables};
 use crate::bench::schema2::{
     self, FrameSample, GenerationSample, GpuFrame, LEVELS, RouteRun, SettleSummary, TIMELINE_STEP_S,
 };
@@ -257,29 +258,52 @@ impl CubeSession {
         landmarks: bool,
         configure: impl FnOnce(&mut StreamConfig),
     ) -> Result<Self, Failure> {
-        Self::open_inner(options, landmarks, configure, false)
+        Self::open_inner(options, landmarks, configure, make_legacy_renderer)
     }
 
     /// The shot entry alone selects the opt-in I14 renderer.
     pub(crate) fn open_shot(options: &SessionOptions, landmarks: bool) -> Result<Self, Failure> {
-        Self::open_inner(options, landmarks, |_| {}, true)
+        Self::open_inner(options, landmarks, |_| {}, crate::stage::make_shot_renderer)
+    }
+
+    /// LICHT G4 needs VoxelRenderer::new regardless of the opt-in I14 shot
+    /// switch. All four sessions use the same fixed measurement settings.
+    pub(crate) fn open_e5(
+        options: &SessionOptions,
+        settings: RenderSettings,
+    ) -> Result<Self, Failure> {
+        Self::open_inner(
+            options,
+            true,
+            |_| {},
+            |gpu, assets, config| {
+                let mut renderer = crate::stage::make_renderer(gpu, assets, config)?;
+                renderer
+                    .configure_e5(gpu, settings, false)
+                    .map_err(|error| {
+                        Failure::new(format!(
+                            "cannot configure the E5 fade probe renderer: {error}"
+                        ))
+                    })?;
+                Ok(renderer)
+            },
+        )
     }
 
     fn open_inner(
         options: &SessionOptions,
         landmarks: bool,
         configure: impl FnOnce(&mut StreamConfig),
-        shot: bool,
+        create: impl FnOnce(
+            &GpuContext,
+            &Assets,
+            &VoxelRendererConfig,
+        ) -> Result<VoxelRenderer, Failure>,
     ) -> Result<Self, Failure> {
         let engine = Engine::new()?;
         let gpu = open_headless()?;
         let mut config = renderer_config(&gpu, SHOT_FORMAT);
         config.temporal_aa = options.temporal_aa;
-        let create = if shot {
-            crate::stage::make_shot_renderer
-        } else {
-            make_legacy_renderer
-        };
         let mut renderer = create(&gpu, &engine.assets, &config)?;
         if let Some(mode) = options.path {
             renderer

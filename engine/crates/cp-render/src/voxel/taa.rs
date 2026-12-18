@@ -16,6 +16,9 @@ use crate::error::RenderError;
 use crate::gpu::GpuContext;
 use crate::scope::capture;
 
+#[cfg(test)]
+mod e5;
+
 /// Format of the history (contract §7: "HDR scene colour and TAA history `Rgba16Float`").
 pub const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 

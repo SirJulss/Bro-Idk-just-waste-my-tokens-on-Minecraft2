@@ -299,6 +299,47 @@ fn walls_only_neighbours_are_built_with_the_group() {
         "the group waited {} frames (I11: at most 2; its builds take 0)",
         stats.group_frames_max
     );
+
+    // Close the hole again. The old neighbour remains visible until the
+    // atomic edit makes its last wall unnecessary. The same flush must
+    // remove it even though the receipt never dirtied its own mesh.
+    let active = |h: &Harness| {
+        h.sink
+            .items
+            .values()
+            .find(|item| item.key.lod == coarser)
+            .map(|item| item.display)
+    };
+    let original = active(&h).expect("the dig needs the coarser neighbour");
+    assert!(!original.walls.is_empty());
+    let close = h.edit(GRID, &edits(cell, IVec3::splat(2), STONE));
+    assert!(close.class_changes.iter().any(|c| c.key == leaf.key));
+    assert!(!close.dirty.contains(&coarser));
+    let start = h.sink.log.len();
+    let (capacity, refusals) = (h.sink.max_items, h.sink.refusals);
+    h.sink.max_items = 0;
+    h.step();
+    assert!(h.sink.refusals > refusals);
+    assert_eq!(
+        active(&h),
+        Some(original),
+        "refusal must keep the original mask"
+    );
+    h.sink.max_items = capacity;
+    for _ in 0..3 {
+        h.step();
+    }
+    let closing: Vec<_> = h.sink.log[start..]
+        .iter()
+        .filter(|op| matches!(op, Op::Group { .. }))
+        .collect();
+    assert_eq!(closing.len(), 1);
+    let Op::Group { removes, .. } = closing[0] else {
+        unreachable!()
+    };
+    assert!(removes.iter().any(|k| k.lod == coarser));
+    assert!(!h.sink.items.values().any(|i| i.key.lod == coarser));
+    assert_eq!(h.streamer.stats().removed_while_drawn, 0);
 }
 
 #[test]

@@ -3,6 +3,15 @@ use crate::cli::{Subcommand, UsageError};
 use cp_core::time::Tick;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
+mod e5;
+pub use e5::{
+    E5Args, E5Command, E5Instrument, E5Interface, E5Probe, E5Route, E5Settings, E5Shot,
+    E5ShotSource, ParsedUniverse,
+};
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteName {
     Kiesel,
@@ -13,6 +22,9 @@ pub enum RouteName {
     Night,
     Eclipse,
     Observer,
+    /// E5-only playback names. The E4 entry point rejects both.
+    Forest,
+    Orbit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitialView {
@@ -67,20 +79,7 @@ fn err(message: impl Into<String>) -> UsageError {
         message: message.into(),
     }
 }
-fn route(s: &str) -> Result<RouteName, UsageError> {
-    use RouteName::*;
-    match s {
-        "kiesel" => Ok(Kiesel),
-        "thalassa" => Ok(Thalassa),
-        "transfer" => Ok(Transfer),
-        "telescope" => Ok(Telescope),
-        "zoom" => Ok(Zoom),
-        "night" => Ok(Night),
-        "eclipse" => Ok(Eclipse),
-        "observer" => Ok(Observer),
-        _ => Err(err(format!("unknown universe route {s}"))),
-    }
-}
+
 fn tour(mut args: impl Iterator<Item = OsString>) -> Result<UniverseArgs, UsageError> {
     let mut keys = None;
     let mut dir = None;
@@ -136,53 +135,180 @@ fn tour(mut args: impl Iterator<Item = OsString>) -> Result<UniverseArgs, UsageE
     Ok(UniverseArgs::Tour { bodies, out })
 }
 
-/// An empty subcommand opens the interactive viewer.
+/// The E4 entry point. Callers must opt in to handling the settings before
+/// accepting E5 commands, even when the camera also exists in E4.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, UsageError> {
+    match parse_with_settings(args)? {
+        ParsedUniverse::E4(args) => Ok(args),
+        ParsedUniverse::E5(_) => Err(err("--e5 requires a settings-aware caller")),
+    }
+}
+
+type Flags = BTreeMap<String, OsString>;
+
+// Keep paths as OS strings. Only a shot may take a name directly after --e5.
+fn read_flags(args: impl Iterator<Item = OsString>, shot: bool) -> Result<Flags, UsageError> {
+    let mut args = args.peekable();
+    let mut flags = Flags::new();
+    while let Some(arg) = args.next() {
+        let token = arg.to_str().ok_or_else(|| err("invalid flag"))?;
+        let (flag, inline) = token
+            .split_once('=')
+            .map_or((token, None), |(f, v)| (f, Some(OsString::from(v))));
+        if flags.contains_key(flag) {
+            return Err(err(format!("duplicate {flag}")));
+        }
+        let value = match flag {
+            "--e5" if shot => {
+                inline.or_else(|| args.next_if(|s| !s.as_encoded_bytes().starts_with(b"-")))
+            }
+            "--e5" | "--check" | "--acceptance" | "--guarded" if inline.is_some() => {
+                return Err(err(format!("{flag} takes no value")));
+            }
+            "--e5" | "--check" | "--acceptance" | "--guarded" => None,
+            "--out" | "--time" | "--frames" | "--route" | "--camera" | "--start-tick"
+            | "--warp" | "--view" | "--tier" | "--settings" => Some(
+                inline
+                    .or_else(|| args.next())
+                    .ok_or_else(|| err(format!("missing value for {flag}")))?,
+            ),
+            _ => return Err(err(format!("unknown flag {flag}"))),
+        };
+        // E4 accepts a single leading dash in paths. Never swallow a flag
+        // (including the short help flag) as the preceding option's value.
+        if value.as_ref().is_some_and(|s| {
+            let bytes = s.as_encoded_bytes();
+            s.to_string_lossy().trim().is_empty()
+                || bytes == b"-h"
+                || bytes.starts_with(b"--")
+                || (!matches!(flag, "--out" | "--settings") && bytes.starts_with(b"-"))
+        }) {
+            return Err(err(format!("missing value for {flag}")));
+        }
+        flags.insert(flag.to_owned(), value.unwrap_or_default());
+    }
+    Ok(flags)
+}
+
+fn string(s: OsString) -> Result<String, UsageError> {
+    s.into_string().map_err(|_| err("invalid UTF-8 argument"))
+}
+
+fn settings(flags: &mut Flags) -> Result<E5Settings, UsageError> {
+    match (flags.remove("--tier"), flags.remove("--settings")) {
+        (Some(_), Some(_)) => Err(err("--tier and --settings exclude each other")),
+        (None, None) => Ok(E5Settings::Default),
+        _ if !flags.contains_key("--e5") => Err(err("--tier and --settings require --e5")),
+        (Some(tier), None) => {
+            let name = string(tier)?;
+            let tier = name
+                .parse()
+                .map_err(|why| err(format!("unknown E5 tier {name} ({why})")))?;
+            Ok(E5Settings::Tier(tier))
+        }
+        (None, Some(path)) => Ok(E5Settings::File(path.into())),
+    }
+}
+
+fn probe(name: Option<OsString>) -> Result<E5Probe, UsageError> {
+    let existing = match name.as_deref().and_then(|s| s.to_str()) {
+        Some("positions") => ProbeName::Positions,
+        Some("phases") => ProbeName::Phases,
+        Some("eclipse") => ProbeName::Eclipse,
+        Some("handover") => ProbeName::Handover,
+        Some("shimmer") => ProbeName::Shimmer,
+        Some("switch") => ProbeName::Switch,
+        Some("holes") => ProbeName::Holes,
+        Some("shadows") => return Ok(E5Probe::Shadows),
+        Some(name) => {
+            return E5Instrument::from_id(name)
+                .map(E5Probe::Inspection)
+                .ok_or_else(|| err("unknown universe probe"));
+        }
+        None => return Err(err("unknown universe probe")),
+    };
+    Ok(E5Probe::Existing(existing))
+}
+
+fn shot_source(
+    flags: &mut Flags,
+    e5: Option<&OsString>,
+    route: Option<E5Route>,
+) -> Result<E5ShotSource, UsageError> {
+    let named = e5.filter(|s| !s.is_empty());
+    match (named, route, flags.remove("--camera")) {
+        (Some(shot), None, None) => {
+            let id = shot.to_str().ok_or_else(|| err("invalid E5 shot name"))?;
+            if let Some(screen) = E5Interface::from_id(id) {
+                return Ok(E5ShotSource::Interface(screen));
+            }
+            Ok(E5ShotSource::Named(E5Shot::parse(id)?))
+        }
+        (None, Some(route), None) => {
+            let time_s = flags
+                .remove("--time")
+                .ok_or_else(|| err("missing --time"))?
+                .to_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .ok_or_else(|| err("invalid shot time"))?;
+            Ok(E5ShotSource::Route { route, time_s })
+        }
+        (None, None, Some(camera)) => camera
+            .to_str()
+            .and_then(|s| s.parse().ok())
+            .filter(|&i| i < super::SHOWCASE.len())
+            .map(E5ShotSource::Camera)
+            .ok_or_else(|| err(format!("expected camera 0..{}", super::SHOWCASE.len() - 1))),
+        _ => Err(err(
+            "shot needs exactly one of --camera, --route or --e5 <name>",
+        )),
+    }
+}
+
+/// Parse a universe invocation without reading settings files or environment
+/// variables. An empty subcommand opens the original interactive viewer.
+pub fn parse_with_settings(
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<ParsedUniverse, UsageError> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_else(|| "run".into());
     let command = command.to_str().ok_or_else(|| err("invalid command"))?;
     if command == "tour" {
-        return tour(args);
+        return tour(args).map(ParsedUniverse::E4);
     }
-    if command == "probe" {
-        let probe = match args.next().as_deref().and_then(|s| s.to_str()) {
-            Some("positions") => ProbeName::Positions,
-            Some("phases") => ProbeName::Phases,
-            Some("eclipse") => ProbeName::Eclipse,
-            Some("handover") => ProbeName::Handover,
-            Some("shimmer") => ProbeName::Shimmer,
-            Some("switch") => ProbeName::Switch,
-            Some("holes") => ProbeName::Holes,
-            _ => return Err(err("unknown universe probe")),
-        };
-        if args.next().is_some() {
-            return Err(err("extra probe arguments"));
+    let probe_name = if command == "probe" {
+        args.next()
+    } else {
+        None
+    };
+    let mut flags = read_flags(args, command == "shot")?;
+    let settings = settings(&mut flags)?;
+    let e5 = flags.remove("--e5");
+    if command == "bench" && flags.remove("--guarded").is_some() {
+        if e5.is_none() || !flags.is_empty() || settings != E5Settings::Default {
+            return Err(err("use bench --e5 --guarded on its own"));
         }
-        return Ok(UniverseArgs::Probe(probe));
+        return Ok(ParsedUniverse::E5(E5Args {
+            command: E5Command::Acceptance,
+            settings,
+        }));
     }
-    let mut flags = BTreeMap::new();
-    while let Some(flag) = args.next() {
-        let flag = flag.into_string().map_err(|_| err("invalid flag"))?;
-        let value = match flag.as_str() {
-            "--check" | "--acceptance" => OsString::new(),
-            "--out" | "--time" | "--frames" | "--route" | "--camera" | "--start-tick"
-            | "--warp" | "--view" => args
-                .next()
-                .ok_or_else(|| err(format!("missing value for {flag}")))?,
-            _ => return Err(err(format!("unknown flag {flag}"))),
-        };
-        if flags.insert(flag.clone(), value).is_some() {
-            return Err(err(format!("duplicate {flag}")));
+    if command == "bench" && flags.remove("--acceptance").is_some() {
+        if e5.is_some() || !flags.is_empty() {
+            return Err(err("use bench --acceptance on its own"));
         }
+        return Ok(ParsedUniverse::E4(UniverseArgs::Acceptance));
     }
-    let string = |s: OsString| s.into_string().map_err(|_| err("invalid UTF-8 argument"));
     let name = flags
         .remove("--route")
         .map(string)
         .transpose()?
-        .map(|s| route(&s))
+        .map(|s| E5Route::parse(&s))
         .transpose()?;
     let result = match command {
+        "probe" if name.is_none() => E5Command::Probe(probe(probe_name)?),
+        "probe" => return Err(err("unexpected --route for probe")),
         "run" => {
             let warp = flags
                 .remove("--warp")
@@ -207,15 +333,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, U
                     .map_or(Ok(0), |s| s.parse())
                     .map_err(|_| err("invalid starting tick"))?,
             );
-            UniverseArgs::Run {
+            E5Command::Run {
                 route: name,
                 warp,
                 start_tick,
                 view,
             }
-        }
-        "bench" if flags.remove("--acceptance").is_some() && name.is_none() => {
-            UniverseArgs::Acceptance
         }
         "bench" => {
             let frames = flags
@@ -228,7 +351,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, U
             if frames == Some(0) {
                 return Err(err("frame count must be positive"));
             }
-            UniverseArgs::Bench {
+            E5Command::Bench {
                 out: flags
                     .remove("--out")
                     .ok_or_else(|| err("missing --out"))?
@@ -238,39 +361,36 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, U
                 route: name.ok_or_else(|| err("missing --route"))?,
             }
         }
-        "shot" => {
-            let source = if let Some(route) = name {
-                let time_s = flags
-                    .remove("--time")
-                    .ok_or_else(|| err("missing --time"))?
-                    .to_str()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .filter(|t| t.is_finite() && *t >= 0.0)
-                    .ok_or_else(|| err("invalid shot time"))?;
-                ShotSource::Route { route, time_s }
-            } else {
-                ShotSource::Camera(
-                    flags
-                        .remove("--camera")
-                        .and_then(|s| s.to_str()?.parse().ok())
-                        .filter(|&i| i < super::SHOWCASE.len())
-                        .ok_or_else(|| {
-                            err(format!("expected camera 0..{}", super::SHOWCASE.len() - 1))
-                        })?,
-                )
-            };
-            UniverseArgs::Shot {
-                source,
-                out: flags
-                    .remove("--out")
-                    .ok_or_else(|| err("missing --out"))?
-                    .into(),
-            }
-        }
+        "shot" => E5Command::Shot {
+            source: shot_source(&mut flags, e5.as_ref(), name)?,
+            out: flags
+                .remove("--out")
+                .ok_or_else(|| err("missing --out"))?
+                .into(),
+        },
         _ => return Err(err(format!("unknown universe command {command}"))),
     };
     if let Some(flag) = flags.keys().next() {
         return Err(err(format!("unexpected {flag}")));
     }
-    Ok(result)
+    // Keep diagnostic captures entirely independent of player files, even
+    // when an explicit path would otherwise be legal for a measurement.
+    if matches!(
+        result,
+        E5Command::Shot {
+            source: E5ShotSource::Interface(_),
+            ..
+        }
+    ) && matches!(settings, E5Settings::File(_))
+    {
+        return Err(err("UI diagnostics use --tier and do not read --settings"));
+    }
+    if e5.is_some() {
+        Ok(ParsedUniverse::E5(E5Args {
+            command: result,
+            settings,
+        }))
+    } else {
+        result.into_e4().map(ParsedUniverse::E4)
+    }
 }

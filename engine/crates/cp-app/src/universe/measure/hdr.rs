@@ -141,7 +141,8 @@ impl Photometer {
         if without_rim && let Some(id) = body {
             controls.push(light::BodyControl::NoRim(id));
         }
-        let light = light::calculate_controlled(
+        let layers = s.scene.layers.as_ref();
+        let mut light = light::calculate_controlled(
             &self.world,
             light::LightInput {
                 frames: &f,
@@ -156,7 +157,21 @@ impl Photometer {
                 perception: false,
             },
             &controls,
+            layers,
         );
+        if let Some(layers) = layers {
+            layers.prepare(
+                &mut light,
+                &self.world,
+                frame.environment,
+                &pose.view,
+                &mut s.renderer,
+            )?;
+            s.renderer.set_space(light.space, light.clouds);
+        }
+        // Like a fixed-P scene, the physical photometer excludes the visual
+        // stellar surface and solar filter, even with High lighting enabled.
+        self.sky.set_e5_sun(false, false);
         light.apply_diffuse(&mut self.sky);
         self.sky.set_frame(&light.sky);
         s.renderer.set_pre_exposure(light.sky.exposure);
@@ -179,6 +194,26 @@ impl Photometer {
             )
             .map_err(failure)?;
         self.readback.submitted(s)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn u16_panorama_replays_only_the_submitted_sky() {
+    let source = include_str!("hdr.rs");
+    let (_, body) = source.rsplit_once("fn panorama_field(").unwrap();
+    let (body, _) = body.split_once("\n    }").unwrap();
+    assert!(body.contains(".universe_radiance()"));
+    assert!(body.contains(".displayed_sky()"));
+    assert!(body.contains(".record_panorama("));
+    for update in [
+        "s.frame(",
+        ".prepare(",
+        "calculate_e5(",
+        "set_pre_exposure(",
+        "set_frame(",
+    ] {
+        assert!(!body.contains(update), "panorama replay invokes {update}");
     }
 }
 
@@ -254,6 +289,41 @@ impl LinearReadback {
         self.isolated_field(s, meter, pose, frame, sky, None)
     }
 
+    /// U16 diagnostic only. Replay the displayed panorama without any splats
+    /// on the isolated sky target. The returned second channel retains the
+    /// original atmospheric extinction and resolved T in lighting units.
+    pub(super) fn panorama_field(
+        &self,
+        s: &Session,
+        meter: &Photometer,
+    ) -> Result<Vec<[f64; 2]>, Failure> {
+        let (resolved, _, depth, gain) = s
+            .renderer
+            .universe_radiance()
+            .ok_or_else(|| failure("missing submitted sky inputs"))?;
+        let sky = s.scene.displayed_sky();
+        let pixels = self.pack(
+            s,
+            resolved,
+            &meter.sky_target,
+            gain.into(),
+            self.centred,
+            |enc| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("U16 held panorama"),
+                    color_attachments: &[Some(clear(&meter.sky_target))],
+                    ..Default::default()
+                });
+                sky.record_panorama(&mut pass, resolved, depth)
+                    .map_err(failure)
+            },
+        )?;
+        if pixels.len() != SIZE.0 as usize * SIZE.1 as usize {
+            return Err(failure("incomplete U16 panorama readback"));
+        }
+        Ok(pixels)
+    }
+
     /// [`Self::star_field`] for one planetary point: `body`'s own point as the light frame draws
     /// it, with a probe's isolation of `body` (so no other body's point), its depth, extinction
     /// and the resolved T, over the stars `sky` carries (none for U16's points). U16 takes a
@@ -288,7 +358,8 @@ impl LinearReadback {
             .universe_radiance()
             .ok_or_else(|| failure("missing frame layers"))?;
         let f = meter.world.sys.frames_at(pose.time);
-        let mut light = light::calculate(
+        let layers = s.scene.layers.as_ref();
+        let mut light = light::calculate_e5(
             &meter.world,
             light::LightInput {
                 frames: &f,
@@ -303,7 +374,12 @@ impl LinearReadback {
                 // The isolated field replays the live frame's sky.
                 perception: true,
             },
+            layers.map(|v| &v.haze),
+            &mut 0.,
         );
+        // Only the sky is redrawn. Sample the already submitted scene and
+        // receiver depth without changing the renderer's lighting state.
+        sky.set_e5_sun(layers.is_some(), false);
         if point.is_none() {
             light.sky.points.clear();
         }
@@ -335,11 +411,26 @@ impl LinearReadback {
                     ..Default::default()
                 });
                 sky.record_sky(&mut pass, &ctx);
+                Ok(())
             },
         )
     }
 
-    /// Read precisely the moving frame the user saw, including its accumulated history.
+    /// U16's faint/clipped tracks use the actual pair fed into AgX. E5's soft
+    /// pass filters the scene after TAA and far terrain, before the sky is added.
+    pub fn composite(&self, s: &Session) -> Result<Vec<[f64; 2]>, Failure> {
+        let (_, sky, _, gain) = s
+            .renderer
+            .universe_radiance()
+            .ok_or_else(|| failure("no rendered universe radiance"))?;
+        let source = s
+            .renderer
+            .universe_composite_scene()
+            .ok_or_else(|| failure("no rendered universe composite"))?;
+        self.pack(s, source, sky, gain.into(), self.centred, |_| Ok(()))
+    }
+
+    /// Physical HDR of the moving frame, including its accumulated history.
     pub fn submitted(&self, s: &Session) -> Result<Vec<[f64; 2]>, Failure> {
         self.submitted_at(s, self.centred)
     }
@@ -351,7 +442,7 @@ impl LinearReadback {
             .renderer
             .universe_radiance()
             .ok_or_else(|| failure("no rendered universe radiance"))?;
-        self.pack(s, resolved, sky, gain.into(), origin, |_| {})
+        self.pack(s, resolved, sky, gain.into(), origin, |_| Ok(()))
     }
 
     fn pack(
@@ -361,7 +452,7 @@ impl LinearReadback {
         sky: &wgpu::TextureView,
         exposure: f64,
         origin: [u32; 2],
-        prepare: impl FnOnce(&mut wgpu::CommandEncoder),
+        prepare: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<(), Failure>,
     ) -> Result<Vec<[f64; 2]>, Failure> {
         if origin[0] + self.size[0] > SIZE.0 || origin[1] + self.size[1] > SIZE.1 {
             return Err(failure("read-back window outside the frame"));
@@ -389,7 +480,7 @@ impl LinearReadback {
                 ],
             });
             let mut enc = d.create_command_encoder(&Default::default());
-            prepare(&mut enc);
+            prepare(&mut enc)?;
             {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     color_attachments: &[Some(clear(self.output.view()))],
@@ -401,8 +492,9 @@ impl LinearReadback {
             }
             self.output.encode_readback(&mut enc);
             s.gpu.queue.submit([enc.finish()]);
+            Ok::<_, Failure>(())
         })
-        .map_err(failure)?;
+        .map_err(failure)??;
         let pixels = self.output.read_pixels(&s.gpu).map_err(failure)?;
         Ok(pixels
             .pixels
@@ -450,6 +542,7 @@ fn rim_control_and_moved_window() {
                 perception: false,
             },
             controls,
+            None,
         )
         .data
     };
@@ -475,6 +568,8 @@ fn rim_control_and_moved_window() {
     let readback = LinearReadback::new(&s, 64, 48).unwrap();
     let [x0, y0] = readback.centred();
     let centred = readback.submitted(&s).unwrap();
+    // Without E5 post-processing the scene before AgX is the physical scene.
+    assert_eq!(readback.composite(&s).unwrap(), centred);
     let moved = readback.submitted_at(&s, [x0 + 5, y0 - 3]).unwrap();
     // Row r of the moved window is frame row y0 − 3 + r, column c frame column x0 + 5 + c.
     let mut body = 0;

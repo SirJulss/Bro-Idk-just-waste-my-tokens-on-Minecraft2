@@ -1,7 +1,9 @@
 use super::{Json, Records};
 use std::collections::BTreeMap;
 const CONTRACT: &str = include_str!("../../../../../../docs/UNIVERSUM.md");
+mod conditions;
 mod legacy;
+pub(in crate::universe::measure) use conditions::with_conditions;
 mod shimmer;
 
 #[derive(Default)]
@@ -237,6 +239,7 @@ fn legacy_images(g: &mut Gate, backend: &str, suite: &Json) {
 }
 // U22's time lines on guarded runs (L36 (7)–(11), L37 (5)) and U15's chain (L32 (9)).
 mod budgets;
+pub(super) use budgets::e5::read as read_e5;
 mod handover;
 pub(super) use budgets::{GUARDED, load as load_guarded};
 

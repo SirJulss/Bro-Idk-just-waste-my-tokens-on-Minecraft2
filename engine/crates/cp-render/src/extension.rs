@@ -47,6 +47,12 @@ pub trait FrameExtras {
         _ctx: &ExtrasContext<'_>,
     ) {
     }
+    /// True only when this frame's sky draws from the E5 map catalogue.
+    fn uses_sky_bins(&self) -> bool {
+        false
+    }
+    /// Project the catalogue before drawing the map. Eye and telescope keep their original splats.
+    fn record_sky_bins(&mut self, _pass: &mut wgpu::ComputePass<'_>, _ctx: &ExtrasContext<'_>) {}
     /// Unjittered, pre-exposed Rgba16Float target cleared to zero. Gets the `far_terrain`
     /// outputs on frames where that pass runs.
     fn record_sky(&mut self, _pass: &mut wgpu::RenderPass<'_>, _ctx: &ExtrasContext<'_>) {}

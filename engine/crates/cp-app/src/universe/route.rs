@@ -1,4 +1,8 @@
 //! Authored shots and paths evaluated from camera time; no wall clock or streaming state.
+mod e5;
+#[cfg(test)]
+mod tests;
+
 use super::{
     MapState, Target, TelescopeDesc, UniverseCamera, ViewMode, Worlds, camera::look,
     clock::instant, options::RouteName, transfer::Transfer,
@@ -27,6 +31,19 @@ pub(super) fn camera(frame: RefFrame, pos: DVec3, dir: DVec3, up: DVec3) -> Univ
         fov_y: std::f64::consts::FRAC_PI_3,
     }
 }
+#[cfg(test)]
+pub(super) fn forest_test_epoch(
+    sys: &SystemDef,
+    home: BodyId,
+    start: DVec3,
+    source: &crate::scene::generators::CubeSource,
+    snapshot: &cp_voxel::VoxelSnapshot,
+) -> Tick {
+    e5::Forest::build(sys, home, start, source, snapshot)
+        .unwrap()
+        .0
+}
+
 #[derive(Clone, Copy)]
 struct Descent {
     body: BodyId,
@@ -49,6 +66,8 @@ pub struct Route {
     descent: Option<Descent>,
     pub(super) epoch: Tick,
     pub(super) transfer: Option<Transfer>,
+    forest: Option<e5::Forest>,
+    orbit: Option<e5::Orbit>,
 }
 impl Route {
     pub(super) fn build(w: &Worlds, name: RouteName) -> Result<Self, Failure> {
@@ -59,7 +78,7 @@ impl Route {
         let ground = home.surface(face, a, b, 1.7);
         let moon = s
             .find("cubeplanet:kiesel")
-            .ok_or_else(|| Failure::new("route requires Kiesel"))?;
+            .ok_or_else(|| Failure::new("route requires Pebble"))?;
         let planet = s
             .find("cubeplanet:thalassa")
             .ok_or_else(|| Failure::new("route requires Thalassa"))?;
@@ -78,6 +97,8 @@ impl Route {
             landing,
             epoch: Tick::ZERO,
             transfer: None,
+            forest: None,
+            orbit: None,
         };
         match name {
             RouteName::Night | RouteName::Telescope | RouteName::Eclipse => {
@@ -131,6 +152,13 @@ impl Route {
             RouteName::Transfer => {
                 r.transfer = Some(Transfer::find(s, h, moon, landing + DVec3::NEG_X * 48.3)?)
             }
+            RouteName::Forest => {
+                let (epoch, forest) =
+                    e5::Forest::build(s, h, ground, &home.source, &home.snapshot)?;
+                r.epoch = epoch;
+                r.forest = Some(forest);
+            }
+            RouteName::Orbit => r.orbit = Some(e5::Orbit::build(s, h)),
             _ => (),
         }
         if matches!(name, RouteName::Kiesel | RouteName::Thalassa) {
@@ -222,6 +250,7 @@ impl Route {
             RouteName::Night => 60.0,
             RouteName::Eclipse => 40.0,
             RouteName::Observer => 30.0,
+            RouteName::Forest | RouteName::Orbit => 40.0,
         }
     }
     pub fn sample(&self, t_s: f64) -> RouteSample {
@@ -236,6 +265,25 @@ impl Route {
         );
         if let Some(a) = &self.transfer {
             time = a.time(t)
+        }
+        // The extra profiles are authored entirely in Heimat's body frame.
+        // Sampling one needs neither a live stream nor a fresh ephemeris.
+        if let Some(eye) = self
+            .forest
+            .as_ref()
+            .map(|path| path.camera(self.home, t))
+            .or_else(|| {
+                self.orbit
+                    .as_ref()
+                    .map(|path| path.camera(&self.sys, self.home, t))
+            })
+        {
+            return RouteSample {
+                time,
+                camera: eye,
+                view: ViewMode::Eye,
+                observer: None,
+            };
         }
         let f = self.sys.frames_at(time);
         let home = f[self.home.index()];

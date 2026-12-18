@@ -16,7 +16,59 @@ use super::limits::{LimitUnit, REPORTED_LIMITS, limit_values, wanted_limits};
 /// `can_cache_pipelines`.
 const JSON_SCHEMA_VERSION: u32 = 2;
 
+/// LICHT §8.2. The adapter may expose experimental ray tracing pipelines
+/// without supporting inline queries. Only the latter qualify on Vulkan.
+struct RayReport {
+    available: bool,
+    compiled: bool,
+    enabled: bool,
+}
+
+impl RayReport {
+    fn new(caps: &GpuCaps) -> Self {
+        let query = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+        Self {
+            available: caps.adapter.backend == wgpu::Backend::Vulkan
+                && caps.available_features.contains(query),
+            compiled: cfg!(feature = "ray-query"),
+            enabled: caps.enabled_features.contains(query),
+        }
+    }
+
+    // A capabilities query never renders images. Even an active device
+    // cannot certify C29. That requires an independent image report.
+    fn images(&self) -> &'static str {
+        if self.available {
+            "not measured"
+        } else {
+            "not measurable"
+        }
+    }
+
+    fn json(&self) -> Json {
+        Json::object([
+            ("available", Json::from(self.available)),
+            ("compiled", Json::from(self.compiled)),
+            ("enabled", Json::from(self.enabled)),
+            ("images", Json::from(self.images())),
+        ])
+    }
+}
+
 impl GpuCaps {
+    fn experimental_enabled(&self) -> wgpu::Features {
+        self.enabled_features & wgpu::Features::all_experimental_mask()
+    }
+
+    fn reported_request(&self) -> wgpu::Limits {
+        let regular = wanted_limits(self.enabled_features);
+        if RayReport::new(self).enabled {
+            regular.using_acceleration_structure_values(self.adapter_limits.clone())
+        } else {
+            regular
+        }
+    }
+
     /// The capability report as a Markdown document.
     ///
     /// Sections: adapter summary (adapter, backend, driver, quality tier, draw path), derived
@@ -44,7 +96,8 @@ impl GpuCaps {
     ///
     /// Top-level keys: `schema`, `adapter`, `instance_flags`, `dx12_shader_compiler` (`id`,
     /// `dxc_path`), `tier`, `draw_path` (`a` or `b`), `derived`, `features` (`optional`,
-    /// `available`, `enabled`), `limits` (every wgpu limit with `default`, `requested`,
+    /// `available`, `enabled`, `experimental_enabled`, `ray_query`), `limits`
+    /// (every wgpu limit with `default`, `requested`,
     /// `adapter`, `enabled`) and `downlevel`.
     pub fn report_json(&self) -> String {
         self.to_json().to_pretty_string()
@@ -70,6 +123,21 @@ impl GpuCaps {
             &format!("{} - {}", self.tier.id(), self.tier.description()),
         ]);
         table.row(["Draw path", self.derived.draw_path.description()]);
+        let ray = RayReport::new(self);
+        table.row([
+            "EXPERIMENTAL_RAY_QUERY",
+            &format!(
+                "adapter {}, compiled {}, enabled {}",
+                yes_no(ray.available),
+                yes_no(ray.compiled),
+                yes_no(ray.enabled)
+            ),
+        ]);
+        table.row([
+            "Experimental enabled",
+            &flag_list(self.experimental_enabled().iter_names()),
+        ]);
+        table.row(["RT images", ray.images()]);
         table.row([
             "Instance flags",
             &flag_list(self.instance_flags.iter_names()),
@@ -107,7 +175,7 @@ impl GpuCaps {
         }
         table.render(out);
 
-        let unused = self.available_features - wanted_features();
+        let unused = self.available_features - wanted_features() - self.enabled_features;
         out.push_str(&format!(
             "\nOther features of the adapter (not requested): {}\n",
             flag_list(unused.iter_names())
@@ -123,7 +191,7 @@ impl GpuCaps {
 
     fn limits_section(&self, out: &mut String) {
         let defaults = wgpu::Limits::defaults();
-        let requested = wanted_limits(self.enabled_features);
+        let requested = self.reported_request();
         out.push_str("\n## Limits\n\n");
         out.push_str(
             "Requested is what the pipeline asks for; enabled is that value clamped to the \
@@ -209,10 +277,15 @@ impl GpuCaps {
                 flag_names(self.available_features.iter_names()),
             ),
             ("enabled", flag_names(self.enabled_features.iter_names())),
+            (
+                "experimental_enabled",
+                flag_names(self.experimental_enabled().iter_names()),
+            ),
+            ("ray_query", RayReport::new(self).json()),
         ]);
 
         let defaults = limit_values(&wgpu::Limits::defaults());
-        let requested = limit_values(&wanted_limits(self.enabled_features));
+        let requested = limit_values(&self.reported_request());
         let adapter_limits = limit_values(&self.adapter_limits);
         let enabled_limits = limit_values(&self.enabled_limits);
         let limits = Json::object(
@@ -431,6 +504,102 @@ mod tests {
             desktop_profile(Backend::Vulkan, DeviceType::DiscreteGpu),
             indirect_validation(),
         )
+    }
+
+    #[test]
+    fn ray_caps_distinguish_the_gtx_pipeline_bit_from_query_support() {
+        let mut profile = desktop_profile(Backend::Vulkan, DeviceType::DiscreteGpu);
+        profile.features |= wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES;
+        let caps = GpuCaps::negotiate(profile, indirect_validation());
+        let tables = parse_tables(&caps.report_markdown());
+        let summary = table_with_header(&tables, "Property");
+        assert_eq!(row(summary, "RT images")[1], "not measurable");
+        assert_eq!(row(summary, "Experimental enabled")[1], "none");
+        assert!(row(summary, "EXPERIMENTAL_RAY_QUERY")[1].contains("adapter no"));
+        let json = parse(&caps.report_json()).unwrap();
+        let query = json.at(&["features", "ray_query"]);
+        assert_eq!(query.at(&["available"]).as_bool(), Some(false));
+        assert_eq!(
+            query.at(&["compiled"]).as_bool(),
+            Some(cfg!(feature = "ray-query"))
+        );
+        assert_eq!(query.at(&["enabled"]).as_bool(), Some(false));
+        assert_eq!(query.at(&["images"]).as_str(), Some("not measurable"));
+        assert_eq!(
+            json.at(&["features", "experimental_enabled"]),
+            &Json::Array(Vec::new())
+        );
+        assert_eq!(json.at(&["tier"]).as_str(), Some("high"));
+    }
+
+    #[test]
+    fn ray_caps_separate_support_from_device_opt_in_and_image_checks() {
+        for backend in [Backend::Vulkan, Backend::Dx12] {
+            let mut profile = desktop_profile(backend, DeviceType::DiscreteGpu);
+            profile.features |= wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+            let caps = GpuCaps::negotiate(profile, indirect_validation());
+            let json = parse(&caps.report_json()).unwrap();
+            let query = json.at(&["features", "ray_query"]);
+            let available = backend == Backend::Vulkan;
+            assert_eq!(query.at(&["available"]).as_bool(), Some(available));
+            assert_eq!(query.at(&["enabled"]).as_bool(), Some(false));
+            assert_eq!(
+                query.at(&["images"]).as_str(),
+                Some(if available {
+                    "not measured"
+                } else {
+                    "not measurable"
+                })
+            );
+            assert!(caps.report_markdown().contains("enabled no"));
+        }
+    }
+
+    #[test]
+    fn ray_caps_report_opted_in_device_limits_and_no_duplicate_unrequested_feature() {
+        let mut profile = desktop_profile(Backend::Vulkan, DeviceType::DiscreteGpu);
+        let query = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+        profile.features |= query;
+        profile.limits = profile
+            .limits
+            .using_minimum_supported_acceleration_structure_values();
+        let plan = profile.plan_device();
+        let limits = plan
+            .limits
+            .using_acceleration_structure_values(profile.limits.clone());
+        let count = u64::from(limits.max_tlas_instance_count);
+        assert!(count > 0);
+        let caps = GpuCaps::new(
+            profile,
+            indirect_validation(),
+            plan.features | query,
+            limits,
+        );
+        let json = parse(&caps.report_json()).unwrap();
+        assert_eq!(
+            json.at(&["limits", "max_tlas_instance_count", "requested"])
+                .as_u64(),
+            Some(count)
+        );
+        assert_eq!(
+            json.at(&["features", "experimental_enabled"]),
+            &Json::strings(["EXPERIMENTAL_RAY_QUERY"])
+        );
+        assert_eq!(
+            json.at(&["features", "ray_query", "enabled"]).as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            json.at(&["features", "ray_query", "images"]).as_str(),
+            Some("not measured")
+        );
+        let report = caps.report_markdown();
+        assert!(report.contains("enabled yes"));
+        let unrequested = report
+            .lines()
+            .find(|line| line.starts_with("Other features of the adapter"))
+            .unwrap();
+        assert!(!unrequested.contains("EXPERIMENTAL_RAY_QUERY"));
     }
 
     /// A weak adapter: no optional features, WebGL2-class limits, missing downlevel flags and

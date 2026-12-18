@@ -1,5 +1,4 @@
-#include "sky/common.wgsl"
-#include "sky/solar_face.wgsl"
+#include "sky/solar_e5.wgsl"
 
 // Evaluate the projected face planes at this pixel before the shared filter.
 fn solar_footprint(face: u32, p: vec2f, integrate: bool) -> vec4f {
@@ -83,6 +82,9 @@ fn solar_profile(i: u32, p: vec2f, ray: vec3f) -> f32 {
             // have 3–6 pixels. Spots, limb profile and flux normalisation stay intact.
             granules = texture * (1. - smoothstep(1. / 6., 1. / 3., footprint));
         }
+    }
+    if sky.solar.texture.y > 0. {
+        return e5_solar_profile(mu, uv, face.normal.w, texture, granules);
     }
     return solar_face_profile(mu, uv, face.normal.w, texture, granules);
 }

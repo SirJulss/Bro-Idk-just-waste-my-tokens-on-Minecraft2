@@ -2,9 +2,12 @@
 //! irradiance in lighting units. The drawer converts to radiance using the
 //! displayed camera's solid angle per output pixel.
 
+mod bins;
 mod library;
 mod pipelines;
 mod solar;
+#[cfg(test)]
+mod test_output;
 mod textures;
 #[cfg(test)]
 use crate as cp_render;
@@ -160,6 +163,12 @@ fn checked(what: &str, gpu: &GpuContext, stars: &[StarVertex]) -> Result<f64, Re
 }
 
 impl FrameExtras for (&mut SkyRenderer, &mut crate::map::MapOverlay) {
+    fn uses_sky_bins(&self) -> bool {
+        self.0.uses_sky_bins()
+    }
+    fn record_sky_bins(&mut self, p: &mut wgpu::ComputePass<'_>, c: &ExtrasContext<'_>) {
+        self.0.record_sky_bins(p, c);
+    }
     fn prepare(&mut self, g: &GpuContext, c: &ExtrasContext<'_>) -> Result<(), RenderError> {
         self.0.prepare(g, c)?;
         self.1.prepare(g, c)
@@ -178,6 +187,8 @@ impl FrameExtras for (&mut SkyRenderer, &mut crate::map::MapOverlay) {
 /// Created once per device. The catalogue and bakes survive resize and view changes.
 pub struct SkyRenderer {
     pipelines: Pipelines,
+    map_bins: Option<bins::MapBins>,
+    use_bins: bool,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     stars: wgpu::Buffer,
@@ -200,6 +211,8 @@ pub struct SkyRenderer {
     stats: SkyStats,
     sun_point: bool,
     resolved_sun: bool,
+    visual_sun: bool,
+    filtered_sun: bool,
     clamp_splats: bool,
 }
 
@@ -215,7 +228,46 @@ struct StarBin {
     half_angle: f64,
 }
 
+// The two bakes have one mip level, one sample and uncompressed colour
+// formats. Their third extent is the full depth of the galaxy volume.
+fn sky_bytes(
+    bakes: [(wgpu::Extent3d, wgpu::TextureFormat); 2],
+    stores: [u64; 3],
+    bins: u64,
+) -> (u64, u64, u64) {
+    let textures = bakes
+        .into_iter()
+        .map(|(size, format)| {
+            let bytes = format
+                .block_copy_size(None)
+                .expect("sky bakes have one colour aspect");
+            u64::from(size.width)
+                * u64::from(size.height)
+                * u64::from(size.depth_or_array_layers)
+                * u64::from(bytes)
+        })
+        .sum();
+    (textures, stores.into_iter().sum(), bins)
+}
+
 impl SkyRenderer {
+    /// Logical GPU bytes of the panorama and galaxy, frame and star buffers,
+    /// and map bins, respectively. Depth and resolved scene views belong to
+    /// the frame graph. Catalogue prefixes and visible counts do not reduce
+    /// the size of the underlying buffers.
+    #[must_use]
+    pub fn resident_bytes(&self) -> (u64, u64, u64) {
+        let bakes = [&self.glow, &self.volume].map(|bake| {
+            let texture = bake.view.texture();
+            (texture.size(), texture.format())
+        });
+        sky_bytes(
+            bakes,
+            [self.uniform.size(), self.stars.size(), self.faint.size()],
+            self.map_bin_bytes(),
+        )
+    }
+
     /// Build all pipelines and black fallback bakes before the first frame.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         let pipelines = Pipelines::new(gpu)?;
@@ -224,7 +276,7 @@ impl SkyRenderer {
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label),
                     size: size_of::<StarVertex>() as u64,
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
                     mapped_at_creation: false,
                 })
             };
@@ -247,6 +299,8 @@ impl SkyRenderer {
         })?;
         Ok(Self {
             pipelines,
+            map_bins: None,
+            use_bins: false,
             uniform,
             stars,
             faint,
@@ -269,8 +323,17 @@ impl SkyRenderer {
             stats: SkyStats::default(),
             sun_point: false,
             resolved_sun: false,
+            visual_sun: false,
+            filtered_sun: false,
             clamp_splats: true,
         })
+    }
+
+    /// E5 resolved-surface detail. Physical photometers leave both flags off.
+    /// The amber passband belongs only to a camera with the solar filter.
+    pub fn set_e5_sun(&mut self, visual: bool, filtered: bool) {
+        self.visual_sun = visual;
+        self.filtered_sun = visual && filtered;
     }
 
     /// Replace the static catalogue. Sort once so a magnitude-limited view submits
@@ -310,10 +373,11 @@ impl SkyRenderer {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("sky catalogue"),
                     contents: bytemuck::cast_slice(&sorted),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
                 })
             })?;
         }
+        self.map_bins = None;
         self.peaks = sorted.iter().map(peak).collect();
         self.star_bins = bins;
         self.summed_star_flux = self.peaks.iter().map(|&v| f64::from(v)).sum();
@@ -412,6 +476,38 @@ impl SkyRenderer {
         &self.stats
     }
 
+    /// Replay only the current eye panorama into a cleared, output-sized
+    /// `Rgba16Float` target. Use immediately after the displayed frame, before
+    /// the next prepare. The original bind group supplies the projection,
+    /// pre-exposure, atmosphere and resolved transmission. No sources are drawn.
+    ///
+    /// # Errors
+    /// Fails if the views differ from those of the active frame or the original
+    /// background used the map, volume or resolved-sun pipeline.
+    pub fn record_panorama(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        resolved: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        let op = "sky panorama replay";
+        let bindings = self
+            .bindings
+            .get(self.active_binding)
+            .filter(|b| &b.resolved == resolved && &b.depth == depth)
+            .ok_or_else(|| invalid(op, "active sky views differ from the submitted frame"))?;
+        if self.active_map_bins().is_some()
+            || self.resolved_sun
+            || self.frame.as_ref().is_none_or(|f| f.volume_weight != 0.)
+        {
+            return Err(invalid(op, "the submitted background was not the panorama"));
+        }
+        pass.set_pipeline(&self.pipelines.panorama);
+        pass.set_bind_group(0, &bindings.group, &[]);
+        pass.draw(0..3, 0..1);
+        Ok(())
+    }
+
     fn bind(&self, gpu: &GpuContext, ctx: &ExtrasContext<'_>) -> wgpu::BindGroup {
         use wgpu::{BindGroupEntry, BindingResource};
         let view = |binding, texture| BindGroupEntry {
@@ -440,7 +536,18 @@ impl SkyRenderer {
 }
 
 impl FrameExtras for SkyRenderer {
+    fn uses_sky_bins(&self) -> bool {
+        self.use_bins
+    }
+    fn record_sky_bins(&mut self, pass: &mut wgpu::ComputePass<'_>, _ctx: &ExtrasContext<'_>) {
+        if let Some(bins) = self.active_map_bins() {
+            bins.record(pass, &self.bindings[self.active_binding].group);
+        }
+    }
     fn prepare(&mut self, gpu: &GpuContext, ctx: &ExtrasContext<'_>) -> Result<(), RenderError> {
+        if self.use_bins {
+            self.prepare_map_bins(gpu, ctx.size)?;
+        }
         let Some(f) = &self.frame else {
             return Ok(());
         };
@@ -493,7 +600,8 @@ impl FrameExtras for SkyRenderer {
             .extend(steps)
             .to_array();
         u.points[..f.points.len()].copy_from_slice(&f.points);
-        self.sun_point = solar::prepare(f, ctx.render_to_clip, &mut u);
+        self.sun_point = solar::prepare(f, ctx.render_to_clip, &mut u, self.visual_sun);
+        solar::appearance(&mut u.solar, self.visual_sun, self.filtered_sun);
         self.resolved_sun = u.solar.params[0] != 0.;
         // Triangle inequality bounds even the nearest catalogue star's brightening.
         let ratio = det::max(0.0, 1.0 - f.eye_from_home_pc.length() / self.nearest_pc);
@@ -583,7 +691,13 @@ impl FrameExtras for SkyRenderer {
         let Some(bindings) = self.bindings.get(self.active_binding) else {
             return;
         };
-        pass.set_pipeline(if self.resolved_sun {
+        let map_bins = self.active_map_bins();
+        if let Some(bins) = map_bins {
+            pass.set_bind_group(1, &bins.read, &[]);
+        }
+        pass.set_pipeline(if let Some(bins) = map_bins {
+            &bins.background
+        } else if self.resolved_sun {
             &self.pipelines.background
         } else if self.frame.as_ref().is_some_and(|f| f.volume_weight == 0.0) {
             &self.pipelines.panorama
@@ -605,10 +719,10 @@ impl FrameExtras for SkyRenderer {
             if clamp && !self.clamp_splats {
                 break;
             }
-            if self.stats.stars_drawn > 0 || self.stats.faint_drawn > 0 {
+            if map_bins.is_none() && self.stats.stars_drawn > 0 || self.stats.faint_drawn > 0 {
                 pass.set_pipeline(stars);
             }
-            if self.stats.stars_drawn > 0 {
+            if map_bins.is_none() && self.stats.stars_drawn > 0 {
                 pass.set_vertex_buffer(0, self.stars.slice(..));
                 for range in &self.visible_stars {
                     pass.draw(0..4, range.clone());
@@ -628,6 +742,63 @@ impl FrameExtras for SkyRenderer {
         }
     }
     fn pipeline_count(&self) -> usize {
-        7
+        7 + self.map_bin_pipeline_count()
+    }
+}
+
+#[cfg(test)]
+mod resident_tests {
+    use super::*;
+    use wgpu::{Extent3d, TextureFormat};
+
+    #[test]
+    fn e5_sky_residency_counts_the_full_volume_and_each_buffer_once() {
+        let map = Extent3d {
+            width: 1024,
+            height: 1024,
+            depth_or_array_layers: 1,
+        };
+        let volume = Extent3d {
+            width: 256,
+            height: 64,
+            depth_or_array_layers: 256,
+        };
+        let textures = [
+            (map, TextureFormat::Rgba16Float),
+            (volume, TextureFormat::Rg16Float),
+        ];
+        // The map projects catalogue records already owned by the sky. Its
+        // separate subtotal covers the projection scratch, not a second copy.
+        let stores = [size_of::<Uniforms>() as u64, 24 * 7032, 24 * 49];
+        let unbinned = sky_bytes(textures, stores, 0);
+        let bins = 16 * 1920 * 1080 + 32 * 7032 + 1040 + 64;
+        let binned = sky_bytes(textures, stores, bins);
+        assert_eq!(unbinned, (24 << 20, stores.iter().sum::<u64>(), 0));
+        assert_eq!(binned, (unbinned.0, unbinned.1, bins));
+    }
+
+    #[test]
+    fn e5_sky_residency_counts_black_fallbacks_and_retained_catalogue_capacity() {
+        let pixel = Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let textures = [
+            (pixel, TextureFormat::Rgba16Float),
+            (pixel, TextureFormat::Rg16Float),
+        ];
+        let frame = size_of::<Uniforms>() as u64;
+        let star = size_of::<StarVertex>() as u64;
+        // The initial empty buffers each hold one vertex. An empty faint
+        // field can still retain a larger upload from an earlier eyepiece.
+        assert_eq!(
+            sky_bytes(textures, [frame, star, star], 0),
+            (12, frame + 48, 0)
+        );
+        assert_eq!(
+            sky_bytes(textures, [frame, star, 96 * star], 0),
+            (12, frame + 97 * 24, 0)
+        );
     }
 }

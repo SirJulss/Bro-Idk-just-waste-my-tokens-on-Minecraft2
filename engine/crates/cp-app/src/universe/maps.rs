@@ -1,4 +1,5 @@
 //! Overlays use the same unjittered, f64 display camera as the terrain and star pass.
+mod guides;
 use super::{MapFocus, MapState, UniverseCamera};
 use cp_core::{
     frames::BodyFrame,
@@ -10,6 +11,7 @@ use cp_render::{
     overlay::{Overlay, OverlayColor},
 };
 use cp_universe::{Conic, PARSEC, RefFrame, Scene, SkyStar, SoiTable, SystemDef};
+pub(super) use guides::{GuideBook, separate_moons};
 
 pub(super) struct MapView<'a> {
     pub sys: &'a SystemDef,
@@ -337,9 +339,11 @@ impl DrawnLabel {
     pub fn size(&self) -> (i32, i32) {
         panel_size(&self.text, self.scale)
     }
-    /// The pixels of the leader line (none without one).
+    /// The pixels of the leader line, including the player's diamond when present.
     pub fn leader_pixels(&self) -> Vec<(i32, i32)> {
-        leader_pixels(self.leader)
+        let mut pixels = leader_pixels(self.leader);
+        guides::diamond_strokes(self, |x, y| pixels.extend([(x, y), (x + 1, y)]));
+        pixels
     }
 }
 
@@ -371,6 +375,8 @@ struct HeldLabel {
     /// The placement it is leaving, how far the cross-fade has come (s) and how far the label had
     /// receded when it left.
     leaving: Option<(usize, f64, f64)>,
+    /// E5 only. Elapsed time at the last clear position before a blocked move.
+    stopped_at: Option<f64>,
     /// How long the label has not been drawn (its anchor outside the frame).
     absent: f64,
     /// How far the label has receded while blocked: 0 drawn fully, 1 at [`LABEL_BLOCKED_ALPHA`].
@@ -387,10 +393,18 @@ struct HeldLabel {
 /// forgets it.
 #[derive(Default)]
 pub(crate) struct LabelLayout {
+    english: bool,
     held: std::collections::BTreeMap<String, HeldLabel>,
     drawn: Vec<DrawnLabel>,
 }
 impl LabelLayout {
+    /// Translate before measuring the text so leader lines and panels use its real width.
+    pub(super) fn in_game() -> Self {
+        Self {
+            english: true,
+            ..Default::default()
+        }
+    }
     /// Forgets every placement (the map closed).
     pub fn clear(&mut self) {
         self.held.clear();
@@ -406,7 +420,7 @@ impl LabelLayout {
         let mut next = std::collections::BTreeMap::new();
         let mut leaving = Vec::new();
         let mut chosen = Vec::new();
-        let placed = view.arrange(state, |text, keep, free| {
+        let placed = view.arrange(state, self.english, |text, keep, free| {
             let count = if keep { CANDIDATES } else { 1 };
             let first = (0..count).find(|&i| free(i, 0));
             let Some(held) = self.held.get(text) else {
@@ -420,6 +434,7 @@ impl LabelLayout {
                         // A label that has just appeared may move once its place is blocked.
                         since: LABEL_HOLD_S,
                         leaving: None,
+                        stopped_at: None,
                         absent: 0.0,
                         receded: 0.0,
                     },
@@ -448,6 +463,7 @@ impl LabelLayout {
                     && let Some(to) = roomy.filter(|&c| c != held.candidate)
                 {
                     held.leaving = Some((held.candidate, 0.0, held.receded));
+                    held.stopped_at = None;
                     held.candidate = to;
                     held.blocked = 0.0;
                     held.since = 0.0;
@@ -522,6 +538,62 @@ impl LabelLayout {
             }
         }
         self.held = next;
+        if self.english && !leaving.is_empty() {
+            self.move_panels(view, state, dt);
+        }
+    }
+
+    // UNIVERSUM §7.2 keeps the original two-panel cross-fade for the E4
+    // reference. E5 uses its same two anchor-relative endpoints and 0.25 s
+    // clock, but emits only one panel. Both drawing and U19/L27 consume this
+    // final list, including the interpolated leader and its anchor depth.
+    fn move_panels(&mut self, view: &MapView, state: &MapState, dt: f64) {
+        let mut i = 0;
+        while i + 1 < self.drawn.len() {
+            let source = &self.drawn[i];
+            let destination = &self.drawn[i + 1];
+            if source.text != destination.text || source.anchor != destination.anchor {
+                i += 1;
+                continue;
+            }
+            let Some(held) = self.held.get_mut(&source.text) else {
+                i += 1;
+                continue;
+            };
+            let Some((_, elapsed, receded)) = held.leaving else {
+                i += 1;
+                continue;
+            };
+            let old = self.drawn.remove(i);
+            let target = &self.drawn[i];
+            let clear =
+                held.stopped_at.is_none() && view.slide_clear(state, &old, target, &self.drawn);
+            let (fraction, visibility) = label_motion(&mut held.stopped_at, elapsed, dt, clear);
+            let target = &mut self.drawn[i];
+            let source_alpha = 1. - (1. - LABEL_BLOCKED_ALPHA) * receded as f32;
+            let end_alpha = 1. - (1. - LABEL_BLOCKED_ALPHA) * held.receded as f32;
+            target.alpha =
+                (source_alpha + (end_alpha - source_alpha) * fraction as f32) * visibility;
+            if fraction < 1. {
+                let offset = |a: i32, b: i32| a + (f64::from(b - a) * fraction).round() as i32;
+                target.x = offset(old.x, target.x);
+                target.y = offset(old.y, target.y);
+                if fraction == 0. {
+                    target.candidate = old.candidate;
+                    target.leader = old.leader;
+                } else if let Some([start, _]) = target.leader.or(old.leader) {
+                    let (w, h) = target.size();
+                    let end = (
+                        start.0.clamp(target.x, target.x + w - 1),
+                        start.1.clamp(target.y, target.y + h - 1),
+                    );
+                    target.leader = Some([start, end]);
+                }
+            }
+            i += 1;
+        }
+        // A completely transparent panel has no pixels to stamp.
+        self.drawn.retain(|l| (255. * l.alpha).round() > 0.);
     }
     /// Each label's placement, by text.
     #[cfg(test)]
@@ -535,11 +607,34 @@ impl LabelLayout {
     pub fn draw(&self, view: &MapView, state: &MapState, overlay: &mut Overlay) {
         for l in &self.drawn {
             draw_leader(overlay, l.leader, l.alpha);
+            guides::player_diamond(overlay, l);
         }
         for l in &self.drawn {
             draw_label(overlay, &l.text, l.scale, l.x, l.y, l.alpha);
         }
         view.scale_bar(state, overlay);
+    }
+}
+
+// Once an obstacle enters the path, finish by fading out at the last
+// position and in at the destination. A moving obstacle cannot restart the
+// slide or reset its clock. At the position switch the opacity is zero.
+fn label_motion(stopped_at: &mut Option<f64>, elapsed: f64, dt: f64, clear: bool) -> (f64, f32) {
+    if !clear {
+        stopped_at.get_or_insert((elapsed - dt).max(0.));
+    }
+    let progress = |t| super::smooth(0., LABEL_FADE_S, t);
+    let Some(start) = *stopped_at else {
+        return (progress(elapsed), 1.);
+    };
+    let switch = (start + LABEL_FADE_S) * 0.5;
+    if elapsed < switch {
+        (
+            progress(start),
+            1. - super::smooth(start, switch, elapsed) as f32,
+        )
+    } else {
+        (1., super::smooth(switch, LABEL_FADE_S, elapsed) as f32)
     }
 }
 
@@ -594,6 +689,66 @@ pub(super) fn scale_bar(target: f64) -> (f64, String) {
 }
 
 impl<'a> MapView<'a> {
+    // A conservative swept rectangle prevents tunnelling during a fast zoom.
+    // Use actual panel bounds here: a lost placement margin alone may trigger
+    // a move even though the bitmap can still travel without covering a point.
+    fn slide_clear(
+        &self,
+        state: &MapState,
+        from: &DrawnLabel,
+        to: &DrawnLabel,
+        labels: &[DrawnLabel],
+    ) -> bool {
+        let (w, h) = to.size();
+        let (x, y) = (from.x.min(to.x), from.y.min(to.y));
+        let (right, bottom) = (from.x.max(to.x) + w, from.y.max(to.y) + h);
+        if x < 0
+            || y < 0
+            || right > self.size.0 as i32
+            || bottom > self.size.1 as i32
+            || self
+                .scale_layout(state)
+                .overlaps(x, y, right - x, bottom - y)
+            || labels.iter().any(|other| {
+                let (ow, oh) = other.size();
+                other.text != to.text
+                    && other.x < right
+                    && other.x + ow > x
+                    && other.y < bottom
+                    && other.y + oh > y
+            })
+        {
+            return false;
+        }
+        let lo = DVec2::new(f64::from(x), f64::from(y));
+        let hi = DVec2::new(f64::from(right), f64::from(bottom));
+        let near = |p: DVec2| p.distance(p.clamp(lo, hi));
+        if state.distance_m > 1e12 {
+            return self.project(DVec3::ZERO).is_none_or(|p| near(p) > 16.);
+        }
+        for id in self.sys.ids() {
+            let sun = id == self.sys.root();
+            if (sun || state.distance_m > 20. * self.sys.body(id).reference_radius())
+                && let Some(p) = self.project(self.frames[id.index()].position)
+                && near(p) <= if sun { 16. } else { 4. }
+            {
+                return false;
+            }
+        }
+        for entry in SoiTable::new(self.sys).entries() {
+            let position = self.frames[entry.body.index()].position;
+            let r = entry.radius * self.focal() / self.relative(position).length().max(1.);
+            if (4.0..f64::from(self.size.1)).contains(&r)
+                && let Some(p) = self.project(position)
+                && near(p) <= r + 2.
+                && (lo - p).abs().max((hi - p).abs()).length() >= r - 2.
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The labels [`Self::labels`] draws, decluttered in priority order: focus, the star and the
     /// planets, then moons. A label goes right of its anchor; where that panel would overlap an
     /// earlier label, another body's point or its sphere-of-influence ring, it tries the other
@@ -602,7 +757,7 @@ impl<'a> MapView<'a> {
     /// fixed, so a label keeps its place while the view does not change. Frames keep each
     /// label's placement over time through [`LabelLayout`].
     pub fn placed_labels(&self, state: &MapState) -> Vec<PlacedLabel<'a>> {
-        self.arrange(state, |_, keep, free| {
+        self.arrange(state, false, |_, keep, free| {
             let count = if keep { CANDIDATES } else { 1 };
             // Nowhere free: right of the anchor all the same.
             (0..count).find(|&i| free(i, 0)).or(keep.then_some(0))
@@ -616,6 +771,7 @@ impl<'a> MapView<'a> {
     pub(super) fn arrange(
         &self,
         state: &MapState,
+        english: bool,
         mut pick: impl FnMut(&'a str, bool, &dyn Fn(usize, i32) -> bool) -> Option<usize>,
     ) -> Vec<PlacedLabel<'a>> {
         let sys: &'a SystemDef = self.sys;
@@ -722,7 +878,11 @@ impl<'a> MapView<'a> {
                 if Some(b) == focus || state.distance_m >= 20.0 * sys.body(b).reference_radius() {
                     label(
                         self.frames[b.index()].position,
-                        &sys.body(b).display_name,
+                        if english {
+                            super::hud::name(&sys.body(b).key, &sys.body(b).display_name)
+                        } else {
+                            &sys.body(b).display_name
+                        },
                         Some(b),
                         Some(b) == focus || major(b),
                     );
@@ -732,7 +892,13 @@ impl<'a> MapView<'a> {
             label(
                 DVec3::ZERO,
                 if state.distance_m >= 1000.0 * PARSEC {
-                    "Du bist hier"
+                    if english {
+                        "You are here"
+                    } else {
+                        "Du bist hier"
+                    }
+                } else if english {
+                    super::hud::name(sys.key(), sys.display_name())
                 } else {
                     sys.display_name()
                 },
@@ -749,6 +915,237 @@ mod tests {
     use super::*;
     use crate::universe::camera::look;
     use cp_universe::SimTime;
+
+    #[test]
+    fn in_game_english_labels_fit_the_map_and_keep_the_source_keys() {
+        let (sys, home) = crate::universe::tests::home();
+        assert_eq!(
+            super::super::hud::name(sys.key(), sys.display_name()),
+            "Home System"
+        );
+        for (key, expected) in [
+            ("cubeplanet:heimat", "Home"),
+            ("cubeplanet:sonne", "Sun"),
+            ("cubeplanet:kiesel", "Pebble"),
+            ("cubeplanet:relikt", "Relic"),
+            ("cubeplanet:zephyr", "Zephyr"),
+        ] {
+            let body = sys.body(sys.find(key).unwrap());
+            assert_eq!(
+                super::super::hud::name(&body.key, &body.display_name),
+                expected
+            );
+            assert_eq!(body.key, key);
+        }
+        let f = sys.frames_at(SimTime::ZERO);
+        let eye = UniverseCamera {
+            frame: RefFrame::Body(home),
+            position: DVec3::Z * (sys.body(home).reference_radius() + 1.7),
+            orientation: look(DVec3::X, DVec3::Z),
+            velocity: DVec3::ZERO,
+            fov_y: std::f64::consts::FRAC_PI_3,
+        };
+        let mut state = MapState::open(eye);
+        for size in [(1280, 720), (1920, 1080), (2560, 1440)] {
+            for (distance, expected) in [(2e12, "Home System"), (2000. * PARSEC, "You are here")] {
+                state.distance_m = distance;
+                // This fixture targets the system marker. The normal galaxy zoom
+                // pans toward the galactic centre and can leave it off screen.
+                let camera = UniverseCamera {
+                    frame: RefFrame::System,
+                    position: DVec3::Z * distance,
+                    orientation: look(-DVec3::Z, DVec3::Y),
+                    ..eye
+                };
+                let view = MapView {
+                    sys: &sys,
+                    frames: &f,
+                    camera,
+                    size,
+                };
+                assert!(view.project(DVec3::ZERO).is_some());
+                let mut layout = LabelLayout::in_game();
+                layout.update(&view, &state, 1. / 60.);
+                assert!(layout.drawn().iter().any(|label| label.text == expected));
+            }
+        }
+    }
+
+    #[test]
+    fn e5_label_travel_is_continuous_or_fades_once_when_blocked() {
+        let duration = LABEL_FADE_S;
+        let mut stop = None;
+        let mut sample = |time: f64, dt: f64, free: bool| {
+            label_motion(&mut stop, time * duration, dt * duration, free)
+        };
+        assert_eq!(sample(0., 0., true), (0., 1.));
+        let previous = sample(0.25, 0.25, true);
+        assert!(previous.0 > 0. && previous.0 < 0.25 && previous.1 == 1.);
+        // The camera is still zooming. A new obstacle locks the remaining
+        // transition even if the corridor clears again a frame later.
+        let dim = sample(0.375, 0.125, false);
+        assert_eq!(dim.0, previous.0);
+        assert!(dim.1 > 0. && dim.1 < 1.);
+        assert_eq!(sample(0.625, 0.25, true).1, 0.);
+        let arrived = sample(0.75, 0.125, true);
+        assert_eq!(arrived.0, 1.);
+        assert!(arrived.1 > 0. && arrived.1 < 1.);
+        assert_eq!(sample(1., 0.25, true), (1., 1.));
+        let mut blocked = None;
+        assert_eq!(label_motion(&mut blocked, 0., 0., false), (0., 1.));
+        assert_eq!(label_motion(&mut blocked, duration * 0.5, 0., false).1, 0.);
+        assert_eq!(label_motion(&mut blocked, duration, 0., false), (1., 1.));
+    }
+
+    #[test]
+    fn e5_map_motion_checks_the_swept_panel_and_moves_its_leader_in_lockstep() {
+        let (sys, _) = crate::universe::tests::home();
+        let f = sys.frames_at(SimTime::ZERO);
+        let state = MapState {
+            focus: MapFocus::System,
+            distance_m: 2e12,
+            yaw: 0.,
+            pitch: 0.,
+        };
+        let camera = UniverseCamera {
+            frame: RefFrame::System,
+            position: DVec3::Z * state.distance_m,
+            velocity: DVec3::ZERO,
+            orientation: look(-DVec3::Z, DVec3::Y),
+            fov_y: std::f64::consts::FRAC_PI_3,
+        };
+        let view = MapView {
+            sys: &sys,
+            frames: &f,
+            camera,
+            size: (1920, 1080),
+        };
+        let panel = |index| {
+            let (x, y, leader) = candidate(index, (960, 540), panel_size("Home System", 2));
+            DrawnLabel {
+                anchor: DVec3::ZERO,
+                candidate: index,
+                text: "Home System".into(),
+                scale: 2,
+                x,
+                y,
+                leader,
+                alpha: 0.5,
+            }
+        };
+        let from = panel(8);
+        let to = panel(16);
+        assert!(view.slide_clear(&state, &from, &to, &[]));
+        assert!(!view.slide_clear(&state, &from, &panel(12), &[]));
+        let mut layout = LabelLayout::in_game();
+        layout.held.insert(
+            from.text.clone(),
+            HeldLabel {
+                candidate: 16,
+                since: 0.125,
+                leaving: Some((8, 0.125, 0.)),
+                stopped_at: None,
+                blocked: 0.,
+                absent: 0.,
+                receded: 0.,
+            },
+        );
+        layout.drawn = vec![from, to];
+        layout.move_panels(&view, &state, 1. / 60.);
+        let [label] = layout.drawn() else {
+            panic!("expected exactly one panel")
+        };
+        assert_eq!(label.x, 960 + (22 + 36) / 2);
+        assert_eq!(label.leader, Some([(960, 540), (label.x, 540)]));
+        let mut overlay = Overlay::new();
+        layout.draw(&view, &state, &mut overlay);
+        let instances = overlay.instances();
+        for (i, (x, y)) in label.leader_pixels().iter().enumerate() {
+            assert_eq!(instances[i].rect[..2], [*x as f32, *y as f32]);
+        }
+        assert_eq!(
+            instances[label.leader_pixels().len()].rect[..2],
+            [label.x as f32, label.y as f32]
+        );
+    }
+
+    #[test]
+    fn e5_zoom_uses_one_panel_per_name_including_the_shot_28_and_29_transitions() {
+        use crate::universe::{clock::instant, route::camera};
+        let engine = crate::stage::Engine::new().unwrap();
+        let (sys, home) = crate::universe::tests::home();
+        let moon = sys.find("cubeplanet:kiesel").unwrap();
+        let (source, _) = crate::universe::generators::build(&sys, home, &engine).unwrap();
+        let (face, a, b) = source.start_point();
+        let cube = sys.body(home).cube().unwrap();
+        let ground = crate::universe::worlds::surface_point(cube, &source, face, a, b, 1.7);
+        let up = sys.gravity(home).up(ground);
+        let mut live = LabelLayout::in_game();
+        let mut reference = LabelLayout::default();
+        let mut reference_twins = false;
+        let mut visible = std::collections::BTreeSet::new();
+        let mut stops = std::collections::BTreeMap::new();
+        let mut transitions = 0;
+        let dt = 1. / 60.;
+        for i in 0..=780 {
+            let t = f64::from(i) * dt;
+            let f = sys.frames_at(instant(Tick::ZERO, t));
+            let eye = camera(
+                RefFrame::Body(home),
+                ground,
+                f[home.index()].point_to_body(f[moon.index()].position) - ground,
+                up,
+            );
+            let mut state = MapState::open(eye);
+            state.distance_m = 2. * cp_core::det::exp(cp_core::det::ln(1e21) * (t / 30.));
+            let view = MapView {
+                sys: &sys,
+                frames: &f,
+                camera: state.camera(eye, &sys, &f),
+                size: (1920, 1080),
+            };
+            live.update(&view, &state, dt);
+            reference.update(&view, &state, dt);
+            for (name, held) in &live.held {
+                if let Some((_, elapsed, _)) = held.leaving {
+                    if elapsed == 0. {
+                        stops.remove(name);
+                    }
+                    if let Some(&stop) = stops.get(name) {
+                        assert_eq!(held.stopped_at, Some(stop), "restarted {name} at {t}");
+                    } else if let Some(stop) = held.stopped_at {
+                        stops.insert(name.clone(), stop);
+                    }
+                }
+            }
+            let mut names = std::collections::BTreeSet::new();
+            for label in live.drawn() {
+                assert!(
+                    names.insert(label.text.as_str()),
+                    "duplicate {} at {t}",
+                    label.text
+                );
+                assert!((0.0..=1.0).contains(&label.alpha));
+                if let Some([start, end]) = label.leader {
+                    let p = view.project(label.anchor).unwrap();
+                    let (w, h) = label.size();
+                    assert_eq!(start, (p.x.round() as i32, p.y.round() as i32));
+                    assert!((label.x..label.x + w).contains(&end.0));
+                    assert!((label.y..label.y + h).contains(&end.1));
+                }
+            }
+            if (660..=662).contains(&i) {
+                visible.extend(names.into_iter().map(str::to_owned));
+                reference_twins |= reference.drawn().windows(2).any(|p| p[0].text == p[1].text);
+            }
+            transitions += live.held.values().filter(|h| h.leaving.is_some()).count();
+        }
+        assert!(reference_twins);
+        for name in ["Zephyr", "Glacia", "Sun", "Home"] {
+            assert!(visible.contains(name), "missing {name} during shots 28/29");
+        }
+        assert!(transitions > 0);
+    }
 
     #[test]
     fn the_scale_bar_takes_one_two_five_steps_in_the_unit_of_its_range() {

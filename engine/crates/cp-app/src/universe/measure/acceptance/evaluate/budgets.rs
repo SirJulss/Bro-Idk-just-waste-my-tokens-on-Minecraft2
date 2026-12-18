@@ -14,6 +14,7 @@
 use super::{Gate, Records, array, get};
 use crate::json::Json;
 use std::path::{Path, PathBuf};
+pub(in crate::universe::measure::acceptance) mod e5;
 
 /// Where the guarded U22 runs, their `.guard` folders and the idle recordings live, relative to
 /// `engine/`.
@@ -667,7 +668,11 @@ fn read_idle(text: &str) -> Json {
 /// Every attempt log and idle recording under [`GUARDED_DIR`], with the report and the clock
 /// trace each valid attempt published.
 pub(in crate::universe::measure::acceptance) fn load(engine: &Path) -> Json {
-    let dir = engine.join(GUARDED_DIR);
+    load_directory(engine, GUARDED_DIR, attempt_log)
+}
+
+fn load_directory(engine: &Path, directory: &str, attempt: fn(&Path, &Path) -> Json) -> Json {
+    let dir = engine.join(directory);
     let mut logs = Vec::new();
     collect(&dir, &mut logs);
     logs.sort();
@@ -685,11 +690,11 @@ pub(in crate::universe::measure::acceptance) fn load(engine: &Path) -> Json {
         .unwrap_or_default();
     idle.sort();
     Json::object()
-        .with("directory", GUARDED_DIR)
+        .with("directory", directory)
         .with(
             "attempts",
             logs.iter()
-                .map(|log| attempt_log(engine, log))
+                .map(|log| attempt(engine, log))
                 .collect::<Vec<_>>(),
         )
         .with(
@@ -1261,6 +1266,12 @@ fn value_or_reason(report: &Json, line: Line) -> Json {
 /// The lines of `route` on its three counted runs (L37 (5)): each run within every line, the
 /// largest value reported.
 fn judge_route(g: &mut Gate, route: &str, reports: &[&Json]) {
+    judge_paired(g, route, reports, reports);
+}
+
+// LICHT G6 supplies the original eight High runs and their independently
+// guarded E4 pairs. U22 itself keeps both sources in a single report.
+fn judge_paired(g: &mut Gate, route: &str, reports: &[&Json], controls: &[&Json]) {
     let check = |g: &mut Gate, name: &str, values: Vec<Result<f64, String>>, limit: f64| {
         let reasons: Vec<_> = values
             .iter()
@@ -1291,6 +1302,7 @@ fn judge_route(g: &mut Gate, route: &str, reports: &[&Json]) {
         check(g, line.name, values, line.limit);
     }
     // The lighting lines of each group with requested frames, and their frames_requested check.
+    let reports = controls;
     let requested = |j: &Json, group: &str| {
         j.at(&format!(
             "universe.gpu_ms.lighting_delta.{group}.frames_requested"

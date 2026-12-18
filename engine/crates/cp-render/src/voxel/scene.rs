@@ -31,6 +31,9 @@ use crate::error::RenderError;
 use crate::gpu::GpuContext;
 use crate::scope::capture;
 
+#[cfg(feature = "ray-query")]
+pub(super) mod rays;
+
 /// The upload queue a mesh waits in (docs/STREAMING.md §6.5). Every flush serves the
 /// interactive lane before the streaming lane; groups ([`VoxelScene::apply_group`]) come
 /// before both and always complete in the next flush.
@@ -528,6 +531,9 @@ pub enum VoxelError {
 /// [`VoxelRenderer`](super::VoxelRenderer), which binds the buffers once.
 #[derive(Debug)]
 pub struct VoxelScene {
+    /// Only the opted-in device keeps upload vectors after writing the pool.
+    #[cfg(feature = "ray-query")]
+    retain_rays: bool,
     /// H-F2 enables the stored light slots when a universe lighting table is bound.
     pub(super) universe_lighting: bool,
     state: SceneState,
@@ -572,6 +578,11 @@ impl VoxelScene {
             )
         })?;
         Ok(Self {
+            #[cfg(feature = "ray-query")]
+            retain_rays: gpu
+                .device
+                .features()
+                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
             state: SceneState::new(limits),
             pool,
             items,
@@ -865,6 +876,10 @@ impl VoxelScene {
                 u64::from(write.first_quad) * QUAD_BYTES,
                 bytemuck::cast_slice(&write.quads),
             );
+            #[cfg(feature = "ray-query")]
+            if self.retain_rays {
+                self.state.retain_ray_upload(write);
+            }
         }
         let (item_writes, item_write_bytes) = self.write_items(gpu);
         self.cost = FlushCost {

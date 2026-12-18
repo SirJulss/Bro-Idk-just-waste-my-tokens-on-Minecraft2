@@ -12,10 +12,16 @@ use cp_universe::RefFrame;
 use std::collections::VecDeque;
 
 pub(super) fn measure(name: ProbeName) -> Result<Json, Failure> {
+    with_settings(name, None)
+}
+pub(super) fn with_settings(
+    name: ProbeName,
+    settings: Option<super::Settings>,
+) -> Result<Json, Failure> {
     let data = match name {
         ProbeName::Holes => {
             return holes(|route| {
-                let report = bench::measure(route, true, None)?;
+                let report = bench::with_settings(route, true, None, settings)?;
                 report
                     .get("checks")
                     .cloned()
@@ -25,17 +31,19 @@ pub(super) fn measure(name: ProbeName) -> Result<Json, Failure> {
         ProbeName::Switch => {
             let mut rows = Vec::new();
             for name in [RouteName::Kiesel, RouteName::Thalassa] {
-                rows.push(switch(name)?);
+                rows.push(switch(name, settings)?);
             }
             Json::object().with("routes", rows)
         }
         // Every pass opens its own session, so that none depends on the passes before it.
-        ProbeName::Handover => photometry::handover()?,
+        ProbeName::Handover => photometry::handover(settings)?,
         other => {
             // The on/off direct-sun exposures must sample the same rays.
-            let mut s = Session::configured(
+            let mut s = Session::open_render(
                 StreamMode::DETERMINISTIC,
                 (other == ProbeName::Phases).then_some(false),
+                false,
+                settings,
             )?;
             match other {
                 ProbeName::Positions => silhouette::positions(&mut s)?,
@@ -94,8 +102,9 @@ fn held_scene_pair(
     event: u32,
     held: cp_universe::Scene,
     switched: &[RgbaImage; 3],
+    settings: Option<super::Settings>,
 ) -> Result<(Json, bool), Failure> {
-    let mut control = Session::open(StreamMode::DETERMINISTIC)?;
+    let mut control = Session::open_render(StreamMode::DETERMINISTIC, None, false, settings)?;
     let route = control.scene.route(name)?;
     let first = route.sample(0.);
     control.settle(&first)?;
@@ -151,8 +160,8 @@ fn held_scene_pair(
     Ok((Json::from(comparison), identical))
 }
 
-fn switch(name: RouteName) -> Result<Json, Failure> {
-    let mut s = Session::open(StreamMode::DETERMINISTIC)?;
+fn switch(name: RouteName, settings: Option<super::Settings>) -> Result<Json, Failure> {
+    let mut s = Session::open_render(StreamMode::DETERMINISTIC, None, false, settings)?;
     let route = s.scene.route(name)?;
     let first = route.sample(0.0);
     s.settle(&first)?;
@@ -249,7 +258,7 @@ fn switch(name: RouteName) -> Result<Json, Failure> {
     }
     drop(s);
     for (index, event, held, images) in controls {
-        let (pair, same) = held_scene_pair(name, event, held, &images)?;
+        let (pair, same) = held_scene_pair(name, event, held, &images, settings)?;
         let row = std::mem::replace(&mut events[index], Json::Null);
         events[index] = row.with("held_fixed", pair).with("held_identical", same);
     }

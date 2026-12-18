@@ -200,13 +200,42 @@ pub fn forecast(
     classify: &dyn Fn(LodKey) -> NodeClass,
     subtree_empty: &dyn Fn(LodKey) -> bool,
 ) -> Forecast {
+    forecast_with_eyepiece(
+        config,
+        desc,
+        snapshot,
+        views,
+        grid_views,
+        classify,
+        subtree_empty,
+        None,
+    )
+}
+
+/// Run the same independent selection walk as [`forecast`] with the optional
+/// LICHT C10 detail demand. The target must match both the grid and the view.
+#[allow(clippy::too_many_arguments)] // A17 inputs plus the live eyepiece target
+pub fn forecast_with_eyepiece(
+    config: &StreamConfig,
+    desc: &GridDesc,
+    snapshot: &VoxelSnapshot,
+    views: &[ViewDesc],
+    grid_views: &[GridView],
+    classify: &dyn Fn(LodKey) -> NodeClass,
+    subtree_empty: &dyn Fn(LodKey) -> bool,
+    target: Option<(GridId, crate::ViewId)>,
+) -> Forecast {
     let params: Vec<ViewParams> = grid_views
         .iter()
         .filter(|v| v.draw)
         .filter_map(|v| {
             let d = views.iter().find(|d| d.id == v.view)?;
             let bias = cp_core::det::clamp(d.lod_bias, 1.0, 1.5);
-            Some(ViewParams::new(d, v, config, bias, desc.cube.as_ref()))
+            let mut params = ViewParams::new(d, v, config, bias, desc.cube.as_ref());
+            if target == Some((desc.grid, d.id)) {
+                params.request_eyepiece_detail(config.tau_px);
+            }
+            Some(params)
         })
         .collect();
     let shape = snapshot.shape();

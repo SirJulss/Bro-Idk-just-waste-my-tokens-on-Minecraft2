@@ -163,6 +163,15 @@ pub struct PassDesc {
 /// Why a frame graph declaration or its use in a frame is wrong.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum FrameGraphError {
+    /// A layered render pass must be encoded in one uninterrupted sequence.
+    #[error("incomplete or out-of-order layered render pass")]
+    LayerOrder,
+    /// Invalid renderer options before transient allocation.
+    #[error("invalid frame graph settings: {reason}")]
+    InvalidSettings {
+        /// The violated invariant.
+        reason: &'static str,
+    },
     /// Two passes or two transients have the same name.
     #[error("the frame graph has two {what} named {name:?}")]
     DuplicateName {
