@@ -1,12 +1,15 @@
 # From engine/: powershell -NoProfile -ExecutionPolicy Bypass -File docs/bench/e4/pair/run.ps1 -Route flight
+# Builds take no lock. The pair runs are GPU steps: -SkyPasses runs through gpu-run.ps1 (guard and
+# lock), the other drivers run under the machine-wide GPU lock of UNIVERSUM.md L36 (8) (guard.ps1).
 param([Parameter(Mandatory=$true)][string]$Route,
       [string]$Reference='target/u11-baseline', [switch]$Universe,
       [ValidateSet('vulkan','dx12')][string]$Backend='vulkan', [switch]$BuildOnly,
       [switch]$SkyPasses, [string]$BuildDirectory, [switch]$ClockTrace)
 $ErrorActionPreference='Continue'
+. "$PSScriptRoot/guard.ps1"
 $engine=(Resolve-Path "$PSScriptRoot/../../../..").Path
 $saved=@{}
-foreach ($key in 'CP_CACHE_DIR','CP_BACKEND','CARGO_NET_OFFLINE','RUSTC_WRAPPER','TEMP','TMP') {
+foreach ($key in 'CP_CACHE_DIR','CP_BACKEND','CARGO_NET_OFFLINE','RUSTC_WRAPPER','TEMP','TMP','CP_GPU_LOCK') {
     $saved[$key]=[Environment]::GetEnvironmentVariable($key)
 }
 Push-Location $engine
@@ -65,11 +68,12 @@ try {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         if ($BuildOnly) { Write-Output $driver; exit 0 }
         $out=[IO.Directory]::CreateDirectory((Join-Path $base 'paired-sky')).FullName
+        # The L36 (7) guard of gpu-run.ps1 voids and repeats a disturbed pair as a whole, under the lock.
         if ($ClockTrace) {
             $prefix=Join-Path $out "$Backend-$Route-clock"
-            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -SkyPair -OutputFile "$prefix.csv" -ClockOutput "$prefix-gpu.csv"
+            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -OutputFile "$prefix.csv" -ClockOutput "$prefix-gpu.csv"
         } else {
-            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -SkyPair -OutputFile (Join-Path $out "$Backend-$Route.csv")
+            & "$PSScriptRoot/gpu-run.ps1" -Executable $driver -DriverArgs @($Route) -OutputFile (Join-Path $out "$Backend-$Route.csv")
         }
         exit 0
     }
@@ -77,10 +81,15 @@ try {
     & rustc @flags --extern "reference=$oldTarget/release/libcp_app.rlib" --extern "current=$newTarget/release/libcp_app.rlib" "$PSScriptRoot/main.rs" -o $driver
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if ($BuildOnly) { Write-Output $driver; exit 0 }
-    if ($Universe) {
-        & $driver (Join-Path $base "paired/$Route") universe bench --route $Route
-        exit $LASTEXITCODE
-    } else {
+    # The pair driver is a GPU step: it runs under the machine-wide lock, and a step it starts
+    # finds CP_GPU_LOCK set (L36 (8)).
+    $lock=Enter-GpuLock -Step "run.ps1 -Route $Route" -Checkout $engine
+    $env:CP_GPU_LOCK=$lock.Note
+    try {
+        if ($Universe) {
+            & $driver (Join-Path $base "paired/$Route") universe bench --route $Route
+            exit $LASTEXITCODE
+        }
         $ErrorActionPreference='Stop'
         $out=[IO.Directory]::CreateDirectory((Join-Path $base "a-gates/paired/$Route")).FullName
         $session=Join-Path $out ([Guid]::NewGuid().ToString('N'))
@@ -93,19 +102,21 @@ try {
             & $driver $session bench --scene cube --route $Route
         }
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        $ErrorActionPreference='Stop'
-        # Publish one complete set tied to its source runs. A partial repeat
-        # must never mix timing observations from two sessions.
-        $sections=@(('"baseline_acceptance":'+$before), ('"head_acceptance":'+$after))
-        foreach ($name in 'old-1','new-1','new-2','old-2') {
-            $sections+=('"'+$name+'":'+[IO.File]::ReadAllText((Join-Path $session "$name.json")))
-        }
-        $tmp=Join-Path $session 'paired.tmp'
-        $dst=Join-Path $out 'paired.json'
-        [IO.File]::WriteAllText($tmp,'{'+($sections -join ',')+'}',[Text.UTF8Encoding]::new($false))
-        # Move fails if another run published a set meanwhile; nothing is replaced.
-        [IO.File]::Move($tmp,$dst)
+    } finally {
+        Exit-GpuLock $lock
     }
+    $ErrorActionPreference='Stop'
+    # Publish one complete set tied to its source runs. A partial repeat
+    # must never mix timing observations from two sessions.
+    $sections=@(('"baseline_acceptance":'+$before), ('"head_acceptance":'+$after))
+    foreach ($name in 'old-1','new-1','new-2','old-2') {
+        $sections+=('"'+$name+'":'+[IO.File]::ReadAllText((Join-Path $session "$name.json")))
+    }
+    $tmp=Join-Path $session 'paired.tmp'
+    $dst=Join-Path $out 'paired.json'
+    [IO.File]::WriteAllText($tmp,'{'+($sections -join ',')+'}',[Text.UTF8Encoding]::new($false))
+    # Move fails if another run published a set meanwhile; nothing is replaced.
+    [IO.File]::Move($tmp,$dst)
     exit 0
 } finally {
     Pop-Location

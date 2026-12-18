@@ -163,9 +163,10 @@ no E2 scene and not E3's `cube` scene.
 - **I14 Additive hooks.** Every hook keeps the E2 and E3 images at its default: setters, new
   structs, new traits, never new fields in `FrameInput`, `Lighting` or `ObjectDesc`
   (`STREAMING.md:809-815`, D24 at `:1760`). The E2/E3 commands build
-  `VoxelRenderer::new_legacy`, whose images U11 certifies; `VoxelRenderer::new`, which carries
-  the hooks, must draw the same images at its default on every backend and draw path, covered by
-  a per-backend test (L23).
+  `VoxelRenderer::new_legacy`, whose voxel shaders are frozen at `d4f65059` and whose images U11
+  certifies (L34); `VoxelRenderer::new`, which carries the hooks, must draw the same images at its
+  default on every backend and draw path, covered by a per-backend test (L23) and, before E4
+  acceptance, by the 31 U11 showcases rendered through it on Vulkan and on DX12 (L34 (4)).
 - **I15 Bodies are data.** A new body, system file or generator configuration needs no code
   change (`ARCHITEKTUR.md` §1 principle 2): generator, generator parameters, atmosphere, photometry and
   placement come from the system file (§3.9).
@@ -189,7 +190,7 @@ no E2 scene and not E3's `cube` scene.
 | geometry / hand-over / point | `s ≥ 4 px` / object-fade level `round(16·clamp((s − 2)/2, 0, 1))`, point weight `1 − level/16` / `s < 2 px` |
 | terrain → far cube | slots ≥ 1, from 20 px down to 10 px of edge-on size, cube share `1 − smoothstep(10², 20², s²)`, faded to 0 near the sun's disc (§6.6, L32) |
 | splat | pixel-integrated isotropic Gaussian, σ = 0.6 px, 5 × 5 px footprint renormalised to Σ = 1 (A) |
-| glare of bright points | Moffat β = 2.5, r₀ = 2 px, truncated at 16 px, ≤ 8 % of the energy, energy conserved (A) |
+| glare of bright points | Moffat β = 2.5, r₀ = 2 px, ≤ 8 % of the energy, energy conserved (A); stars and planet points keep the profile truncated at 16 px; for the sun's splat the profile is tapered by (1 − r²/256)² to zero at 16 px and renormalised (beauty round 1, 2026-12-07) |
 | light slots / occluders | 16 per frame / 8 per frame, ≤ 2 per receiving slot |
 | SOI hysteresis (physics) | `SOI_MARGIN = 0.005`: enter a child at `d < 0.995·R_c`, leave the current SOI at `d ≥ 1.005·R` |
 | N rule | N = argmin of `a_b` over cube bodies with `a_b < 25·R_b`; switch to M when `a_M < 0.8·a_N`; N is lost above `27.5·R_N` |
@@ -590,7 +591,7 @@ pub fn luminosity_density(offset: DVec3, lut: &ColorLut) -> [f64; 3];   // W/m³
 pub fn milky_way_radiance(observer: &GalaxyPos, direction: DVec3, exclude_radius: f64) -> [f64; 3];
 pub fn bake_sky_rows(observer: &GalaxyPos, size: u32, rows: core::ops::Range<u32>, out: &mut [[f32; 4]]);
 pub fn bake_volume(size: [u32; 3], out: &mut [[f32; 2]]);       // x-fast, nx·ny·nz texels, emission and optical depth per pc
-pub const GALAXY_BAKE_VERSION: u32 = 2; // catalogue v2 (L7, L33)
+pub const GALAXY_BAKE_VERSION: u32 = 3; // catalogue v2 (L7, L33); colour, clumpy dust, volume (beauty round 1, §6.4)
 ```
 - **Placement.** `SystemDef` has no `SystemId` or galaxy link today (`cp-universe/src/system.rs:97-103`),
   yet `FrameId::System` needs a `SystemId` (`cp-core/src/ids.rs:175`); home's id and position exist
@@ -891,7 +892,8 @@ impl<'a> TickUniverse<'a> { pub fn new(system: &'a SystemDef, soi: &'a SoiTable,
   `min(1, edge/40,960)`, landmarks only on `cubeplanet:heimat` (`STREAMING.md:549-551, 680-690`).
   `cubeplanet:cube_flat` → `CubeFlatSource`; a plane generator or an unknown key on a cube body is
   an error. Heimat has no parameters, so its `GeneratorIdentity` equals the E3 cube scene's and the
-  disk mesh cache is shared. With H-G1 WP-G's builder is reused.
+  base source can share its disk mesh cache. The E4 render snapshot has a separate cache
+  identity where it covers distant terrain (L29). With H-G1 WP-G's builder is reused.
 - **Grid per cube body b**: `GridDesc { grid: GridId::Body(b), roots: RootSet::body(L),
   cache_salt: Some(hash_str(key)), cube: Some(CubeFrame { centre: (o, o, o), half_edge: R }) }`
   (`STREAMING.md:320-324, 340-342, 1324-1327`), all added at scene start (bootstrap without fade,
@@ -960,26 +962,36 @@ or map view draws ≤ ≈ 900 chunks outside that count; the frame-time gates bo
 - **Glue.** E3's `PreparedBackend` resolves `ChunkKey.grid` through its registration map. `SceneSink` borrows `VoxelScene` and `SinkState`. E4's `UniverseBackend` uses `MeshBackend::prepare(&self, key: ChunkKey, mesh: &ChunkMesh)` on workers (`STREAMING.md:347-356`).
   Without H-G1, E4 implements both with the same upload rule (`STREAMING.md:719-726, 1341-1349`); a
   test compares the prepared ranges with WP-G's on 200 keys.
-- **Body albedo (decision D19, L32).** `prepare` takes the regular quads of every layer of a
-  root-level mesh, each with its own face f (its normal), and splits them into root cells. A cell
+- **Body albedo (decision D19, L32, L37).** The glue takes the regular quads of every layer of a
+  root-level mesh, each with its own face f (its normal), and splits them into root cells, for the
+  root builds at load (below) and in every `prepare` of a root chunk. A cell
   counts for f when `Face::from_dominant_axis` of the centre of its face towards f, in body-centred
   coordinates, gives f. Its column is f with the cell's two tangent lattice indices (whole-body
   integers, never chunk-local indices or truncated metres). Its candidate holds that centre's height
   along f and the linear average colour of the quad's own material (`GpuMaterial.average_color`, the
   face material the G-buffer draws) times the ground tint of the material's tint class at that
-  centre (`albedo::ground_tint`: class 0 untinted, class 3 the class tint only). A re-prepared chunk
-  replaces every candidate it gave before; per column the greatest height over all root chunks wins,
-  so retries, edits and the order of `prepare` give the same result. `BodyAlbedo.faces[f]` is the
+  centre (`albedo::ground_tint`: class 0 untinted, class 3 the class tint only). A root chunk built
+  or prepared again replaces every candidate it gave before; per column the greatest height over all
+  root chunks wins (on a tie the first root chunk in key order), so retries, edits and the order of
+  the builds give the same result. `BodyAlbedo.faces[f]` is the
   unweighted mean over the columns of f that have a candidate; a face without any candidate after
   the switch keeps `albedo · tint`. The six means are cached and refreshed whenever a root chunk's
-  candidates change (it is prepared again or becomes void). Points, the far cube, the hand-over, moonlight,
+  candidates change (it is built or prepared again, or found void); frames only read them. Points, the far cube, the hand-over, moonlight,
   planetshine and the exposure field use them (L28), so point and geometry share the colour a
   distant observer sees; buried faces (sea floor under water, ground under canopies) do not count.
-  `albedo · tint` from the system file serves on all six faces until every one of the eight root
-  chunks has either been prepared or finished its build without a quad (a void root contributes no
-  candidate and counts as contributed; `prepare` is not called for it, so the switch reads the root
-  nodes' build state from the streamer, and a root chunk that becomes void drops the candidates it
-  gave); probes and repeat shots measure after that switch.
+  Before the first frame `Worlds::load` builds the eight root meshes of every body from its snapshot
+  as the streamer's single jobs do (classify, padded sample, mesher with the same tables), on the
+  job system, and takes their candidates in key order. A root that classifies empty is void: it
+  contributes no candidate and counts as contributed, as does a root whose mesh has no quad.
+  `albedo · tint` from the system file serves on all six faces of a body only while one of its eight
+  root chunks has neither been built nor found void, so every body uses its measured faces from the
+  first frame, also one whose roots the streamer builds only when it needs them; the switch never
+  reads the streamer's build state (L37). A root whose build fails at load is logged and gives
+  nothing until the streamer prepares it. A later `prepare` of a root chunk replaces its candidates
+  (the same ones while the world is unedited). Edits (E4 makes none) build every root chunk that an
+  edit's receipt touches again in the same way: the rebuilt root replaces its candidates, and a root
+  chunk that becomes void drops the candidates it gave. Probes and repeat shots measure after the
+  switch, from their first frame.
 - **Sink fallback for H-F3's fade.** Without object fade the sink sets every resident chunk of a
   hidden body to `FadeCmd::Hidden` (only roots exist then; hidden items draw nothing,
   `STREAMING.md:888-893`) and the hand-over is a hard switch at 2.0/2.4 px.
@@ -1011,10 +1023,11 @@ Today's passes run in declared order, each at most once (`cp-render/src/frame_gr
    `FrameExtras` where a body whose projection reaches the view has a cube share `far.x` > 0, a rim
    weight > 0 or a geometry weight strictly between 0 and 1 (slots ≥ 1 from 20 px down to the point
    at 2 px, and any body, slot 0 included, in its rim band): a full-screen pass that writes the TAA
-   output with the hand-over and rim correction of far terrain (§6.6) into the HDR target, then the
-   far bodies' projected hulls, which multiply T in the HDR alpha by each other body's `T_k` (§6.4,
-   §6.6) and raise the receiver depth to the front of each body's bounding sphere where its hull
-   covers the pixel (elsewhere the scene depth). Composite and the sky pass then read these outputs;
+   output with the hand-over and rim correction of far terrain (§6.6) into the HDR target, its alpha
+   multiplied by the `T_j` of every overlapping hull other than that of the body it assigns the
+   pixel to (§6.4, §6.6), then the far bodies' projected hulls, which write no colour (L37) and
+   raise the receiver depth to the front of each body's bounding sphere where its hull covers the
+   pixel (elsewhere the scene depth). Composite and the sky pass then read these outputs;
    the TAA history keeps the unmodified resolve (§6.7);
 6. **`sky_layer`**: `FrameExtras::record_sky` into the sky target, reading `depth` and the T in
    `resolved` (§6.7; on `far_terrain` frames that pass's outputs); the analytic far cubes add their
@@ -1107,7 +1120,9 @@ every body (Kiesel then reads the central 13 % of Heimat's maps).
   follow the source orientation. Test the geometric factor before applying an atmospheric umbral
   glow floor of `0.01·glow_rgb` (A). Kiesel can cast an umbra on Heimat, and Heimat on Kiesel.
 - **Camera and transits.** The same CPU fraction f dims sky colours (zenith × `(0.02 + 0.98f)`,
-  horizon × `(0.3 + 0.7f)`, A) and the frame’s direct sun colour. Lit bodies take their own
+  horizon × `(0.3 + 0.7f)`, A) and the frame’s direct sun colour. As f → 0 the horizon's remaining 30 % turns to
+  the low sun's orange (1.770, 0.841, 0.310), luminance-normalised, at its own luminance:
+  `f·day + 0.3·(1 − f)·lum(day)·orange` (beauty round 1, 2026-12-07). Lit bodies take their own
   `sun_visible` from `sky_objects`; with an occluder listed for their slot, points and far cubes
   use the per-face visibility `v_f` of §6.4 (L32). For the resolved stellar image, mask the actual occulted part
   with foreground depth/T or nearer point coverage. Apply each obstruction once. For the unresolved
@@ -1153,15 +1168,20 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
   cosine between its outward normal and the ray towards the observer. Multiply by a positive,
   deterministic granulation and spot pattern keyed by face and local UV. It co-rotates with the cube.
   For the full unobscured silhouette S normalise this combined weight W in solid angle:
-  `I(ω) = (1 − ε)·E_cam·W(ω)/∫_S W dΩ`. Allocate ε = 1e-6 of the flux to a corona whose intensity
+  `I(ω) = (1 − ε)·E_cam·W(ω)/∫_S W dΩ`. Allocate ε = 3e-6 of the flux to a corona whose intensity
   outside S falls exponentially with shortest angular distance to the outline (e-folding width
-  0.1·√Ω_S, where Ω_S is the full core solid angle).
+  1.0·√Ω_S, where Ω_S is the full core solid angle), drawn to 5 widths beyond the outline
+  (`CORONA_SHARE`, `CORONA_WIDTH`, `CORONA_REACH` of `cp_render::sky`; beauty round 1, 2026-12-07). U14's isolated
+  sky around the covered sun stays below 1/255 at exposure 1; a corona ring visible at Kiesel's outline in totality
+  is left to E5.
   Normalise over the full outline before viewport clipping, eclipses, extinction and exposure.
   Thus rotation redistributes the same luminosity-based flux. Occulting the core reveals the corona.
 - **Sampling and mirrors.** Size is the square root of the projected hull area in output pixels,
   before viewport clipping. Below 1.5 px draw the §2.3 splat with the same integrated flux including
   the corona. Use the same telescope gain on both sides of this solar hand-over (unity). At and
-  above 1.5 px draw the resolved cube. With E4 active, the lighting-pass
+  above 1.5 px draw the resolved cube; it keeps the splat's glare: core and corona give up
+  `0.08·smoothstep(4, 32, peak)·(1 − smoothstep(1.5, 16, size))` of the flux, which the sun's splat draws as glare
+  (beauty round 1). With E4 active, the lighting-pass
   background omits `sun_core`. On mirror rays `sun_core` uses the reflected ray’s first stellar face,
   the same pose, face radiance and filtered polygon edges. The inactive E2/E3 path keeps its
   original background and reflection (U11).
@@ -1172,6 +1192,17 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
 - **Galaxy volume** (map, D > 30 pc): a 256 × 64 × 256 RG16F volume (16.8 MB) from `bake_volume`,
   ray-marched at full resolution with ≤ 64 steps and early termination; fallback 32 steps (A).
 - **Catalogue v2 (L7).** The 50 pc sample retains stars down to the telescope limit. From 50 to 150 pc, `observed_sky` adds individually generated catalogue stars whose apparent V magnitude reaches 6.5 at the observer. Both samples use the same positions, flux law and colour table. The visitable-cell digest stays pinned, and the outer sample has a separate digest over its sorted IDs and magnitudes. U16 confirmed 48 stars in the v1 night capture against a requirement of 300. The Milky Way panorama uses the same 150 pc constant: its full diffuse light starts at 150 pc, and between 50 and 150 pc it carries only stars fainter than V 6.5 (§3.8, `GALAXY_BAKE_VERSION` 2). With v2, 245 of 249 candidates were confirmed at the planet-lit night start (P = 14,607, L30, L33).
+
+- **Galaxy bake v3 (beauty round 1, 2026-12-07).** Starlight in `DISC_COLOR` (0.966, 1.006, 1.037) and
+  `BULGE_COLOR` (1.167, 0.981, 0.700) at the population's luminance; the disc's light gathered with an extra 1,000 pc
+  scale height. Dust is clumpy: v2 dust × (0.1 + 3·ridged noise, 3 octaves from 260 pc), reddening (0.92, 1.0, 1.10).
+  Version 2's light bounds the luminance in every direction. The volume spans ±(20, 5, 20) kpc, the bulge's
+  exponential continued beyond ±2.5 kpc and tapered over its last 150 pc, tinted by the ray's closest approach
+  (2/6 kpc).
+- **Faint telescope population (beauty round 1, `cp_universe::FaintSky`, `FAINT_VERSION` 1).** Stars beyond 50 pc
+  of V 6.5–14.5 in cells of 0.2° in galactic axes, following the density and the v3 dust per cell, seeded by the
+  cell; generated on a worker for eyepieces up to 3.5° and shown exactly 4 frames after they are requested; drawn
+  like catalogue stars. The catalogue is unchanged.
 
 ### 6.5 Day, night, exposure (`cp-app/src/universe/light.rs`)
 - **Sky colours** come from E2's unchanged `daylight(Sun { elevation, azimuth })`
@@ -1200,6 +1231,37 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
   the E2 look; E5 replaces the model). Fallback without H-F7: exposure stays after HDR storage
   (`composite.wgsl` as today) and only the sky layer is pre-exposed; moonlit terrain may band
   (recorded).
+- **Perception in live frames (beauty round 1 of E4, 2026-12-07).** `LightInput.perception` switches the following
+  on in live frames only; the photometer path (`light::calculate_controlled`, fixed exposure) keeps it off, so U13–U16
+  measure the physical image.
+  - *Brightness caps of resolved bodies.* Both caps take the luminance `L_f` of the body's brightest sunlit face as
+    the eye sees it (Lambert on the §6.4 face albedos, through the camera's air, from the uneclipsed irradiance; a
+    face turning into view counts with `smoothstep(0, 0.15, cos)`), and `w = smoothstep(4 px, 10 px, s)` of its
+    edge-on size, and `σ = smoothstep(0.002 %, 0.01 %, s²/(W·H))`, its share of the frame (beauty round 2); points
+    below 4 px keep their flux. (a) Wherever the field meter sets P, `P ≤ 0.45/(L_f·w·σ·in_view·v)`, with
+    v = 1 − surface weight for the home body and on the ground with air, 1 − n·surface weight for the other bodies on
+    airless ground, else 1. (b) Where P stays with the field (the ground at night and at dusk), every lit far body
+    (slot ≥ 1) takes one factor `k = min(1, L_b(s)/(L_f·P·w))` on terrain, cube and point (I10), with L_b = 0.7 up to
+    16 px of edge-on size and 2.7 from 32 px, geometric in between. (c) An eclipse that dims a far body's light by d
+    (its Lambert faces, each face's 16-point visibility with §6.3's umbral glow floor) shows on a body under its cap
+    as d^0.6: its factor is `min(1, k·d^−0.4)`. (d) On airless ground the field meter's share fades as the sun sets,
+    `n = 1 − smoothstep(−2°, 0°, e)`: the ground's meter is `max(E_horizontal, (1 − n)·field)`, and every lit far body
+    takes the further factor `min(1, 0.45/(L_f·P·w·σ·in_view))` on terrain, cube and point; outside the eyepiece.
+  - *Dark-adapted diffuse night sky.* At night on the ground with air, with weight `1 − smoothstep(−20°, −18°, e)`
+    times the surface weight: the Milky Way panorama and the galaxy volume take `g = max(1, P_dark/P)` with
+    P_dark = 1e6; the three background colours rise to at least 1.5 times the night floor at P_dark as the sky pass
+    shows it (past `sky_gain`), floor colour (0.686, 1.003, 1.901) as `(c⁴ + F⁴)^¼` per channel; below the panorama
+    luminance 2e-8 lighting units (before any gain) the dark-adapted panorama falls by `(L/2e-8)²`, so the sky beside
+    the band shows at 10–12 codes while the band, its dust lanes and the bulge keep their light
+    (`SkyRenderer::set_diffuse_gain`, `set_diffuse_contrast(exponent, reference)`; exponent 0 leaves the bake as
+    baked; the galaxy volume is unaffected; beauty round 2). Floor and contrast fade with the adaptation; U16's CPU
+    pre-report models the contrast and its P is unchanged. The adaptation fades out as
+    Kiesel's light in the zenith colour rises from 2 to 20 times the night floor. P, the ground's ambient light, the
+    stars and the points keep their values. P_dark is 1e6, not 3.7e6, because at 3.7e6 the CPU pre-report gave U16's
+    gated pan value as 2.07 %.
+  - *Eclipses.* In live eye frames on the ground with air, an eclipse raises P at most 3.5 times over the target of
+    the same view without it.
+  - *Map fill.* The map's brightening is 3 % of the sunlight at the home body and also acts in the `far.y` mix.
 
 ### 6.6 Hand-overs
 - **Terrain ↔ cube ↔ point (L17, L32).** Sizes here are §5.3's edge-on size `s`; `n = ⌊edge /
@@ -1228,8 +1290,9 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
     the nearest surface of a pixel alone, so where the projected hull of a farther body j that still
     shows terrain light lies behind, k's rim weight and `far.x` in `far_terrain` are multiplied by
     `1 − (1 − A_k)·A_j·(1 − far.x_j)`. j is farther when its centre is farther from the eye than
-    k's; j counts only while its geometry is drawn (slot 0 counts with `far.x` = 0; a pure point and
-    a body hidden behind the sun never count, although their `far.x` is 0). Outside k's hull k thus
+    k's; j counts only while its geometry is drawn (`rim.y` = 1, §6.7; slot 0 counts with `far.x` = 0;
+    a pure point and a body hidden behind the sun never count, although their `far.x` is 0, nor does
+    a body that a probe's isolation hides). Outside k's hull k thus
     keeps its relief, with its terrain light, in front of j's disc instead of opening a strip of sky
     (A; Kiesel in front of Heimat's disc from about 300 km: up to 2.5 px). Inside the hull
     (`A_k` = 1) the weights are unchanged, so k's terrain and its cube faces stay complementary and
@@ -1251,15 +1314,14 @@ exposure and clamped at 60,000; drawn unjittered with the exact galaxy → rende
     including `far.x` = 1; where other bodies' hulls overlap the pixel it multiplies their `T_j` in
     (never k's own hull on top of its `T_k`). A farther body's faces and the sky behind are thus
     weighted by the camera-cloud transmission times the product of `T_k` over all nearer bodies, so
-    their light and k's are complementary in the same frame (round 3 multiplies for the faces but
-    takes the minimum in the HDR alpha the sky reads).
+    their light and k's are complementary in the same frame.
   - *What each carries.* The analytic cube and the point carry the Lambert sunlight of
     `lambert_cube_flux(BodyAlbedo)` (L28) with the per-face stellar visibility, camera air and
     clouds, and nothing else. The terrain's planetshine, emission and own haze therefore end across
     20 → 10 px (A until E5): below 10 px a body shows neither I8's planetshine nor its emissive
     glow to the naked eye (Ignis's lava, at most 5.4 px from Heimat; the telescope resolves it). At
-    the gated phases (45° and 60°) Thalassa is expected to lose about 5–7 % across the band from its
-    haze, inside I10. The haze share grows with phase angle and is not gated beyond 60°: from Heimat,
+    the gated phases (45° and 60°) Thalassa loses about 6 and 8 % across the band from its haze
+    (round 4, L37), inside I10. The haze share grows with phase angle and is not gated beyond 60°: from Heimat,
     Thalassa is larger than 10 px only within about 23° of inferior conjunction (phase ≥ 116°, at
     most 16.2 px, cube share 0.44), where its haze-lit crescent dims by more than that as the cube
     takes over; `probe handover` reports one chain pass at 120° next to the gated ones. Terrain, cube, point and
@@ -1355,8 +1417,7 @@ receiver depth (the scene depth, raised to the front of a far body's bounding sp
 projected hull covers the pixel), and `resolved` is the HDR target it writes (the TAA output after
 the hand-over and rim correction of §6.6; alpha = T, re-cut at the rims and multiplied by the other
 bodies' hull transmissions).
-`record_after_lighting` always gets the scene depth and this frame's TAA destination (round 3 still
-passes it the swapped views, L32 (7)); a view it samples is bound from the views that callback
+`record_after_lighting` always gets the scene depth and this frame's TAA destination (L32 (7)); a view it samples is bound from the views that callback
 receives, not from those `prepare` saw. Composite reads `far_terrain`'s target instead of the TAA
 destination, and the TAA history keeps the unmodified resolve. Sample `resolved` only after TAA;
 on `far_terrain` frames sample views bound in `prepare` only in `record_sky` and
@@ -1365,7 +1426,7 @@ TAA accumulation is off, resolve the current HDR and T at unit
 current weight. H-F1/H-F2 must supply current-frame T in resolved alpha even if H-F7's temporal
 alpha filter is deferred. The sky pass samples depth and T. The overlay depth attachment is the
 scene depth, read-only.
-An absent `FrameExtras` skips preparation and all three record callbacks and extra passes and uses the legacy composite.
+An absent `FrameExtras` skips preparation and all three record callbacks and extra passes and uses the live `fs_composite` (no sky term).
 
 **Universe lighting uniform** (`lighting.wgsl` group 0 binding 5, vertex, fragment and compute visibility under L14).
 The active fullscreen triangle prepares slot 0's constant daylight terms once per vertex.
@@ -1407,7 +1468,7 @@ records and reserved bytes are zero. CPU writers and WGSL readers test offsets, 
 | 128, 144 | `SelfShadow` shape lengths in m: edge rounding, outer start, outer width, inner start, then inner width, slab shrink δ, softness w, reserved |
 | 160 | `vec4<u32>` occluder count (0–2), first and second indices into the global occluder array, reserved. Read only the indicated indices. |
 | 176 | `far` (L17, L32, §6.6): x, slots ≥ 1: share of the body's light that the analytic cube and the point carry instead of the lit terrain (0 for a pure point); y: weight of the footprint prefilter of the terrain's shading (§6.2), for slot 0 also the weight of `universe_far_pixel` against slot 0's own shading and one minus the weight of N's limb glow; z: §5.3 geometry weight; w: weight of the D19 material mean. Slot 0 uses y and w at orbital distance, times `1 − w_s` (§6.2); its x and z stay 0. |
-| 192 | `rim` (L32, §6.6): x: rim weight (coverage normalised to the projected reference hull); slot 0 uses it at orbital distance, times `1 − w_s`; y–w reserved |
+| 192 | `rim` (L32, L37, §6.6): x: rim weight (coverage normalised to the projected reference hull); slot 0 uses it at orbital distance, times `1 − w_s`; 0 while y is 0 and once `far.x` is 1. y: 1 while the body's geometry is drawn (point weight below 1, not hidden behind the sun, not hidden by a probe's isolation; slot 0 included, without `1 − w_s`), else 0; a body with y = 1 counts as a farther body j for the clip against the sky only (§6.6), with the weight `y·(1 − far.x)` (slot 0: y); read on the CPU by cp-render. z–w reserved |
 | 208–255 | Reserved |
 
 The CPU supplies uniform light-record colours before P. Apply P once to radiometric terms (§6.5).
@@ -1457,16 +1518,16 @@ fade roles, both endpoints, full and background, plus the E3 level-5/6 water tra
 | Item | Budget |
 |---|---|
 | `sky_layer` in game (glow, ≈ 52,000 stars, ≤ 16 points, sun; and the far-cube faces of bodies below 20 px and their point footprints in the 4 → 2 px band, instanced quads over their own pixel boxes, each box drawn once more with a MIN blend to 60,000; no full-screen clamp in game, L32) | ≤ 0.25 ms GPU P99 |
-| `far_terrain` (post-TAA terrain↔cube hand-over, rim correction, hulls, receiver depth; L32) | ≤ 0.30 ms GPU P99 over the frames that draw it, on `night` and `eclipse` (a target: provisional until measured on an idle machine, never raised) |
+| `far_terrain` (post-TAA terrain↔cube hand-over, rim correction, hulls, receiver depth; L32) | ≤ 0.30 ms GPU P99 over the frames that draw it, on every route U22 reads (L37; a run without a frame that draws it is not measurable; a target: provisional until measured on an idle machine, never raised) |
 | galaxy ray march in the map | ≤ 0.6 ms GPU P99 (replaces terrain cost) |
 | lighting additions (slots, horizon, ambient scale) | ≤ +0.20 ms P99 over a universe-inactive replay; ≤ +0.35 ms in eclipse frames |
 | `overlay_3d` | ≤ 0.10 ms |
 | E4 frame-thread CPU besides `Streamer::update` (frames, ≤ 4 views × 8 GridViews, N/F, records, points, map lines) | ≤ 0.5 ms P99 |
-| start-up E4 work (stars, bakes, 8 ground-map sets) | ≤ 3 s, off the frame thread, inside the Settle (A) |
-| E4 GPU resources | ≤ 96 MB, measured 93,348,880 B with a far body drawn (L32): the ground-map atlas of L24 (34.3 MB), glow 8 MiB, volume 16.8 MB, stars 1.25 MB, the eclipse table, and at 1080p the sky target 16.6 MB, the velocity target 8.3 MB and the shared `Depth32Float` mask/receiver target 8.3 MB; the E4 renderer has no `R16Float` overdraw target |
+| start-up E4 work (stars, bakes, 8 ground-map sets, the 64 D19 root meshes of §5.5, L37) | ≤ 3 s, off the frame thread, inside the Settle (A) |
+| E4 GPU resources | ≤ 96 MB, measured 93,349,136 B with a far body drawn (L32, L37): the ground-map atlas of L24 (34.3 MB), glow 8 MiB, volume 16.8 MB, stars 1.25 MB, the eclipse table, and at 1080p the sky target 16.6 MB, the velocity target 8.3 MB and the shared `Depth32Float` mask/receiver target 8.3 MB; the E4 renderer has no `R16Float` overdraw target |
 
 The GPU additions sit inside the 2.0 ms named reserve (`ARCHITEKTUR.md` §7); the lighting pass
-is already over its 1.6 ms (2.2–3.2 ms, repo `docs/STAND.md:170`), so U22 measures E4's delta
+is already over its 1.6 ms (2.2–3.2 ms, project notes), so U22 measures E4's delta
 against an inactive replay.
 Sum the tile dispatch and the lighting pass within each eclipse frame before taking
 percentiles. The lighting pass includes both draws. An active frame uses a `Depth32Float`
@@ -1475,8 +1536,11 @@ shades the remaining pixels. After TAA the same target holds `far_terrain`'s rec
 cleared for each use and never read across frames (L32). At 1920 × 1080 it occupies
 8,294,400 bytes and the eclipse table occupies 1,036,800 bytes. `far_terrain` is charged to the
 2.0 ms named reserve like `sky_layer` and `overlay_3d`. U22's time lines are judged on an idle
-machine as L33 (6) defines it: no other build, test, bench or GPU client for the whole run, shown by
-the guard log of `engine/docs/bench/e4/pair/gpu-run.ps1`.
+machine as L33 (6) and L36 (7), (8) and (10) define it: no other build, test or bench process and at
+most 3 % (A) foreign GPU time in any sample for the whole run, shown by the guard log of
+`engine/docs/bench/e4/pair/gpu-run.ps1` under the machine-wide GPU lock. From the second run sample
+through the closing sample, the copy-engine time of `System` (the video memory manager) counts as
+the bench's own (L36 (7)). Every time line, GPU and CPU, is read only from such runs.
 
 ---
 
@@ -1529,7 +1593,11 @@ the guard log of `engine/docs/bench/e4/pair/gpu-run.ps1`.
 
 - **Overlays.** Lines, rings, markers and the eyepiece mask in `overlay_3d` (depth-tested, 1.5 px
   analytic AA); labels in the HUD overlay (`cp-render/src/overlay/mod.rs:139-218`), decluttered by
-  priority (focus > planets > moons). A click on a star shows its id, distance, temperature and
+  priority (focus > planets > moons) and coherent in time (beauty round 2): a label keeps the last frame's placement
+  while it stays free; only after it has been blocked for 0.1 s, and at most once a second, it takes the first free
+  placement (with 12 px to spare where there is one), cross-fading over 0.25 s; a blocked label that may not move yet
+  recedes to 30 % opacity within 0.1 s. U19 and L27 stamp labels and leader lines as the frame drew them (both
+  placements while a label cross-fades), at their anchor's depth (a reading, no rule change). A click on a star shows its id, distance, temperature and
   luminosity; warp targets come later.
 - Map lighting is physical plus the fill of §6.2. The exposure is the model of §6.5 evaluated at
   the map camera: near a body it is the eye's; farther out the sun's irradiance falls with the
@@ -1567,6 +1635,8 @@ object poses; WP-F or E5.
 pub enum UniverseArgs {
     Run { route: Option<RouteName>, warp: u32, start_tick: Tick, view: InitialView },
     Shot { source: ShotSource, out: PathBuf },
+    Tour { bodies: Option<Vec<String>>, out: PathBuf },
+    TourHelp,
     Bench { route: RouteName, check: bool, frames: Option<u32>, out: PathBuf },
     Acceptance,
     Probe(ProbeName),
@@ -1660,7 +1730,7 @@ found by deterministic ephemeris searches (`sun_events`, `next_event`) and pinne
 | `transfer` | 20 s on a circular 60 km Heimat orbit in Kiesel's plane (above r_K = 48.8 km, an exact conic, 261.9 m/s, D); an instant prograde burn of ≈ 37–41 m/s onto a transfer ellipse with apoapsis 112–120 km (≈ 1,230–1,320 s, played at ×20, D); departure tick (1 s steps over one Kiesel period, refined) and burn (0.05 m/s steps) searched so that the Kiesel-relative periapsis lies in [7.5, 10] km (above r_K 6.55 km, inside the SOI 11.7 km); at the tick of `next_event` (`EnterSoi(Kiesel)`) the camera's conic is replaced by `hand_over`; capture burn of ≈ 20–26 m/s onto a circular 8.5 km orbit (37.96 m/s, 1,407 s, D) for one orbit at ×20; de-orbit and a 30 s Hermite landing spline in Kiesel's frame joined C¹ to the conic, ending 50 m over the −X face | ≈ 200 s real |
 | `telescope` | at S at the first time Kiesel is ≥ 20° and Thalassa ≥ 15° up: 5 s eye; Kiesel at 3.5° 15 s, 2° 15 s, 0.25° on the terminator 15 s; Thalassa at 1° 15 s; the brightest star at 1° 5 s if the sun is down; 5 s eye | ≈ 90 s |
 | `zoom` | map at S: D = 2 m → 2e21 m log-uniform in 30 s (× 1.027 per frame, D), 5 s hold, back in 30 s; focus Heimat surface → Heimat → system → galaxy → back | 65 s |
-| `night` | S with the sun < −20° and Kiesel down (searched): pan at 0.3 px per frame for 30 s, then 30 s at × 100 warp | 60 s |
+| `night` | S with the sun < −20° and Kiesel down (searched): pan at 0.3 px per frame at the image centre (about 0.6 px at the left and right edges) for 30 s, then 30 s at × 100 warp | 60 s |
 | `eclipse` | 60 km above the sub-Kiesel point at the first solar eclipse after t = 0 (clock × 10), then on the ground in the umbra path looking at the sun, then at the ground | 40 s |
 | `observer` | Primary standing at S; an Omni camera standing on Kiesel's −X face centre | 30 s |
 
@@ -1670,19 +1740,37 @@ found by deterministic ephemeris searches (`sun_events`, `next_event`) and pinne
   report; WP-H's `bench.rs:59` is untouched): the wall-clock time (unix ms) of every route frame's
   submission, so a GPU clock trace maps to frames (L33 (6)); GPU ms of `sky_layer` (with the
   composite pass of the same run reported beside it, L33), of `far_terrain` (P50 and P99
-  over the frames that draw it, with their count, L32), of `overlay_3d`, and the lighting
+  over the frames that draw it, with their count, L32; also P95 and the maximum, and per frame its
+  time, the slots it hands over, the screen area of each such slot's reach rectangle (its hull 2 px
+  wider and its grid bounds widened by the jitter and the search radius), of the box around those
+  rectangles and of the hulls' box, and whether a reach is the whole screen, L37), of `overlay_3d`, and the lighting
   delta against a universe-inactive replay; per grid resident max and mean, drawn by level, draw and
   quantised frames; per view kind, active frames, lag share p99 and max; F, N and scene changes,
   rebases, cuts (declared and undeclared); hand-over ticks with jump m and m/s; representation
-  switches; stars drawn; universe CPU µs (ephemeris, views, lights, sky data); start-up ms; a
+  switches; stars drawn; universe CPU µs (ephemeris, views, lights, sky data; inside views also the report statistics
+  (cut rebuilds, frustum and lag counts) on their own, and for every frame whose total exceeds
+  0.5 ms its index and its bucket values, L37); start-up ms; a
   timeline every 0.5 s (t, F, N, altitude, speed, frame ms, resident). `--check` = Deterministic
   replay with `validate()` every frame and the background-hole check (`STREAMING.md:1389-1391`).
-  Outputs: `engine/docs/bench/e4/e4-<route>.json`, `engine/docs/bench/e4/acceptance.json`.
+  Outputs: `engine/docs/bench/e4/e4-<route>.json`, `engine/docs/bench/e4/acceptance.json`. U22's
+  time lines come only from guarded runs under `engine/docs/bench/e4/u22/`: each published report
+  with its clock trace and its `<name>.guard/attempt-NN.jsonl` (rule version, commit, executable
+  hash, lock time and bench creation time; the waiting samples (phase `wait`, outside the verdict),
+  the 30 window samples (`pre`), the run samples (`run`) and the closing sample (`close`), each with
+  every process's class (for `System` per engine type), engine split and percentage; the verdict),
+  and the idle recordings `u22/idle-NN.jsonl` of L36 (8); process names are restricted as L36 (12)
+  says. The unguarded `e4-<route>.json` are records (L33 (6), L36 (7)–(12)).
 - **Probes** run in Deterministic mode, isolate a body by object fade (H-F3) and read silhouettes
   from the albedo debug view and depth through `request_depth_readback`/`take_depth`
   (`cp-render/src/voxel/renderer.rs:636-647`); photometry is measured from a camera in space at a
-  fixed exposure; `holes` reuses WP-H's probe functions if public, otherwise its own check.
+  fixed exposure; `probe handover` opens a fresh session (GPU context, renderer and scene) for every
+  pass and fails without measured D19 faces (L37); `holes` reuses WP-H's probe functions if public, otherwise its own check.
   `probe shimmer` measures the `night` route's start and the darkest instant of its §8.3 night (L33).
+  Per instant it lists every complete track with its class, its crowding (every drawn source less
+  than 5 px away in x and in y in any pan frame) and nearest drawn source, the field factor's own
+  scatter, and its undivided (L33) and flux-normalised (L36) values, and every planetary point with
+  its crowding in its aimed pan; it reports the focal length and the 5 px reach it used (L36 (2)–(4),
+  (6), (11)).
 
 ### 8.5 E4 showcase (fixed in `universe::showcase::SHOWCASE`, kept under `target/beauty/`)
 | # | Name | View |
@@ -1694,7 +1782,7 @@ found by deterministic ephemeris searches (`sun_events`, `next_event`) and pinne
 | 4 | crescent-shine | thin evening crescent with Heimatshine |
 | 5 | eclipse-ground | inside Kiesel's umbra: covered sun, darkened sky, horizon glow |
 | 6 | eclipse-orbit | 60 km up: Kiesel's polygonal umbra and the penumbra from the extended cube sun |
-| 7 | lunar-eclipse | Heimat's night side, red-brown Kiesel |
+| 7 | lunar-eclipse | Heimat's night side, red-brown Kiesel; mid-totality (midpoint of the centre's umbra entry and exit, all 8 corners in the umbra), Kiesel ≥ 10° up, sun ≤ −20° (R1 of beauty round 1, 2026-12-07) |
 | 8 | planets-dusk | twilight with Thalassa and Ignis |
 | 9 | tele-kiesel-quarter | 3.5°, quarter phase, relief at the terminator |
 | 10 | tele-kiesel-detail | 0.25° on the terminator (level-1 terrain) |
@@ -1716,6 +1804,18 @@ found by deterministic ephemeris searches (`sun_events`, `next_event`) and pinne
 | 28, 29 | zoom c0/c1 | `zoom` at system scale, pair |
 | 30, 31 | transfer d0/d1 | `transfer` at the SOI hand-over, pair |
 
+**Owner set (the owner, 2026-12-07; `universe::showcase::owner`).** Shown to the judges of the two beauty rounds of
+L38 (3) as amended; outside U11's identity set, which keeps shots 0–31 (`FIXED_SHOTS`). Every camera follows from the
+ephemeris and the body data at a fixed game time.
+
+| # | Name | View |
+|---|---|---|
+| 32 | kiesel-flyover-heimatrise | t = 72,075 s: a low pass 0.97 km over Kiesel's +Z face, 3 km from its limb (stable orbits start 6.5 km from the centre, from where the face sits in the frame like a table top); Heimat, 96 % lit, just clears the limb (0.5°); the face lit at 22° from behind the camera; 45° field |
+| 33 | sun-cube | t = 0: the cube sun from 302 km, 60 % of the frame height; fixed exposure 1e-4 (a solar filter: the automatic exposure stops at 1 and clips the faces to white) |
+| 34–41 | portrait-heimat, -kiesel, -cinder, -ignis, -thalassa, -glacia, -zephyr, -relikt | each body 45° off the sun direction at a corner of its cube (three faces, the most lit faces, no other body's disc in the frame), 60 % of the frame height; other bodies' discs excluded from 4 px. A portrait keeps its time while the view shows three lit faces there (Thalassa, Relikt: t = 0); otherwise the first time within two years with the sun ≥ 15° (else ≥ 10°) above three faces and a free view (Heimat 21,000 s, Glacia 112,200 s). Kiesel, Cinder, Ignis and Zephyr can never light three faces (the third gets at most 1.6°, 4.2°, 2.2°, 7.5° in two years) and keep two (R9 of beauty round 1, 2026-12-07) |
+| 42–47 | ground-cinder, -ignis, -thalassa, -glacia, -zephyr, -relikt | provisional until the themes of E6: eye 1.7 m on a lookout of an equatorial face on the first morning with the sun 25° up; level view, the sun 60–120° to the side |
+| 48 | heimat-edge-ridge | Heimat's signature (`docs/PLANETEN.md`), t = 78,560 s: on the ridge of the start face's nearest edge (+Z/+Y, 18.9 km from the start), looking along it; both faces fall away at right angles in low sun from behind (13°); Kiesel, 93 % lit, 15° above the ridge |
+
 - **Judges** (`ARCHITEKTUR.md` §9, Beauty review): all 14 criteria. Focus: the art director on composition
   with bodies in the sky, mood of day, dusk and night, colour harmony of sun, sky and Milky Way,
   eclipses; the world designer on scale (sizes, distances, the map), variety (bodies told apart by
@@ -1731,6 +1831,780 @@ found by deterministic ephemeris searches (`sun_events`, `next_event`) and pinne
   pale and blue-washed, the night moon bright with Heimatshine on a crescent's dark part; stars stay
   still points of varied colour in pans; eclipses have a polygonal umbra and soft edges; the zoom never jumps; the
   telescope image is stable while tracking.
+
+### 8.6 Lift test (L35; opt-in, not acceptance evidence, not E4 scope)
+
+Pending revision (L35 (18)): the owner wants the deck in space; until the revision, §8.6.1–§8.6.6 describe the superseded deck at 960 m and no build round starts. Nothing in this section is an E4 gate, and the evaluator takes no gate from it; nothing in it binds E4 work. No table row in it, or anywhere outside §9, begins with `| U`, because the evaluator scans the whole file for gate rows (`cp-app/src/universe/measure/acceptance/evaluate.rs:713-728` [afb77f5b: 720-735; 296bafe7: 640-655]). (A) and (D) keep their meaning from the conventions: (A) is an assumption decided without measurement, which the first lift round that measures it confirms or corrects, and a failed assumption is reported, never silently changed; (D) is derived here from cited values (script-checked on 2026-12-06). Code citations are `crate/path:line` at commit `f39949d2`. The bodies package's round 4 (`afb77f5b`) and the sky package's round 3 (`296bafe7`) land before the build and move some of these lines; such a citation adds the line at that commit in brackets, as above, and the builder finds it in the merged tree by the named symbol. Positions are body metres of Heimat; on the lift axis, h is the height above the +Z face-centre reference surface (body z = 20,480 m) and r the distance from Heimat's centre. Ids: checks LK, LR, LG and LN, shots LS, build rounds LB0–LB8 (§8.6.8); L with a bare number is a lead decision of §14.
+
+#### 8.6.1 Scene and data
+
+**8.6.1.1 Placement.**
+
+The lift axis is body x = y = 0 on +Z. The spin axis is +Y, so +Z is equatorial. On this axis ρ = z, the cube field points exactly along −Z, and the centrifugal term ω²z points along +Z (`cp-universe/src/gravity.rs:9-28, 425-456`). The plumb line is therefore the tether at every height (LK2). The polar face-centre axes (±Y) are plumb as well, but only the four equatorial ones have a synchronous radius. At S, which may lie up to 4,096 m off-centre (`cp-worldgen/src/cube/source.rs:377-390`), a straight tether would be 8.3° off vertical at 7.7 km.
+
+**Placement verdict (part of LK1).** It reads the anchor's 25 × 25 m footprint plus 2 m:
+- g_c, g_min and g_max come from the unclamped `CubeSource::surface_height`. `World::ground` clamps to sea level (`cp-app/src/universe/worlds.rs:33-42` [296bafe7: `ground_top` 33-41, which `ground` at 58-60 calls]), so the unclamped value is needed for a sea floor to count. g_top = max(g_max, sea level).
+- Landmark boxes (`cp-worldgen/src/cube/landmarks.rs:67-87`: towers from 400 m along +u of S, fins along +v, the plaza 200 m along −u), tree trunks, tree crowns, and water. Trunks and crowns are the level-0 cells over the footprint whose block carries the `log` or `leaves` tag, read from Heimat's CPU snapshot (§8.6.5.1).
+
+The verdict:
+- **Pass** if no landmark, trunk or crown meets the footprint and g_top ≤ 160 m.
+- Water is allowed. The base then reaches the floor, and the report names the water depth.
+- Otherwise the same geometry moves, as data, to −Z, then +X, then −X.
+- If all four faces fail, the face with the fewest obstructed cells is used, with crowns accepted and reported but never a landmark. If no face is left, LK1 is red and the lead decides.
+
+All numbers below assume ground at sea level.
+
+**8.6.1.2 Parts.**
+
+Boxes are integer and half-open in each part's own lattice. h is the height above the reference surface; r is the distance from the centre.
+
+| Part | Geometry | Material | Mass (D) |
+|---|---|---|---|
+| Anchor | Lattice offset by 0.5 m in u and v, so its faces lie on half-integer body planes. Base [−12.5, 12.5)² × h [g_min − 4, g_top + 12). Skirt [−12.5, 12.5)² × [g_min − 64, g_min − 4), visual only, hides gaps against coarse terrain. Step [−6.5, 6.5)² × [g_top + 12, g_top + 20). Socket [−2.5, 2.5)² × [g_top + 20, g_top + 24). Tether point A at (0, 0, g_top + 24). | dressed stone; socket dark basalt | 3.09e7 kg without the skirt (30 × the pull) |
+| Deck | [−16, 16)² × h [958, 960) minus the shaft [−2, 2)². Parapet on the outer cell ring × [960, 961). Eight 2 × 2 × 2 m bollards at (±15, ±15), (±15, 0), (0, ±15) × [960, 962); they replace the parapet cells they cover. | dressed stone; bollards dark basalt | 5.913e6 kg; centre of mass at h 959.135 |
+| Node | [−2, 2)² × h [1,005, 1,009) | dark basalt | 1.888e5 kg |
+| Counterweight | [−32, 32)² × r [259,553, 259,617); centre r 259,585 (h 239,105) | dark basalt | 7.733e8 kg |
+
+**Hand-over hulls (§8.6.3.2):**
+- anchor: [−12.5, 12.5)² × [g_min − 4, g_top + 24);
+- deck: [−16, 16)² × [958, 961), the slab plus parapet. The bollards drop out below 4 px; they carry about 6 % of the edge-on silhouette along a face normal and up to about 14 % at oblique azimuths, and LG4 reports it.
+- node and counterweight: their own boxes.
+
+**8.6.1.3 Ropes.**
+
+The joint data hold the surface points. The drawn ends reach 0.3 m into their blocks.
+
+| Rope | End a | End b | Loaded / rest length (D) | Ø |
+|---|---|---|---|---|
+| T0 lower tether | Heimat: A | node bottom centre, h 1,005 | 981.00 / 980.22 m | 0.64 m |
+| T1 upper tether | node top centre, h 1,009 | counterweight bottom centre, r 259,553 | 238,064 / 236,175 m | 0.64 m |
+| legs 1–4 (corner) | bollard tops (±15, ±15, h 962) | node (±1.5, ±1.5, h 1,005) | 47.048 / 46.849 m, 23.94° from vertical | 0.23 m |
+| legs 5–8 (mid-edge) | (±15, 0, 962) and (0, ±15, 962) | (±1.5, 0, 1,005) and (0, ±1.5, 1,005) | 45.069 / 44.887 m, 17.43° | 0.23 m |
+
+- The tether runs through the shaft and clears its walls by 1.68 m.
+- It is interrupted only by the node block, which carries 72.8 MN (4.5 MPa over 16 m²).
+- All eight leg lines meet at (0, 0, h 1,009.78) (D); LK1 asserts this.
+
+**8.6.1.4 Look and own identity.**
+
+| Rope | Ø | Build | Lay length, hand | Colour (sRGB) | Roughness |
+|---|---|---|---|---|---|
+| Trosse (T0, T1) | 0.64 m | six strands around a core | 4.0 m, right | #5A4632, tarred | 0.6 |
+| Tau (legs) | 0.23 m | three strands | 0.80 m, right | #9C7C54, natural fibre | 0.9 |
+
+- The surface shows helical strand relief, groove darkening and fibre striation.
+- Detail is multiplied by smoothstep(3, 6, projected strand period in px), striation by the same ramp of its own period (below). Below that the rope uses its strand-averaged colour.
+- The strand period is the lay length divided by the strand count: 0.667 m for the Trosse and 0.267 m for the Tau. The Trosse's fade band therefore lies at 104–208 m and the Tau's at 42–83 m (D).
+- **Strand terms.** They are data of each look in `lift.toml` and in `ThinLook`, never shader constants. u is the position across the strands in strand periods, s the distance along a strand in metres. The core is not visible and has no terms.
+  - `relief` (rad): the normal tilts about the strand's direction by relief·sin(2π·u);
+  - `groove`: the albedo factor runs from 1 on a strand's crest to `groove` between strands, as ½(1 + groove) + ½(1 − groove)·cos(2π·u);
+  - `striation_per_m` and `striation`: fibre lines along a strand, an albedo factor 1 + striation·cos(2π·striation_per_m·s).
+  - Relief and groove fade by the strand period as above; striation fades the same way by its own period, 1/striation_per_m. A faded term takes its mean, so the strand-averaged colour is the look colour times ½(1 + groove), and the fade keeps the mean albedo.
+  - Defaults (A): Trosse relief 0.35 rad, groove 0.55, 24 lines per m, striation 0.06; Tau relief 0.45 rad, groove 0.60, 60 lines per m, striation 0.10. They stand in `lift.toml`'s look rows, and lift.json reports the values in use.
+- **Own identity.** The picture's idea, a slab hung from ropes rising diagonally from its edge, is used. No form, item, constant or model is copied from the picture, from Minecraft or from its mods:
+  - the deck is stone with its own basalt bollards;
+  - the ropes end in bollards and a collar node, not in cleats;
+  - the strand looks use our own parameters.
+  - The owner reviews the strand look in LB8; that review changes data only, never shader code.
+
+**8.6.1.5 Materials.**
+
+- Two lift-session copies are appended to the material table: `lift:dressed_stone` (from stone) and `lift:dark_basalt` (from basalt).
+- Each has TERRAIN, GROUND_COVER and TOP_LAYER cleared (`cp-app/src/assets.rs:276-310`). Clearing TERRAIN is necessary and sufficient: the lighting pass gates land and relief sampling on `grass || terrain` (`cp-render/src/shader/wgsl/voxel/lighting.wgsl:1532, 1603-1655` [afb77f5b: 1595, 1669-1721]).
+- The lift command builds its renderer from `gpu_materials()` plus the two copies, through `VoxelRenderer::new(gpu, config, materials, albedo)`, so `stage.rs` is unchanged.
+- No existing material id moves, and `content/` is unchanged.
+
+**8.6.1.6 Data (cp-app `universe/lift/data.rs`; moves to cp-physics in P2).**
+
+```rust
+pub enum RopeEnd { Body(String), Part(u8) }              // body key, e.g. "cubeplanet:heimat"; or index into parts
+pub struct RopeAnchor { pub end: RopeEnd, pub local: DVec3 } // metres in that grid's lattice (body grid: body + grid_offset)
+pub struct RopeJoint { pub a: RopeAnchor, pub b: RopeAnchor, pub min_length: f64, pub max_length: f64,
+                       pub stiffness_n_per_m: f64, pub look: u8 }   // PHYSIK's distance joint; k = EA/L0
+pub struct LiftPart { pub name: String, pub placement: DAffine3, pub boxes: Vec<(IAabb, u8)>, pub hull: IAabb }
+pub struct LiftDef { pub faces: [Face; 4], pub parts: Vec<LiftPart>, pub ropes: Vec<RopeJoint>,
+                     pub constants: RopeConstants, pub pull_n: f64 }
+```
+
+- **No session ids in the file.** `lift.toml` names ends by body key or part index, never by `BodyId` or `EntityId` (I18; §12 item 2; `cp-core/src/ids.rs:11-12`).
+- **At load:**
+  - the key resolves to `GridId::Body`, for this session only;
+  - each part becomes a renderer object (`ObjectId`).
+  - A part is not a streamer grid, so I12 is unaffected. It is not a construct either: `GridId::Construct` holds a save-wide `EntityId` (`cp-core/src/ids.rs:146-151, 186-192`; `PHYSIK.md`, Crate and ownership, Ids).
+- **In P2,** cp-physics allocates the construct `EntityId`s and persists body references through the save's `BodyTable` (`PHYSIK.md`, Determinism, saves, co-op). The joint fields stay as they are.
+- **Joint values:**
+  - min length 0, max length = rest length;
+  - stiffness EA/L0, with EA 1.448e10 N for the tethers and 1.870e9 N for the legs. This is the rope's material stiffness, separate from the solver's joint softness (60 Hz, ζ = 2, `PHYSIK.md`, Solver).
+  - No damping is stored; P2 decides it. The force law that P2 needs for these values is proposed in §8.6.6.
+- **`RopeConstants`:**
+  - 940 kg/m³, 1.2 GPa breaking stress, 45 GPa modulus, referred to the unloaded section;
+  - the counterweight band [250, 270] km (A);
+  - minimum safety factors 3 for the tethers and 5 for the legs.
+- The data live in `lift.toml`, read with `include_str!`.
+- **`lift.toml`** (schema "lift-def-1") holds authored values only; values marked (D) are computed at load and never stored.
+  - Top level: `schema`, `pull_n`, `faces` (fallback order) and `[constants]` (`density_kg_m3`, `breaking_pa`, `modulus_pa`, `band_m`, `factor_tether`, `factor_leg`).
+  - `[[look]]`: `name`, `diameter_m`, `strands`, `core`, `lay_m`, `right_hand`, `srgb`, `roughness` and the strand terms of §8.6.1.4.
+  - `[[part]]`: `name`, `datum` (`ground` for the anchor, `surface` for deck and node, `solved` for the counterweight), `offset_m` (the anchor's [0.5, 0.5]), `hull`, and `[[part.box]]` with integer `min` and `max` and `block` (`stone` or `basalt`). An anchor bound is a pair such as `["g_min", -4]` or `["g_top", 12]`. Later boxes replace earlier cells, so the bollards replace the parapet cells they cover.
+  - Coordinates are face-relative (u, v, h) and are placed on the chosen face at load.
+  - `[[rope]]`: `a` and `b`, each `{ body = "cubeplanet:heimat", local = [...] }` or `{ part = 1, local = [...] }`, and `look`. A body end uses the anchor's datum pairs, so A is `[0, 0, ["g_top", 24]]`; a part end is relative to its part's datum.
+  - Masses use the base pack's block densities: `cubeplanet:stone` 2,700 kg/m³ and `cubeplanet:basalt` 2,950 kg/m³ (`engine/content/base/blocks/terrain.toml:30, 96`).
+  - In `LiftPart.boxes` the `u8` is 0 for `lift:dressed_stone` and 1 for `lift:dark_basalt`; material ids are assigned at load.
+  - Rest lengths, `max_length` and stiffness follow from the statics at load. `lift.json` stores the resolved `RopeJoint`s, and LK4's round trip applies to that form.
+  - The diameter table takes the smallest whole-metre edge that gives an anchor pull of at least 10 MN with the counterweight's centre at r = 259,585 m, then re-solves r.
+
+**8.6.1.7 Why this representation.**
+
+**No voxels:**
+- E4 has no edit path.
+- Heimat's octree ends 10,923 m above +Z.
+- A voxel rope is drawn 2.6–6 px wide at every distance.
+
+**Renderer objects:**
+- The path is the one `cp-app/src/universe/measure/tracking.rs:22-49` uses: not streamed, outside the caps, 4 of the 256 objects.
+- Their own lattices plus Legacy up mode mean no ground map is sampled (`cp-render/src/shader/wgsl/voxel/gbuffer.wgsl:894-917`) and texel coordinates stay small.
+- Each part is a rigid body with a static pose, which is what P2 needs.
+
+#### 8.6.2 Statics
+
+**8.6.2.1 What holds what (D; ground at sea level).**
+
+**Mass convention.** Diameter and density refer to the unloaded rope, and rope mass is λ0·L0, so it is conserved. The loaded linear density is λ0/(1 + T/EA). Along the axis, T + T²/(2EA) − λ0·Φ_eff(z) is therefore constant, with Φ_eff taken exactly from the gravity profile.
+
+| Element | Value |
+|---|---|
+| Anchor pull | 10.000 MN (counterweight centre re-solved to 259,585 m) |
+| T0 at the node's foot | 12.90 MN |
+| Deck weight (effective g 9.792 m/s²) | 57.90 MN |
+| Corner / mid-edge leg tension | 7.92 / 7.59 MN (equal vertical shares, set by the rest lengths) |
+| T1 above the node | 12.90 + 1.85 (node) + 57.90 + 0.14 (legs) = 72.79 MN |
+| T1 at r_sync | 120.92 MN, 375.9 MPa, safety factor 3.19 |
+| T1 at the counterweight | 118.66 MN; counterweight's outward acceleration 0.1534 m/s² |
+| T1's own mass | 7.14e7 kg (λ0 302.4 kg/m) |
+
+No part needs support from above.
+
+**8.6.2.2 Gravity on the axis (D).**
+
+| Height | g (m/s²) | Effective g (m/s²) |
+|---|---|---|
+| up to 1,024 m | 9.81 | 9.79 |
+| 2 km | 9.54 | 9.52 |
+| 4 km | 7.86 | 7.84 |
+| 8 km | 5.07 | 5.05 |
+| 50 km | 0.828 | 0.770 |
+| 100 km | 0.284 | 0.184 |
+| 150.3 km (r_sync) | 0.141 | 0 |
+| 239.1 km (counterweight) | 0.061 | −0.153 |
+
+**8.6.2.3 Heights, material, elasticity, diameters.**
+
+**Heights.**
+- r_sync = 170,762 m, 150,282 m above the face.
+- The air top is 8 km; the voxel headroom of 10,923 m does not matter for objects.
+- Kiesel's hull covers tether heights 94.4–104.7 km.
+- N is lost at 563.2 km, well beyond the lift.
+
+**Material.**
+- Steel offers 178 kJ/kg against a 170.1 kJ/kg rise in effective potential from the ground to r_sync. The lift therefore needs fibre-class rope (the test constants of §8.6.1.6).
+- Without a counterweight, a uniform tether would have to reach r = 696.3 km.
+
+**Elasticity (D).**
+- T1 stretches 1,889 m; T0 stretches 0.78 m; the legs stretch 0.18–0.20 m.
+- The legs sag 4–5 mm and are drawn straight.
+
+**Swing and twist (D).**
+- The eight legs are concurrent at h 1,009.78 m. With a static node the deck's slow modes are two swings, at first order rotations about that apex, and a twist about the lift axis.
+- Swing: 13.8 s (13.5 s as a point mass). The stiffness is m·g_eff·d (d = 50.64 m from the apex to the centre of mass, 2.93e9 N·m/rad) plus the legs' geometric term Σ T·ρ·n·sin²φ/L (ρ, n: distances of a leg's deck and node ends from the apex; φ: the angle between the leg and the tilt axis), 3.30e8 N·m/rad. That term adds 11.3 %, because the legs end 5.0–5.2 m short of the apex. A pivot at the apex would give 14.5 s.
+- Twist: 30.8 s. Only the leg tensions restore it: Σ T·r_n·r_b/L = (V/H)·Σ r_n·r_b = 4.54e7 N·m/rad, with V 7.24 MN per leg, H 43 m and r_n, r_b the horizontal radii of a leg's node and bollard ends (Σ 270 m²), against I_z = 1.095e9 kg·m². By symmetry it does not depend on EA.
+- The stiff modes are a 0.90 s bounce and two 0.63 s rocking modes.
+- The node's lateral mode on the tethers is 134 s.
+- LK3 computes the full small-oscillation spectrum numerically as the P2 input.
+- The P2 proposal of §8.6.6 releases the deck from a 3° swing and a 20° twist. There it stays below PHYSIK's sleep speed (0.05 m/s) for at most about 9 and 18 ticks at each turning point, the periods differ from the small-oscillation values by +0.03 % and −0.22 %, and every leg stays taut (at least 0.168 m of stretch, at most 8.54 MN).
+
+**Release (P4).** A part released beyond r = 215,147 m escapes, so the counterweight would escape. A part released at r_sync stays on a 155.2 m/s circular orbit.
+
+**Diameter table (D).** The counterweight radius must stay in [250, 270] km (LK3), so a thicker tether needs a larger counterweight edge, chosen by the rule of §8.6.1.6:
+
+| Tether Ø | 64 m counterweight alone would sit at | Edge needed (whole m) | Re-solved r | Safety factor at r_sync |
+|---|---|---|---|---|
+| 0.50 m | 242 km | 61 m | 256.1 km | 2.33: fails |
+| 0.64 m | 259.6 km | 64 m | 259.6 km | 3.19 |
+| 0.80 m | 286 km | 69 m | 257.7 km | 4.03 |
+| 1.00 m | 327 km | 75 m | 258.6 km | 4.84 |
+| 1.25 m | 385 km | 83 m | 258.6 km | 5.55 |
+| 1.50 m | 439 km | 91 m | 258.8 km | 6.04 |
+| 2.00 m | 522 km | 107 m | 258.3 km | 6.61 |
+
+**8.6.2.4 Deliberately static.**
+
+- Rigid co-rotation in the body frame; straight ropes.
+- No wind, no climbers, no rope collisions. Kiesel passes through the tether: a joint has no collision shape and celestial bodies follow their ephemeris (P4).
+- Deck bending is about 4–5 MPa (estimated), so the deck is described as a post-tensioned stone deck; this is reported, not modelled.
+- PHYSIK applies Coriolis and centrifugal terms to bodies (`PHYSIK.md`, Time stepping, Fictitious forces) and to characters in the far regime; a character standing on a structure uses near-regime apparent gravity without them (`PHYSIK.md`, Characters and items, Apparent gravity), and below `float.enter` (0.5 m/s²) it floats (Floating, P4). On the tether that apparent gravity falls below 0.5 m/s² at h 70.2 km, or at 64.5 km with the rotating-frame terms; at r_sync it is 0.141 m/s² instead of 0, so a character floats there either way (D). Whether a standing character gets these terms belongs to P4.
+
+#### 8.6.3 Drawing
+
+**8.6.3.1 The thin drawer.**
+
+**Where it runs.**
+- `cp_render::thin::ThinRenderer` has its own `ShaderLibrary` over `BUILTIN_FILES` plus `thin/wgsl/{thin, air}.wgsl`, like the sky and map drawers (§6.7).
+- It implements `FrameExtras::{prepare, record_sky, pipeline_count}` with 2 pipelines: lit and coverage. Facet mode is a uniform variant of the lit pipeline. `pipeline_count` has no default (`cp-render/src/extension.rs:39` [afb77f5b: 57]): the drawer returns 2, and `LiftExtras` returns 7 + 1 + 2.
+- It binds its own 8 KiB copy of the frame's universe table at group 0 binding 5 (`cp-render/src/shader/wgsl/universe/light.wgsl:16` [afb77f5b: 22]).
+- cp-app's `LiftExtras` forwards:
+  - `prepare` to the sky, map and thin drawers;
+  - `record_sky` to the sky drawer and then the thin drawer;
+  - `record_overlay_3d` to the map, so the eyepiece mask stays on top.
+- Lift frames call `render_with(Some(&mut LiftExtras))` instead of `render_sky_and_map` (`cp-app/src/universe/frame.rs:987-1000` [afb77f5b: 1014-1027]).
+- `render_with` adds an `after_lighting` pass with a full-screen `limit_hdr`, plus a second `limit_hdr` in `sky_layer` (`cp-render/src/voxel/renderer.rs:1564-1574, 1603-1606` [afb77f5b: 1667-1689, 1748-1754]).
+  - Both write 60,000 with MIN, and the HDR target never exceeds it. With the bodies package, `render_with` draws the far-cube faces without their own MIN quads (`far.record(pass, false)`, `cp-render/src/voxel/far_body.rs:784-800` at `afb77f5b`), so the `sky_layer` clamp takes their place. The image therefore equals `render_sky_and_map`'s; LR9 proves bit identity.
+  - They do cost time: one full-screen control pass read P99 0.29–0.33 ms on the shared GPU (`engine/docs/bench/e4/MESSLAUF.md`, paragraph "60-Hz-Kontrolle der Vordergrundtransmission"). Sky round 3 reads that time as the run conditions, not as a floor for a full-screen pass, so the clamps' cost is measured, not inferred: they get their own line (§8.6.5.4 LG8, §8.6.7 item 7, L35 (12)).
+- No change is made to `voxel/renderer.rs`, `pipelines.rs`, `graph_desc`, `extension.rs`, `sky/`, `map/` or any existing WGSL file, except as L35 (6) allows: the bounded render entry if the lead assigns it, and the coverage term of the dependency below with the binding it needs.
+
+**Compositing.**
+- Composite computes `AgX(hdr·x + sky.rgb)` (`cp-render/src/shader/wgsl/voxel/composite.wgsl:70-71, 114`). x is the exposure: 1 in E4 (`cp-app/src/universe/light.rs:299` [afb77f5b: 396]).
+- The drawer writes rgb = c·(L·P − x·B), with B = `ctx.resolved.rgb` at the pixel and P the pre-exposure. Blend is One/OneMinusSrcAlpha on colour; alpha is not written.
+- The result is (1 − c)·(hdr·x + sky) + c·L·P: an over of the scene and of everything drawn before. Because the formula uses x, it holds for any exposure.
+- **Exactness limits:**
+  - half-float rounding of the sky target, ≤ 2⁻¹¹·c·x·B: up to about 5 % of a rope 100 times darker than its background;
+  - behind partial clouds, the c·T rule also removes c·T·a of the cloud's own light, an error of c·T·a·|sky − cloud|, at most 0.25·c·|sky − cloud| (A until E7).
+- Pieces and boxes are sorted back to front on the CPU by mid-distance, so overlapping elements compose correctly.
+- Signed sky values are allowed: hdr·x + sky stays between 0 and 60,000, and AgX clamps (`cp-render/src/shader/wgsl/common/agx.wgsl:82`).
+- **Dependency.** Exactness requires composite's input to stay `hdr·x + sky`. L33 (6) is unchanged by the lift. If an E4 composite entry (L33 (6)) moves an additive sky term out of the sky target, ropes and boxes do not cover that term; the lift then adapts at its merge: the drawer gets a coverage term for it, applied in that composite entry with the binding it needs there (an exception to L35 (6)'s file list, made by the lead; U11 stays byte-identical), and LR6, LG1b and LN8 re-run. They also re-run whenever composite changes.
+- **Exception.** After the L32 merge, the far-cube faces of bodies between 20 and 2 px are recorded after `record_sky` by the bodies package (round 4, `afb77f5b`: `cp-render/src/voxel/renderer.rs:1748-1750`), so they lie on top of ropes and boxes. LK6 checks that this never happens in a shot or ride frame. Otherwise those pixels are excluded from LG1 and LG5 and reported.
+
+**Pieces (CPU, f64, every frame).**
+- Rope anchors are transformed into F.
+- Ropes are culled to the frustum first. Each remaining piece spans at most 1.25× in camera distance and at most 128 px. A rope has at most 128 visible pieces (LK9); the worst case before culling is about 95, beside T1 at r_sync.
+- Pieces are clipped at the near plane in f64 and uploaded as camera-relative f32 endpoints.
+- The strand phase is reduced modulo the lay length in f64.
+- **Layout.** LB2 defines these plain types and LB3 fills them:
+  - `ThinFrame { items: Vec<ThinItem>, looks: Vec<ThinLook>, light: ThinLight, mode: ThinMode, universe: [u8; 8192] }`, with `items` in back-to-front order and `ThinItem::{Cylinder(ThinCylinder), Box(ThinBox)}`;
+  - `ThinCylinder { a: [f32; 3], b: [f32; 3], radius_m: f32, look: u32, phase: [f32; 2], slot: u32 }`: camera-relative render metres; the strand phase at a and b in lays, a's reduced to [0, 1) in f64 and b = a + piece length / lay;
+  - `ThinBox { centre: [f32; 3], half: [f32; 3], rotation: [f32; 4], albedo: [f32; 3], weight: f32, depth_span_m: [f32; 2], slot: u32 }`: the part's mean albedo, the box weight w of c′ (§8.6.3.2) and its own depth span (Occlusion below);
+  - `ThinLook`: one look row of `lift.toml` (§8.6.1.4, §8.6.1.6);
+  - `ThinLight { lighting: Lighting, pre_exposure: f32, space: f32, sea_radius_m: f32, cloud_height_m: f32, cloud_opacity: f32 }`: the frame's `cp_render::voxel::Lighting` as cp-app passes it in `FrameInput` (x is `lighting.exposure`; the copied ambient, fog, fog-cap and thin-air terms read its up, sun, sky, ground, `sky_light`, `sky_gain`, `ambient` and fog fields), and the values cp-app passes to `VoxelRenderer::set_pre_exposure`, `set_space` and `set_cube_body` (`cp-app/src/universe/frame.rs:899-908` [afb77f5b: 926-935]; `sea_radius_m` is 0 without a cube body). The lighting pass reads these from its own frame uniform (`cp-render/src/voxel/renderer.rs:1753-1832` [afb77f5b: 1901-1980]); `ExtrasContext` and `UniverseData` carry none of them;
+  - `ThinMode::{Lit, Coverage, Facet}`.
+  - The drawer packs both kinds into one instance buffer, so each pipeline draws the whole back-to-front list in one instanced draw.
+
+**Coverage.**
+- c = E(δ + w/2) − E(δ − w/2). δ is the signed distance to the projected centreline; w is the projected width.
+- E(t) is the integral over the pixel square of the σ-blurred half-plane {s < t}. With a ≥ b the absolute normal components:
+  E(t) = [G2(t + (a+b)/2) − G2(t + (a−b)/2) − G2(t − (a−b)/2) + G2(t − (a+b)/2)] / (a·b).
+  - G2 is the second antiderivative of Φ(s/σ): σ²·((u² + 1)Φ(u) + u·φ(u))/2 at u = s/σ.
+  - At σ = 0, G2(s) = ½·max(s, 0)².
+- σ = 0.6 px·(1 − smoothstep(1, 2, w)), unchanged.
+- **Flux.** Summed over any pixel column (or row), coverage equals w/|cos θ| at every angle and sub-pixel offset: exact, ≤ 1e-12 in f64 (D). A Gaussian stand-in would ripple by up to 4.9 % at w = 2.5 px (D).
+- **f32 form:**
+  - wide ropes (w ≥ 1 px) evaluate each edge separately with arguments of a few px, clamping E to 0 or 1 beyond the filter's reach;
+  - thin ropes take differences per breakpoint, with a midpoint expansion below w = 0.05 px;
+  - lines with b < 0.01 (A) use the two-term box form.
+  - Result: ≤ 1e-4 per pixel, and section sums within 4.2e-4 relative for widths 0.003–44.5 px (D). A 1e-4 threshold would give 3e-3.
+- **Shape terms:**
+  - Box faces use the exact polygon ∩ pixel area at σ = 0, as the far-body faces do.
+  - At w ≥ 1.5 px a ray–cylinder intersection gives the normal and the strand coordinate.
+  - Below 1.5 px the drawer uses the width-averaged Lambert cylinder (sin φ + (π − φ)·cos φ)/4, times |L⊥|. φ is the angle between the projections of L and V onto the plane normal to the rope axis.
+- **Range:** 456 px wide (1.35 m from the eye, in the shaft) down to 0.0025 px.
+- Projection uses the unjittered `ExtrasContext.render_to_clip` (`cp-render/src/extension.rs:7-21` [afb77f5b: 14-35]).
+
+**Occlusion.**
+- The drawer tests `ctx.depth` in the shader with nine taps.
+- If the rope is in front of or behind all nine, visibility is 1 or 0.
+- Where the taps mix and background lies behind the occluder, visibility is clamp(T / max₃ₓ₃T, 0, 1), from the resolved alpha.
+- Where they mix with geometry, visibility is the fraction of taps the rope is in front of (A).
+- A box in its hand-over band ignores depth samples within its own part's depth span, padded by 1 m, so its own dithered object does not hide it (LG4 tests this).
+- The remaining edge crawl, at most 0.5 px, is reported as its own class.
+
+**Clouds.**
+- The camera's cloud layer is 1,600 m above the camera, for directions at least 0.002 above the horizontal (`cp-render/src/shader/wgsl/voxel/lighting.wgsl:727-801` [afb77f5b: 773-847]).
+- It depends only on the camera's position and direction, and its opacity is 0 above 4 km (`cp-app/src/universe/light.rs:525-531` [afb77f5b: 722-728]).
+- Rope and box points beyond the layer, over background pixels, get c·T.
+- LK11 forbids a part drawn as geometry beyond the layer while the cloud opacity is above 0. Only telescope views could do that, which is why LS11 moved to 5 km; `lift run` applies the same rule in free flight (§8.6.4.2).
+
+**Lighting.**
+- The light terms are evaluated per piece end in the vertex stage and interpolated along the piece, as in L14:
+  - `universe_clear_sun`: U9's ramp, extinction, the dusk gain and H_0;
+  - `universe_extra`'s irradiance;
+  - `universe_ambient`;
+  - the hemisphere-ambient colours;
+  - fog, the fog cap and thin air.
+- The fragment stage evaluates coverage, the cylinder normal, Lambert plus normalised Blinn–Phong (`lighting.wgsl:1802-1814` [afb77f5b: 1868-1880]), strand relief and visibility.
+- The eclipse factor is evaluated per pixel while slot 0's occluder list is non-empty.
+- In a far slot the drawer calls `universe_set_foreground(0, 0)` and then `universe_far_pixel`. This is exact for every lift view in a far slot: those cameras (on Kiesel, in space) have no air and no clouds.
+- Terms copied into `thin/wgsl/air.wgsl`:
+  - Lambert and Blinn–Phong;
+  - the hemisphere ambient of a non-ground pixel with openness 1, including the low-sun side band (`lighting.wgsl:1844-1895` [afb77f5b: 1910-1961]);
+  - fog, the fog cap and thin air (`lighting.wgsl:1331-1363, 1920-1929` [afb77f5b: 1377-1409, 1986-1995]);
+  - their helpers.
+- LR8 and LG3 check parity. E5 moves the copied terms into a shared include.
+- Ropes cast no shadows and get no screen-space shadow or obscurance in E4.
+
+**Budget.** The drawer must stay ≤ 0.10 ms GPU P99, measured as a paired difference. Its time per covered megapixel is reported (LG8).
+
+**8.6.3.2 Solid parts.**
+
+**Objects.**
+- Parts use `add_object`, `insert_chunk`, `set_up_mode` (Legacy), and the pose, slot, fade and moving setters (`cp-render/src/voxel/scene.rs:602-801`).
+- Meshes are hand-built PackedQuads, merged per face and chunk, as `cp-app/src/universe/measure/tracking.rs:31-48` does.
+- Every frame:
+  - pose = Heimat's GridPose ∘ placement, in f64 (the formula of `cp-app/src/universe/frame.rs:832-839` [afb77f5b: 859-866]);
+  - slot = Heimat's slot;
+  - moving = (F ≠ Body(Heimat)).
+- The unchanged lighting pass lights them: the cut, H_0, eclipses, ambient, screen-space shadows within 28 m, fog and TAA.
+
+**Hand-over.**
+- s is the minimum width of the convex hull of the 8 projected corners of the part's hand-over hull (§8.6.1.2), in f64.
+- s ≥ 4 px: geometry only.
+- 4 → 2 px: object fade level round(16·clamp((s − 2)/2, 0, 1)) and box weight w = 1 − level/16.
+- Below 2 px: box only.
+- The box composites with c′ = w·A/(1 − (1 − w)·A), where A is its exact per-face coverage. Each visible face is shaded with its own normal and the material's mean albedo.
+- The pixel then shows A·L + (1 − A)·B, assuming the resolved dither equals its mean (A).
+- **Interior switch.** Because c′ = 1 wherever A = 1, the box covers the part's interior from the first fade level on, and the band only blends the edges. Entering the band therefore switches the interior shading from the object to the box. The size of that step is bounded by LG3's parity (≤ 2 %).
+- Plain weights would leave w(1 − w) of the background showing: 25 % at w = 0.5, as in L32 (4).
+
+**Pixel sizes at 60°/1080 (f = 935.3 px, D):**
+
+| Item | Value |
+|---|---|
+| Tether | 1 px at 599 m; 0.1 px at 5.99 km; 150 px from 4 m (the climb) |
+| Legs | 1 px at 215 m |
+| Deck face-on | 4 px at 7.48 km; 2 px at 15.0 km |
+| Deck edge-on (3 m hull) | 4 px at 701 m; 2 px at 1.40 km |
+| Node | 4 px at 935 m |
+| Anchor (25 m) | 4 px at 5.85 km |
+| Counterweight | 4 px at 15.0 km; 2 px at 29.9 km |
+
+**8.6.3.3 Sun at altitude.**
+
+- Every lift pixel keeps the −1° cut (`cp-render/src/shader/wgsl/universe/light.wgsl:124, 131` [afb77f5b: 145, 152]). On the axis, up = +Z at every height, so ground, deck, tether and counterweight darken together.
+- **Physically:**
+  - The deck keeps the sun until atan((960 + 52)·cos α/(R − 52)) below its horizontal: 2.84° for the sun's azimuth α = 0 from the nearer edge normal, 2.60° at α = 23.5°. Without the 52 m shrink the figure is 2.68° (D). That is about 57 s after the sun's centre crosses the anchor's horizontal, at 0.05° per second. The ground at the axis loses the sun 54 s before the deck, with or without the shrink (D).
+  - The tether stays lit above h = (R − 52)·tan e/cos α − 52, for α < 45°.
+- **Test times** keep the sun at least 3° above the anchor's horizontal. There, smoothstep(−1°, 3°, e) = 1 and H_0 = 1 along the whole axis.
+- E4's factor smoothstep(−1°, 3°, e)·(1 + 1.5·dusk) is the same at every height. Its dusk gain (2.18–2.29 at E_gold) is an E4 grade, not physics; LK7 reports it.
+- The sky-layer sun has no cut (`cp-render/src/sky/wgsl/background.wgsl:118-141`), so dusk images are E5 previews.
+- U9, `lighting.wgsl` and every existing image are unchanged.
+
+**8.6.3.4 Shadow of the deck (optional LB6).**
+
+- In lift sessions the deck's lower metre, [−15.95, 15.95]² × h [958.05, 958.95] with glow 0, becomes a slot-0 occluder. At most 2 occluders are allowed per receiving slot (`cp-app/src/universe/light.rs:430-434` [afb77f5b: 524-528]; `cp-render/src/voxel/renderer.rs:985-991` [afb77f5b: 1009-1015]); occluder records take per-axis half extents (`cp-render/src/bodies.rs:57-62` [afb77f5b: 67-72]; `cp-render/src/shader/wgsl/universe/eclipse.wgsl:159-178`).
+- **Wiring.** The occluder enters through a new `light::calculate_with_occluders(world, input, controls, occluders)`. On the merged tree `calculate` (`cp-app/src/universe/light.rs:155` [afb77f5b: 204-206]) already delegates to `calculate_controlled` ([afb77f5b: 230]); `calculate_controlled` then calls the new function with no occluders, and `calculate` keeps delegating to it. Every `LightInput` literal therefore stays unchanged: seven at `f39949d2` (`cp-app/src/universe/frame.rs:878`; `cp-app/src/universe/measure/hdr.rs:147, 280`; `measure/lighting.rs:93`; `measure/map_checks.rs:102, 602`; `measure/star_detection.rs:136`), nine once both packages have landed ([afb77f5b: `frame.rs:905`, `measure/hdr.rs:170, 286, 428`]; [296bafe7: `measure/photometry/prereport.rs:299`]).
+- **Result.** The ground gets the exact cube-sun polygon shadow. With a face-on sun at the zenith the umbra core is 15.3 m, the penumbra reaches 48.5 m, and the umbra is 1.85 km long; with the sun's cube turned 45° the core narrows to about 8.7 m along the ecliptic (D).
+- **Receivers inside the box** are outside `eclipse_hull`'s domain (`eclipse.wgsl:20-37`; `visible = abs(eye) > half_size` at :28): T0's 0.9 m inside it and the lower half of the shaft walls. They are excluded from LG6 and reported. The drawer treats T0 within the deck's thickness as shadowed by rule.
+- The box ignores the shaft, which physically passes 5.8 % of the sun at the umbra centre (D).
+- **Cost.** L14's +0.278 ms P99 was measured at low contention. L32's paired eclipse delta (+2.69/+1.88 ms) is still open. LB6 therefore runs only if U22's eclipse lighting line passes on the idle machine.
+- Report-only; dropped if LG6 fails.
+
+**8.6.3.5 N and F.**
+
+- On the ride and in every shot except LS12, N = Heimat and F is Heimat's body frame, so the lift is static.
+- Telescope shots set `TelescopeDesc` explicitly: target `Some(Target::Body(heimat))`, tracking on. F is then Body(Heimat).
+- LS12 is shot from Kiesel. There N = Kiesel, F = Body(Heimat) (the telescope's target frame), and Heimat is a far slot.
+- The route stays within 260 km; Heimat's rim band starts at 479 km.
+
+**8.6.3.6 far.y.**
+
+**The problem.** Once L32's prefilter lands, slot 0's `far.y` is frame-wide (§6.2, §6.6): 0.586 at 100 km camera altitude, 0.882 at r_sync and 0.998 at the counterweight (D). The counterweight next to the camera would then be shaded with blended face normals (expected).
+
+**What L35 binds.** Only the fallback: lift parts are drawn as boxes while slot 0's `far.y` exceeds 0.01, that is above about 50 km of camera altitude (D). LS9, LS9s, the ride's end at the counterweight and the counterweight dolly stay previews until the decision below.
+
+**What L35 requests.** A decision of the bodies package, after E4 acceptance:
+- gate `far.y` and `far.w` per pixel by distance: fully on from the eye's distance to N's reference cube minus N's generator hull top (the bound validation already uses, `cp-worldgen/src/cube/source.rs:222-236`), off at half that distance;
+- an identity set of the 32 showcases plus the U12, U13 and U15 probe images, within U11's limits on Vulkan and DX12, with byte identity reported.
+
+**8.6.3.7 What changes, what stays.**
+
+**New:**
+- cp-render: the `thin` module (`src/thin/{mod.rs, kernel.rs, layout.rs, tests.rs}`, `src/thin/wgsl/{thin.wgsl, air.wgsl}`) and `tests/thin.rs` (LR1–LR9).
+- cp-app: `universe/lift.rs`, `universe/lift/*`, `universe/measure/lift.rs`.
+
+**Edited:**
+- cp-render `src/lib.rs`: `pub mod thin;` and its row in the module table of the crate docs.
+- cp-app `universe/options.rs`: `Lift(LiftArgs)`, `LiftHelp`, `LiftArgs` and their parser.
+- `universe.rs`: `mod lift;` and the dispatch.
+- `universe/frame.rs`: about 35 lines, among them a private `lift: Option<lift::Lift>` field of `UniverseScene` (`frame.rs:60-94` [afb77f5b: 60-96]). It is `None` after `load` and is set through a `pub(super)` method; inert without a lift.
+- `universe/run.rs`: `lift run`, with the ride's sampler beside the `Route` slot.
+- `universe/measure/mod.rs`: the module line, and a `Session` constructor that takes the GPU context, the engine and a renderer.
+- `universe/measure/bench.rs`: `pub(super) fn measure_with(s: Session, ride: &dyn RideSampler, check, frames, route: Option<RouteName>)`; `measure(name)` opens its session and passes its route. `RideSampler` (`pub(super)`, since `Session` is private) has `name()`, `duration_s()`, `sample(t_s) -> RouteSample` and `before_frame(&mut Session, index)` for the lift's frame states. The lighting replay runs only for a route.
+- `universe/measure/report.rs`: `header` (`:18`) takes the run's name as `&str`; its one caller passes the route's lowercase name, so route reports stay byte-identical.
+- `universe/measure/holes.rs`: `slab` (`:49`) and `first_hit` (`:69`) become `pub(super)`; visibility only.
+- `universe/measure/hdr.rs`: `LinearReadback::pack` (`:326-377` [afb77f5b: 345-407]) becomes `pub(super)`; visibility only.
+- `cli.rs`: the usage line and the `lift` help text.
+- `tests/universe_cli.rs`.
+- the repository's `.gitignore`.
+- Optional for LB6: `universe/light.rs`.
+
+**Untouched:**
+- the 16 frozen legacy files, without exception (L34 (1));
+- every other existing WGSL file, `voxel/renderer.rs` and `voxel/pipelines.rs`, save the coverage term of §8.6.3.1's dependency and the binding it needs in the E4 composite entry, by the lead at the merge (U11 byte-identical), and the bounded render entry of L35 (6) in `voxel/renderer.rs` if the lead assigns it;
+- `graph_desc`, `extension.rs`, `sky/`, `map/`;
+- `UniverseOptions`, `FrameControls`, `FrameExtras`, `ExtrasContext`, the `UniverseData` layout, `FrameInput`, `Lighting`, `ObjectDesc`, `LightInput`; other crates build `UniverseOptions` and `FrameControls` by literal (`cp-app/tests/universe.rs:270-273, 287-292` [296bafe7: 288-291, 305-310]; `engine/docs/bench/e4/pair/sky.rs:20, 43`);
+- cp-core, cp-universe, cp-stream, cp-voxel, cp-worldgen, content;
+- routes, showcases, `measure/probe.rs`, `measure/shot.rs`, `measure/lighting.rs`, `evaluate.rs`, `cp-app/tests/universe.rs`.
+
+**8.6.3.8 Rejected alternatives.**
+
+| Alternative | Why rejected |
+|---|---|
+| Voxel rope | Inflated by the downsample; E4 has no edit path. |
+| G-buffer tube or hybrid now | Needs a G-buffer hook in shared files; sub-2 px parts are unstable under TAA's 3×3 clip. E5 may revisit. |
+| overlay_3d after AgX | Display-space blend; the rope never reaches the composite input. |
+| Map polylines | Unlit 1.5 px debug look. |
+| A Gaussian stand-in with σ ≥ 0.5 px (the measurement check's alternative) | Ripples about 8.8e-4 px per unit length, blurs near edges, and is not the exact principle of the star splats. |
+| A bounded renderer entry now | Kept as the remedy the lead may assign if LG8's clamp line fails (L35 (6)). |
+| Deck at 4,096 m or 6,000 m | Wrong cloud order, or a switch of the cloud rule. |
+| Slab in the load path | The tether is not continuous and there is no shaft ride. |
+
+#### 8.6.4 Ride and shots
+
+**8.6.4.1 Test times.**
+
+These are deterministic searches. Tests pin properties: the conditions hold, and the chosen tick is the first, checked by brute force. Literal ticks appear only in `lift.json`. Angles are measured at the anchor.
+
+| Name | Condition | Note |
+|---|---|---|
+| E_day | First tick ≥ 0 with the sun 44–46° and rising; Kiesel's hull ≥ 50 km from T1 and N = Heimat on every ride frame over [t, t + 170 s] | expected tick 0 on +Z (sun 45°, Kiesel 27° up, `home.toml:88-89, 166-168`) |
+| E_gold | First later tick with the sun 3.5–4.5° and setting; same Kiesel rule | |
+| E_tele | Kiesel 60–80° from body +Z; sun ≥ 30°; the anchor in view from Kiesel's −X face centre | |
+| E_pass | First closest approach of Kiesel's hull to T1 that lies at 20–40 km, with the sun ≥ 3° at that tick | |
+| E_noon | Sun ≥ 70° | LB6 only |
+
+**Search rules.**
+- Searches step 60 ticks (1 s) from their start and refine to the first qualifying tick; each window they look for lasts longer than 1 s. E_pass looks for a local minimum of the hull's distance in the 1 s samples and refines it to the tick of the minimum. A test brute-forces the 60 ticks before the result (for E_pass, the 60 on each side of it). The fast test covers E_day and E_gold; the others are `#[ignore]`.
+- Sun angles are the elevation of the sun's centre above A's horizontal plane. Rising and setting are the sign of its change over one tick. E_gold searches from E_day; E_tele, E_pass and E_noon search from tick 0.
+- Kiesel's hull is its reference cube (half edge 2,750 m), as in L35 (9). Its distance to T1 is the distance from that cube to the segment from the node's top centre to the counterweight's bottom centre, in Heimat's body frame.
+- E_tele's 60–80° is the angle at A between body +Z and the direction to Kiesel's centre. "The anchor in view" means A stands at least 5° above the plane of Kiesel's −X face at its centre, and the segment from that point to A meets no reference cube.
+- A search that finds nothing within 30 sidereal days (207,360 s) marks its shots absent in lift.json; LK13 is then red and the lead decides.
+
+**8.6.4.2 Ride (168.5 s, 10,110 frames; D).**
+
+Positions are body metres from the axis; h is the height above the reference surface.
+
+| t (s) | Segment | Camera | View and peak |
+|---|---|---|---|
+| 0–10 | ground | (400, −120, ground + 1.7) | pitch 5° → 66°, from the anchor up to the deck; quintic, 0.20 rad/s |
+| 10–19 | to the tether | → (4, 0, g_top + 27) | quintic, 86 m/s; pitch 66° → −40° at 0.39 rad/s |
+| 19–45 | climb beside T0 | (4, 0), up to h 940 | quintic, 66 m/s. Down at the anchor, a 360° look around, then up at the deck's underside. Tether 150 px wide. |
+| 45–49 | to the shaft | → (1.35, 0, 950) | quintic, 4.8 m/s |
+| 49–60 | through the shaft | → eye at h 961.7 | quintic, 2.0 m/s; up at the node, then level |
+| 60–98 | on the deck | Walk to (1.35, −4), then to (−13.5, −4), at 1.4 m/s with 0.5 s ramps (14.5 s). Pan once around and on to the node in 12 s. Node and legs: 1.5 s up, 3 s hold. Lean over the parapet to (−15.9, −4, 962.2) while turning to −65° (3 s). Hold 3 s, rest 1 s. | pan 0.024 rad per frame; lean 0.031 rad per frame |
+| 98–114.5 | out between the legs | → (−22, −7, 990) in 5 s → (−22, −7, 1,040) in 8 s → (−3, 0, 1,040) in 3.5 s | quintic; 10.7 / 11.7 / 10.9 m/s |
+| 114.5–134.5 | climb to r_sync | (−3, 0, …) | log(10 + a) on a quintic over 20 s: peak 0.47·(10 + a), 593 m/s below 2 km, at most 9 % of LK8's step limit. Looking down the tether at −80°. |
+| 134.5–140.5 | hold at r_sync | | down, then level |
+| 140.5–154.5 | to the counterweight | → h 238,923 (150 m below its bottom face) | quintic, 11.9 km/s: 198 m per frame against a TAA cut distance of 15–24 km |
+| 154.5–168.5 | to its sunlit side | → 200 m from the axis at h 239,105, 45° from the sun's horizontal direction (on +Z at E_day: (141, −141)), in 5 s; hold 5 s; then down the tether in 4 s | quintic, 102 m/s, passing T1 2.1 m from its axis (1.8 m from its surface); the sunlit face beside a dark one, 423 × 387 px (a box until the far.y decision); at the end down the tether to Heimat (−90°), Heimat 160 px |
+
+**View keys.** Yaw points toward the axis unless stated. Each change is a quintic over its own interval; LK8 asserts the peaks given here and in the table.
+- 10–19 s: yaw toward the axis.
+- 19–45 s: pitch −40° → 0° in 6 s; yaw +360° in 12 s (peak 0.98 rad/s, 0.016 rad per frame); pitch 0° → 75° in 8 s.
+- 45–49 s: pitch 75° → 85°.
+- 49–60 s: pitch 85° for 6 s, then 0° in 5 s.
+- 60–74.5 s: pitch 0°; yaw toward −x for the whole walk, so the corner needs no turn.
+- 74.5–86.5 s: yaw −523.5°, once around and on to the node's azimuth (16.5° from +x toward +y); peak 0.024 rad per frame.
+- 86.5–88 s: pitch 0° → 72.7°, at the node's centre (peak 0.026 rad per frame); held to 91 s.
+- 91–94 s: the view turns along the great circle from the node to yaw −x, pitch −65° (170°, peak 0.031 rad per frame) while the eye moves to the parapet; held to 98 s.
+- 98–114.5 s: toward the deck centre while flying out, toward the node while rising, then pitch −80° down the tether.
+- 114.5–134.5 s: pitch −80°.
+- 134.5–140.5 s: −80° for 3 s, then 0° in 3 s.
+- 140.5–154.5 s: pitch 0° → 80° over the segment.
+- 154.5–159.5 s: from 80° up to the counterweight's centre (97°, peak 0.011 rad per frame); held to 164.5 s; then pitch 0° → −90° in 4 s (peak 0.012 rad per frame).
+- Declared holds (position held): 74.5–91 s, 94–98 s, 134.5–140.5 s and 159.5–168.5 s.
+- "ground" is `World::ground`, at least sea level.
+
+Notes:
+- The ride is bound by LK8's step rule, not by the route law's 321 m/s below 2 km. It is not a `RouteName` route, and climbing only merges terrain cells that are already resident (expected).
+- The ride has no TAA cuts; F, N and the scene never change.
+- Parts have no collision; LK8 enforces the clearances.
+- A speed-law approach, v = 0.25·min(10 + a, 10 + remaining) over 10 s, would end 7.3 km short (D); the r_sync → counterweight segment is therefore a quintic.
+
+**`lift run`.** The window of `cpe universe run` with the lift loaded, from E_day. It plays the ride once, paced by the wall clock as `universe run` plays a route, and then leaves free flight, map, telescope and warp as in `universe run`. `universe/run.rs` keeps the ride's sampler beside its `Route` slot, because `Route::build` needs a `RouteName` (`cp-app/src/universe/route.rs:54`). In every `lift run` frame, a part beyond the camera's cloud layer while the cloud opacity is above 0 is drawn as its box with c·T (LK11's rule). `lift run` writes no files.
+
+**8.6.4.3 Shots.**
+
+All shots: 60° unless noted, settle plus 32 TAA frames, 1920 × 1080, Deterministic mode. Telescope shots set `TelescopeDesc` as in §8.6.3.5. Poses are on +Z and move with the face as data; "at X" aims the view axis at X, and "yaw toward the axis" points the horizontal view direction at x = y = 0.
+
+| Shot | Time | Pose | Content |
+|---|---|---|---|
+| LS0 | E_day | (0, −650, ground + 1.7), yaw toward the axis, pitch 28.5° | the whole lower lift in one frame: anchor 42 px wide at the bottom edge, T0 about 1 px, deck about 30 px, node 3.6 px (in the hand-over band) 27 px below the top edge, T1 above it to h 1,062 m |
+| LS1 | E_day | on the anchor's step at (4.5, 0, g_top + 21.7), straight up T0 | deck 32 px; deck and node undersides are ambient-only |
+| LS2 | E_day | ground, 3.5 km out, azimuth from LK13's search, at the deck | deck at 15°, 2.9 px, in the hand-over band; tether 0.17 px |
+| LS2t | E_day | same pose, 2° telescope at the deck | deck 273 px, legs 2.0 px, tether 5.5 px |
+| LS3 | E_day | in the shaft at (1.35, 0, 959), down T0 | |
+| LS4 | E_day | deck at (1.35, −4, 961.7), looking up | legs converging |
+| LS5 | E_day | over the parapet at (−15.9, −4, 962.2), −65° | ground over about 85 % of the frame (claimed in LK11) |
+| LS6 | E_day | (0, −2,000, h 959.5), at the deck centre | deck edge-on 1.40 px (box); tether 0.30 px; legs 0.11 px |
+| LS7 | E_day | (−3, 0, h 8,000), looking down | deck 4.25 px |
+| LS8 | E_day | (−3, 0) at r_sync, looking down | |
+| LS9 | E_day | (−3, 0, h 238,923), 150 m below the counterweight, pitch +90° | counterweight 399 px; preview until the far.y decision |
+| LS9s | E_day | 200 m from the axis toward the sun's horizontal direction at h 239,105, at the counterweight's centre | sunlit faces; preview until the far.y decision |
+| LS10 | E_day | as LS9, pitch −90° | tether down to 0.0025 px |
+| LS11 | E_day | (−3, 0, h 5,000), 0.25° telescope at the counterweight | counterweight 67.7 px, tether 0.68 px; above the 2–4 km cloud fade |
+| LS12 | E_tele | eye 1.7 m above Kiesel's −X face centre, 0.25° telescope at the deck centre (0, 0, h 959.5), target `Body(heimat)`, tracking on | far-slot path; preview |
+| LS13 | E_pass | deck at (1.35, −4, 961.7), pitch 90°, the image's up toward Kiesel | Kiesel beside the tether, its centre at most 27.2° from the zenith and its hull inside the frame (D) |
+| LS14 | E_day | (300, 0, h 1,260), at the deck | deck 70.5 px (silhouettes) |
+| LS15 | E_day | under the deck at (25, 0, h 900), pitch 70° | T0 seen through the shaft up to about h 963 m and hidden above; T1 visible above about h 1,073 m; sky through the shaft |
+| LS16 | E_day | (0, −30, h 1,000), at the deck centre (0, 0, h 959.5) | lighting-parity pose |
+| LS17 | E_day | (113, 36, h 1,000), at (0, 0, h 985); the sun behind the camera | the hanging deck from outside: deck 309 px wide, all eight legs (1.5–2.0 px) up to the node, tether 5.0 px from h 930 to 1,040 m |
+| LS18 | E_day | (2,600, −1,500, ground + 1.7), 3 km out, yaw toward the axis, pitch 40° | the tether as one long line across the sky from h 0.53 km to 8.2 km, about 0.2 → 0.08 px; deck 14 × 5.6 px (geometry) |
+| LS19 | E_day | (0, −60, ground + 1.7), yaw toward the axis, pitch 58° | T0 rising from about h 34 m, its strand band (104–208 m) in the frame for LG2; deck about 36 px at the top edge; the anchor lies below the frame |
+| LS1g, LS4g, LS5g | E_gold | golden-hour versions | |
+| LS5n | E_noon | ground shadow | LB6 only |
+
+- LS1, LS9 and LS11 see ambient-only underside faces, because the sun stands above them.
+- "Sunlit underside at night" becomes an E5 item (§8.6.6).
+
+#### 8.6.5 Checks
+
+**8.6.5.1 Rules.**
+
+- **Status.** None is an E4 gate. The evaluator takes no gate from them, and no table row of this section begins with `| U`.
+- **Reports** go to `lift.json` in the output folder (by default the worktree's `lift/`, L35 (10)), schema "lift-1":
+  - `lift.json` is one JSON object with:
+    - `schema` ("lift-1"), `commit` (HEAD and a dirty flag), and `face` with the placement verdict;
+    - `ticks` (E_day, E_gold, E_tele, E_pass, E_noon; null when absent);
+    - `statics` (§8.6.2.1 and the diameter table) and `kiesel` (passages and bursts);
+    - `checks`: one object per id with `status` (green, red, absent or not_run), `population` (predicted and measured), `values`, `limits` and `run` (command and time);
+    - `shots` (id, tick, pose, file) and `bench` (each LG8 run with its guard verdict and report file).
+  - Every command except `lift run` and `lift bench` merges its own sections and rewrites the file whole; `lift bench` writes only its FILE, which `lift report` merges (LG8). "absent" is allowed only for LS2's LG5 case, the LB6 and LB7 items, and shots whose test-time search found nothing (§8.6.4.1).
+  - The file is green when every check that has run is green and nothing the round requires is not_run.
+  - `lift report` prints the same values as plain-text tables.
+  - `lift shots` writes `DIR/<id>.png` and the contact sheet `DIR/lift.png`, each labelled only with the shot id and tick.
+- **Presence.** A check fails, red, when its rope, part or sample population is missing, except where "absent" is allowed above.
+- **Pre-report.** LK13 predicts every population before any GPU run. Below a minimum, the lead decides before the GPU run (as L33 (2)).
+- **CPU tests (LK).** Crate-scoped `cargo test` CPU unit tests, fast enough for U26. They pin properties, never literal ticks. Heavy sets are `#[ignore]` and run by `lift report --full`.
+  - They, `lift report` and `lift probe --dry` load Heimat without a renderer or GPU device: the system through `load_body` (as `universe::tests::home`, `cp-app/src/universe/tests.rs:12-18`), the source and base through `universe::generators::build` (`cp-app/src/universe/generators.rs:38-42`), and level-0 cells through `VoxelWorld::new(base, …).snapshot()` (as `cp-app/src/universe/worlds.rs:102-110` [296bafe7: 116-124]). Landmarks and surface heights come from the source.
+  - `Worlds::load`, `UniverseScene::route` and `Session` open the GPU, so LK12's route hash and the comparison of `measure(name)` with the sampler path are GPU checks: LB4 writes them as `#[ignore]` tests, and LB5 runs them.
+- **GPU tests (LR, LG, LN).** They need the GPU and run in one guarded idle window under L33 (6) and L36 (7)–(8). Vulkan is gated; DX12 is reported.
+- **Comparisons** (on/off, coverage, determinism) are same-frame re-records in the `LinearReadback` pattern (`star_field` and `submitted`, `cp-app/src/universe/measure/hdr.rs:261-324` [afb77f5b: 267-343]); `measure/lift.rs` packs its own isolated targets through `LinearReadback::pack`:
+  - the frame's own depth and resolved views;
+  - the thin drawer alone, in coverage mode, into a cleared isolated target;
+  - the sky drawer alone;
+  - sky plus thin.
+  - Differences are then exact and deterministic, and drawn sessions need no new target.
+
+**8.6.5.2 CPU checks (built with LB1–LB4).**
+
+| Check | Content |
+|---|---|
+| LK1 Placement and geometry | The verdict of §8.6.1.1. 4 parts, 10 joints, 8 bollards. Drawn ends 0.3 m inside their faces (1e-6 m). Tether ends at x = y = 0 exactly. Legs bit-identical under quarter turns, meeting at h 1,009.78 m (1e-9). No part face on an integer body plane next to terrain. Clearances: tether to shaft walls ≥ 1.5 m; leg to leg ≥ r₁ + r₂ + 0.1 m beyond 1 m from the node; legs to parapet and bollards ≥ 0.3 m. Base and skirt extents as in §8.6.1.2. |
+| LK2 Axis | At 4,096 heights from A to the counterweight, the effective up makes at most 1e-9 rad with +Z. The deviation at the leg ends is reported. Negative case: a 4,096 m chart offset gives ≥ 8° at 7.7 km. |
+| LK3 Statics | Force balance ≤ 1e-6 of each part's weight. Pull 10 MN ± 1 %. T > 0 everywhere. Stress ≤ breaking/3 (tethers) and ≤ breaking/5 (legs). Equal leg shares (1e-9). Effective g > 0 at the deck, < 0 at the counterweight. Counterweight centre in [250, 270] km (A). The rest-length mass convention is asserted, with the same integral as LK4. The deck's small-oscillation periods are computed from the Hessian of gravity plus leg spring energy at the equilibrium and the deck's mass matrix (rigid deck, static node, elastic legs) and reported; swing and twist lie within 1 % of the planned 13.8 s and 30.8 s (D). Also reports T at 64 heights, stretches, rest lengths, foundation ÷ pull (≥ 10), the bending estimate and the diameter table. |
+| LK4 Joint data | 10 joints in PHYSIK's shape. Ends by key or part index; no `BodyId` or `EntityId` in `lift.toml` or `lift.json`. 0 ≤ min ≤ max = rest. k = EA/L0 > 0. Loaded length = ∫(1 + T/EA) dL0 within 1e-6 relative. The file form of the resolved joints in `lift.json` round-trips bit-exactly. |
+| LK5 r_sync | 170,762 m ± 1 m; node < r_sync < counterweight. |
+| LK6 Kiesel | (a) At every ride frame and shot tick: hull ≥ 50 km from T1 (20 km for LS13); N = Heimat and F = Body(Heimat), except LS12 (N = Kiesel); no body in the 2–20 px band behind a rope or box, otherwise those pixels are excluded from LG1/LG5 and reported. (b) `#[ignore]`: a 160-year scan (2.76e7 s) lists every passage with its dwell from the actual hull–tether intersection interval, the burst windows and the first passage after tick 0. A fast test pins Ts/TK = 1.700051 and the two crossing radii. |
+| LK7 Sun state | At every test frame, E4's factor smoothstep(−1°, 3°, e)·(1 + 1.5·dusk) is the same at anchor, deck, node, counterweight and 64 tether heights (ratio within 1e-3), and smoothstep·H_0 equals the physical H_0 within 1e-3. The dusk gain is reported. |
+| LK8 Route | C¹ except at declared holds. Step ≤ 0.84·max(50 m, 0.1·a) per frame. Turn ≤ 0.05 rad per frame. Fixed field of view. Each segment's peak speed and the view keys' peak turn rates from §8.6.4.2 asserted. Clearances: ≥ 0.8 m from rope surfaces, ≥ 0.5 m outside boxes, ≥ 1.7 m above the ground. Duration 168.5 ± 0.5 s. |
+| LK9 Precision and pieces | Frustum culling in f64. ≤ 128 visible pieces per rope: in LB2 on synthetic ropes (from 1.35 m to 239 km, the worst case beside T1 at r_sync, a 0.25° telescope), in LB3 at every ride frame and shot. Rope ends through the shader's whole f32 path (endpoint cast and matrix product) against f64: ≤ 0.01 px at 60°, ≤ 0.05 px in telescopes. Strand phase continuous within 1e-4 lay across splits. |
+| LK10 Kernel | The f64 kernel against supersampling of the σ-blurred strip, for footprints ≤ 8 px: within 1e-6. An f32 twin of the WGSL code: ≤ 2e-4 per pixel; section sums within 1e-3 relative at 0°, 3°, 45° and 90°, for widths 0.001–50 px including 1.5, 2.5, 3.5, 6 and 10.5 px. Interior coverage = 1 at w ≥ 4 px. Box faces: exact polygon ∩ pixel areas within 1e-6 px². A large random set is `#[ignore]`. |
+| LK11 Representation table | For each shot and every 30th ride frame: each part's minimum width on its hull, its geometry and box weights, each rope's width range, and what the shot claims. No part drawn as geometry beyond the camera's cloud layer while the cloud opacity is above 0. The image half of the check moves to LG4. |
+| LK12 Opt-in identity | A pure `uses_lift_extras(Option<&Lift>)` decides the render entry. The material table equals `gpu_materials()` byte for byte without the lift and gains exactly 2 entries with it. CLI parse and help (`lift --help`, `lift` alone as `lift run`, `--out` per subcommand, default folder `lift/`, pinned as `tour_defaults_filters_and_errors` pins `tour/`). `RouteName`, `SHOWCASE` and the tour unchanged; an `#[ignore]` GPU test, written in LB4 and run in LB5, pins a hash of every route's samples at 1 s steps and of the tour poses against a baseline the lead records on the E4 tree without the lift in LB5's window. |
+| LK13 Pre-report (`lift probe --dry`) | Run before any GPU run; opens no GPU device. Per check and shot it predicts the population from the analytic part boxes and CPU level-0 rays through Heimat's CPU snapshot (§8.6.5.1), walked by `first_hit` of `cp-app/src/universe/measure/holes.rs:69` and called from `universe/measure/lift.rs`: one ray per pixel centre of each rope's and box's screen footprint. Minima: ≥ 20 occluded px per LG5 case; the whole silhouette on screen for LG4(a); ≥ 32 visible tether px per LG7 frame; every shot's subject visible. LS2's azimuth comes from a deterministic search for a T0 segment hidden by terrain; if none exists, that LG5 case is reported absent. Also lists frames and expected minutes per check, with its minute model (frames times per-frame cost). |
+
+**8.6.5.3 cp-render GPU unit tests (`cp-render/tests/thin.rs`, written now, `#[ignore]` until the GPU is free).**
+
+| Test | Method | Pass |
+|---|---|---|
+| LR1 flux | Lines crossing the whole 256² target at 0°, 3°, 45° and 90°; widths 0.03–10.5 px including half-integers; 1,000 offsets. Image sum against the exact area of strip ∩ target, read through the f32 packer. | within 1e-3 relative |
+| LR2 still | The same frame twice | bit-identical |
+| LR3 pan | 64 frames at 0.3 px per frame; widths 1.5, 2.5, 3.5 and 6 px; coverage and lit modes | tracked sums std/mean ≤ 0.5 % (U8) |
+| LR4 depth | Rope behind an opaque quad (1 px inset), then in front | 0, then 1 ± 1e-3 |
+| LR5 impostor | Rope 10 px wide | 50 % contour within 0.25 px |
+| LR6 over | Star grid behind a rope; a dark rope over B = 1,000·L | Stars keep 1 − c within 0.01; uncovered stars 1 within 0.005; the input drops by c·(B − L) within 1 % + 2⁻¹⁰·c·B |
+| LR7 clouds | T ∈ {1, 0.5, 0.1}; rope beyond or before the layer; coverage mode | c·T or c within 1e-3 |
+| LR8 parity | Facet mode against lift-material quads at h 0, 960 m and 10 km. Sun elevations −2°, −0.5°, 1°, 2°, 3°, 10°, 30°, 60° and 80°; 3 normals; fog on; slot 0, and slot 1 from an airless camera. | within 2 % or 2e-3 pre-exposed linear, whichever is larger (A) |
+| LR9 clamp identity | A fresh renderer renders the same frames through `render_with` with a sky-and-map adapter and through `render_sky_and_map` | bit-identical |
+
+**8.6.5.4 Scene GPU checks.**
+
+**LG1 Coverage (isolated coverage re-record).**
+- Every 2 px of projected length, a window spans ±(w/2 + 3) px across and 2 px along.
+- Each window is normalised by the CPU twin's (LK10) expected coverage over the same pixels, with the same depth and T. This cancels both window aliasing and kernel error.
+- Pass:
+  - windows ≥ 4 px long: ratio 1 ± 0.02, and coverage-weighted centroid within 0.1 px of the twin's;
+  - windows ≥ 16 px long: no gap (ratio < 0.5) and no inflation (> 1.5);
+  - visible length ≥ 98 % of the analytic length.
+- Boxes are checked the same way over their pixel sets.
+- Excluded and reported: 3 px around occluding edges, borders, the near plane, buried ends, far-cube pixels.
+
+**LG1b Lit.** Sky plus thin, minus sky only, of the same frame, compared with the twin's c·(L·P − x·B − sky):
+- within 10 % (A) wherever |L·P − x·B| ≥ 0.2·max of the two;
+- no step above 5 % in the measured/twin ratio between neighbouring samples, except at predicted shadow, terminator or occlusion edges.
+
+**LG2 Stability.**
+- Still (LS1, LS4, LS8; 32 frames): temporal std of the isolated coverage ≤ 1e-3.
+- Pan (LS1, LS7; 64 frames at 0.3 px per frame): tracked window sums normalised by the twin, std/mean ≤ 0.5 %.
+- Lit pan, ≤ 0.5 %:
+  - at LS19, where T0's strand period crosses 3–6 px at 104–208 m;
+  - at LS16, for the far legs at 42–61 m.
+- Display: AgX(on) − AgX(off) of the same frames, decoded to linear light. std/mean ≤ 2 % where the mean ring-subtracted 5 × 5 sum is ≥ 0.7 in L33 (2)'s unit.
+- Edge samples are a reported class.
+
+**LG3 Lighting parity (LS16).**
+- The deck top and the node's sunlit face are divided by the Albedo debug view.
+- They are compared with the drawer's facet divided by the mean albedo.
+- Comparison over region means of at least 16 × 16 px outside the CPU-predicted shadow and AO zones.
+- Pass: within 2 %.
+
+**LG4 Parts.**
+- **(a) Silhouettes** at LS2t, LS11 and LS14:
+  - The reference is a jitter-matched CPU ray cast of the union of the part's boxes.
+  - Terrain is hidden for the mask frame, and other parts are masked by their analytic raster ± 1 px.
+  - Pass: centroid ≤ 0.5 px; area within 3 %.
+- **(b) Dollies** at 60° from 8 to 1 px over 300 frames, for the deck face-on, the deck edge-on (along a face normal, as LS6) and the node:
+  - three segments, measured separately: geometry 8 → 4 px, band 4 → 2 px, box below 2 px;
+  - flux within ±15 % of the twin;
+  - change ≤ 3 % per frame, except the band entry, whose step must be ≤ 3 % and is reported against LG3;
+  - background inside the box ≤ 5 %, measured only where |B − L| ≥ 0.2·L.
+- The counterweight dolly (60°, 7.5–60 km from it, N = Heimat) runs after the far.y decision.
+
+**LG5 Occlusion and transmittance.**
+- LS1: the legs and T1 behind the deck and node; residual ≤ 0.02 of the unoccluded twin coverage.
+- LS15: T0 visible through the shaft and hidden above; T1 hidden up to about h 1,073 m and visible above; residual ≤ 0.02.
+- LS2, at the searched azimuth: T0 behind terrain; residual ≤ 0.05 + 0.002 px.
+- The temporal std of edge samples is reported.
+
+**LG6 Shadow (LB6 only).**
+- At E_noon, from 300 m up and 400 m out.
+- The eclipse factor is read linearly: `LinearReadback::submitted` in the Eclipse view after 32 TAA frames. It is compared with the CPU visibility of the slab box.
+- Pass:
+  - mean absolute error ≤ 0.02;
+  - exactly 0 in the umbra and 1 outside the penumbra (U10);
+  - umbra centroid within 3 % of its width, area within 15 % (U14);
+  - T0 unlit inside the predicted umbra.
+- Receivers inside the occluder box are excluded and reported.
+
+**LG7 Ride.** Deterministic replay of 10,110 frames:
+- 0 undeclared cuts and 0 instant LOD switches; F, N and the scene constant.
+- Every 30th frame, the whole visible tether on the isolated coverage re-record against the twin: sum within 2 %, centroid ≤ 0.1 px. Frames with fewer than 32 predicted px are skipped and counted.
+- LG1 presence every 10th frame.
+- At hand-over frames, the image step ≤ 2 × the median of the previous 10 (U21).
+- The `--check` replay reports terrain cracks per L19.
+
+**LG8 Budget.** Paced ride on Vulkan, three valid runs under the guard of L33 (6) and L36 (7)–(8):
+- One run type. The frames cycle through three states: (a) `render_with` with the drawer, (b) `render_with` with a no-op lift, (c) `render_sky_and_map`. Drawer = `sky_layer`(a) − `sky_layer`(b) of adjacent frames; clamps = `after_lighting`(b) + `sky_layer`(b) − `sky_layer`(c); `sky_layer` is read on (a).
+- drawer, as the paired per-frame difference: ≤ 0.10 ms P99;
+- `sky_layer`: ≤ 0.35 ms P99;
+- clamps: ≤ 0.20 ms P99;
+- lift CPU: ≤ 0.10 ms P99; the lift times its own frame-thread work, and `UniverseStats` is unchanged;
+- GPU allocations in `lift bench`: ≤ 0.25 MB; no new full-resolution target; +2 pipelines;
+- reported: drawer time per covered megapixel; frame P99 < 16.6 ms and maximum ≤ 20 ms;
+- LB6: the lighting increment, lift on minus lift off interleaved, ≤ 0.30 ms P99, with the inactive control reported;
+- DX12 reported.
+- `lift bench --out FILE` writes one JSON report to FILE (default `bench.json` in the worktree's `lift/` folder, L35 (10)), so `engine/docs/bench/e4/pair/gpu-run.ps1` drives it with `-DriverArgs @("universe","lift","bench","--out")`; `lift report` merges every `bench*.json` of its folder into lift.json, each with the verdict of the guard log that `gpu-run.ps1` keeps beside it (`<name>.guard/`).
+
+**LG9 Determinism.** Every shot is rendered twice:
+- isolated coverage window sums within 1e-3 relative;
+- the full image within L8's rule (≤ 0.05 % of pixels, ≤ 2/255);
+- byte identity reported.
+
+**LG10 No side effects.**
+- (a) In the scene, a lift-less frame through `render_with` and through `render_sky_and_map` within L8's rule. Bit identity is LR9's job.
+- (b) After the merge, only if the merge changed a file under `cp-render/src/voxel`, `shader`, `sky` or `map`: the 31 U11 images through `new_legacy` and through `new` at its default, on Vulkan and DX12, within U11's limits (the L34 (4) procedure). Otherwise E4's L34 (4) record stands.
+- (c) `cp-render/tests/voxel_pipeline.rs` unchanged and green.
+- (d) A non-lift session creates no lift objects and calls `render_sky_and_map`.
+
+**LG11 Junctions and shaft.**
+- Over the last 4 px before each visible junction, rope plus part coverage ≥ 0.9 of the twin's union.
+- At LS15, the depth through the shaft is sky on ≥ 95 % of the predicted pixels.
+
+**8.6.5.5 Negative controls.**
+
+Mutations are override constants in the thin library or flags of the lift probe session, compiled only in probe sessions. Each mutation must turn the named checks red, or the probe fails. The LK checks are pure functions over the lift data, the ride and the shots: the cargo tests call them, and the probe re-runs those named in the table on the mutated data.
+
+| Control | Mutation | Must turn red |
+|---|---|---|
+| LN1 | T0 removed | LK1, LG1 |
+| LN2 | a 10 m gap in T1 where LK13 predicts its longest projection (≥ 16 px) | LG1 (gap) |
+| LN3 | T0 clamped to ≥ 1 px | LG1 (inflation) |
+| LN4 | drawer off | LG1, LG2, LG5 |
+| LN5 | deck removed | LK1, LG4 |
+| LN6 | deck kept as geometry below 2 px | LG4, LG2 |
+| LN7 | plain box weights instead of c′ | LG4 (leak) |
+| LN8 | additive instead of over | LR6, LG1b, LG5 |
+| LN9 | cloud T off | LR7 |
+| LN10 | the drawer's whole elevation ramp replaced by the own-body shadow alone (`light.wgsl` untouched) | LR8 at −2°, −0.5°, 1° and 2°, at 960 m and 10 km |
+| LN11 | strand detail fade off | LG2 lit pan, LR3 lit |
+| LN12 | slab occluder off (LB6) | LG6 |
+| LN13 | rope endpoints offset by 1 px | LG1 centroid |
+| LN14 | a rope end 0.5 m short of its block | LG11 junction |
+| LN15 | shaft filled | LG11 shaft, LG5 at LS15 |
+
+#### 8.6.6 Later gates
+
+Every row is a proposal, taken into `ARCHITEKTUR.md` §9 when its milestone is planned; none binds now (L35).
+
+| Milestone | Gate |
+|---|---|
+| E5 | The tether's shadow line within max(1 px, 1 % of its height) of h = (R − 52)·tan e/cos α − 52 (α < 45°; H_0's 75 m softness stated), at 6 sun depressions. The deck lit until atan((960 + 52)·cos α/(R − 52)) below its horizontal (2.84° at α = 0, 2.60° at 23.5°), ± 0.5°. The counterweight's underside sunlit at night, outside Heimat's shadow (it is in shadow for about 196 s around midnight near the equinoxes, and not at all once the sun's declination exceeds about 4.9°, D). Leg shadows on the deck within 1 px (cascades). LR1–LR8 and LG1–LG5 become gates; LR8 is tightened once the copied terms are shared. E5 decides on G-buffer tubes for ropes of 3 px and wider. |
+| E6 | Only if E6 draws Zephyr's anchor vines (repo `docs/PLANETEN.md:267`) as thin geometry: LR1–LR7, LG1 and LG2 for them, with the same drawer. The lift stays a regression scene. |
+| E7 | Coverage × world-cloud transmittance within 2 % (the c·T rule's cloud-light error goes away). The ride through a cloud deck without a pop. A "deck above the clouds" image; the deck may move up by data, and the LK checks are re-run. |
+| P2 | Test 31, "lift at rest", and the distance-joint amendment for `PHYSIK.md`, both as proposed below, using test 30's conventions. The joints load into cp-physics; the deck is a dynamic construct on 8 leg joints under a static node, with a player character on the deck or under it. The rope joints that Zephyr's rope bridges will use (repo `docs/PLANETEN.md:275`) exist from here on. |
+| E8 | A prescribed climber (1/4,096 m state, riders = true) from the anchor through the shaft to the deck. A character standing and walking on the deck. The anchor as real blocks, with save and load. LG7 as a riding test. Player-built rope bridges. |
+| P4 | The Kiesel crossing rule: LK6 as a gate, including the burst schedule and the passes of Kiesel's sphere of influence (about 11.7 km) through the tether. Release tests: a 155.2 m/s circular orbit at r_sync; the counterweight escapes beyond 215,147 m. Apparent gravity with rotating-frame terms: on the tether, floating starts at h 64.5 km instead of 70.2 km, and the apparent gravity at the counterweight points outward (0.153 m/s²). |
+
+**P2 proposal (L35 (17)).** Not binding; P2 decides when it is specified.
+- **Distance joint**, for `PHYSIK.md`, Solver, Passive joints, replacing the distance bullet: "distance: rope with min/max length and spring; a winch is a length motor with rated force. Each end names a grid and a point local to it (the towline's character end is the one exception, see One-way coupling); an end may sit on a static grid: a body grid (a rope tied to the ground) or an Anchored construct. Saved data names a body through the save's `BodyTable`, never by a raw `BodyId`, and a construct by its save-wide `EntityId`; files authored outside a save (scenarios, test scenes) name a body by its key and a construct by a local part index that the loader maps to allocated ids. A rope carries no force while its attachment distance lies between its min and max length; at min length it is a rigid stop. Beyond max length it pulls along the line between its ends with spring × (distance − max length), solved in every substep like the other joints. The spring is the rope's material stiffness EA/L0 and stores no damping; this law is separate from the joint softness above. A rope without a spring is rigid at max length, softened only by the joint softness; test 16's rope has no spring, so its stretch bound measures the solver's compliance alone. Acceptance test 31 checks such ropes under load (owner requirement recorded in `UNIVERSUM.md` L35: a stone slab hung from real ropes). Joints are massless;"
+- **Test 31, "lift at rest"**, for `PHYSIK.md`'s acceptance tests after test 30, gate P2. Written into `PHYSIK.md`, its references to this section carry the file name (`UNIVERSUM.md` §8.6.1.2).
+  - Scenario: the lift's deck (§8.6.1.2: 32 × 32 × 2 m stone slab with shaft, parapet and eight basalt bollards, 5,913 t, centre of mass at h 959.135 m) as a dynamic construct over the +Z face centre, hanging from a static node (4 m basalt block at h 1,005–1,009 m, an Anchored construct) by its eight 0.23 m leg ropes (§8.6.1.3, §8.6.1.6: min length 0, max length = rest length, spring EA/L0 with EA = 1.870e9 N, no damping). The scenario brings its own blocks, as tests 18 and 30 do. Wind calm. A player character, PHYSIK's only bubble source, stands on the deck or on the ground under it, within 1,024 m of the deck's AABB, so the deck is never Frozen. g_eff = ‖∇(Φ − ½·‖Ω × r‖²)‖ as in test 30 (9.792 m/s² at the deck). E = Σ(½·m·v² + ½·ω·I·ω + m·Φ_eff) plus the rope spring energy.
+  - (a) Released at rest at LK3's static equilibrium, 10 min.
+  - (b) Released at rest from a 3° tilt about a horizontal axis through the legs' common apex (h 1,009.78 m), 10 min. The legs then pull 3.7 % more than the weight, because their node ends lie 5 m short of the apex; this excites a bounce of about 7.5 mm (0.05 m/s at its peak), which is accepted.
+  - (c) Released at rest from a 20° twist about the lift axis, raised 46 mm so that the legs carry the deck's weight, 10 min. Released at the equilibrium height, the twisted legs would pull 22.7 % more than the weight and excite the 0.90 s bounce.
+  - Speed check: at these amplitudes the deck's point speed ‖v‖ + ‖ω‖·r (r = 22.81 m from its centre of mass) stays below PHYSIK's Asleep speed of 0.05 m/s for at most about 9 ticks (b; the bounce varies the runs) and 18 ticks (c) at each turning point, against the 30 ticks the rule needs. A 0.5° swing (45 ticks) or a 5° twist (73 ticks) would let the deck sleep. The dwell reaches 30 ticks once the twist falls below 12.1° or the swing below 0.75°. The deck therefore stays awake for 10 min only if the solver damps the twist by less than 40 % and the swing by less than 75 % in that time.
+  - Targets (a): in the first 30 ticks, before the Asleep rule applies, each leg's tension within 1 % of LK3's (planned 7.92 MN corner, 7.59 MN mid-edge legs), and each leg's stretch (attachment distance minus rest length) equal to the solver's own joint force divided by EA/L0 within 1 % + 1 mm (planned 0.198 m and 0.182 m); the deck's centre of mass moves less than 1 cm in 10 min; E never rises by more than 1e-9·m·g·1 m per tick (test 30's bound).
+  - Targets (b), (c): the deck never falls asleep; the swing and twist periods, as the mean over all zero crossings, within 2 % of LK3's small-oscillation values (planned swing 13.8 s, twist 30.8 s; at these amplitudes +0.03 % and −0.22 %); every leg stays taut (planned least stretch 0.171 m and 0.168 m, largest tension 8.34 and 8.54 MN); each leg's stretch and joint force as in (a) at every tick; no secular rise of E: its mean over each whole swing or twist period never exceeds the first period's mean by more than 1e-6·m·g·1 m (an assumption: P2's first run confirms or corrects it, and a failure is reported, never silently changed). Within a period E may oscillate by the substep's own error, about h·ω/2 of the swing energy (h = 1/240 s; about 1e-3 for the swing), which is no energy gain.
+- **Gate row.** When P2 is planned, in `ARCHITEKTUR.md` §9's P2 row "physics tests 14–19, 24, 29 and 30" becomes "physics tests 14–19, 24 and 29–31"; "B1 without routes; B2" stays.
+- **Open.** Whether test 30's per-tick energy bound needs the same cycle-averaged form; checked when P2 is specified.
+
+#### 8.6.7 Amendments applied with the merge
+
+These texts are applied when the lift merges after E4 acceptance (L35); until then the sections they amend stay as they are.
+
+1. **§1.2**, new last row:
+   ```
+   | ropes, hanging structures, lifts (thin non-voxel geometry) | P2, E5, E6, E7, E8, P4 | the opt-in lift test (L35, §8.6): `cp_render::thin`, rope joints in PHYSIK's shape, its checks and proposed later gates (§8.6.6) |
+   ```
+2. **§2.1, "sky layer" row:** after "added in composite" insert "; in lift sessions it also carries the thin drawer's signed over-values (L35, §6.4)".
+3. **I9:** append "In lift sessions the thin drawer adds analytic ropes and boxes under the same rules (exact unjittered coverage, no TAA history); they are composited over the scene, not added (L35, §6.4)."
+4. **§6.1:**
+   - item 3 becomes "`after_lighting` (optional E4 slot, HDR load/store; available to the extension before TAA; recorded with a full-screen `limit_hdr` on every `render_with` frame that has a `FrameExtras`, skipped without one, as by `render`, and by the in-game `render_sky_and_map`);"
+   - in item 6, "serves probes only" becomes "serves probes and lift sessions (L35)";
+   - in item 7, before the closing semicolon, insert ". The lift's over (§6.4) relies on this sum: a sky term that composite adds outside the sky target needs a coverage term from the thin drawer, and LR6, LG1b and LN8 re-run whenever composite changes (L35)". An E4 change of item 7's formula stays as it is.
+5. **§6.4**, new closing paragraph: "**Thin drawer (lift sessions, L35).** After the sky drawer, `cp_render::thin` writes `c·(L·P − x·B)` per rope piece or part box (B the resolved HDR at the pixel, x the exposure, c the exact pixel-area coverage times the visibility), back to front, with blend One/OneMinusSrcAlpha on colour. Composite then shows `(1 − c)·(hdr·x + sky) + c·L·P`: an exact over up to the sky target's half-float rounding (≤ 2⁻¹¹·c·x·B) and, beyond the camera's cloud layer, up to `c·T·a·|sky − cloud|` (A until E7). Sky-target values may be negative; `hdr·x + sky` stays within [0, 60,000]. Exception: the analytic far cubes of bodies between 20 and 2 px are recorded after `record_sky` by the bodies package (L32) and lie on top of ropes and boxes; §8.6's checks exclude and report such pixels."
+6. **§6.7:**
+   - new bullet: "**`cp_render::thin` (L35; additive, lift sessions only).** `ThinRenderer::{new, set_frame, stats}`; plain structs `ThinFrame` (items in back-to-front order, looks, light, mode, the 8 KiB universe bytes), `ThinItem::{Cylinder, Box}`, `ThinCylinder`, `ThinBox`, `ThinLook`, `ThinLight` (the frame's `Lighting`, pre-exposure, space factor, sea radius and cloud layer), `ThinMode::{Lit, Coverage, Facet}`; `impl FrameExtras for ThinRenderer` with `prepare`, `record_sky` and `pipeline_count`; 2 pipelines; its own `ShaderLibrary` over `BUILTIN_FILES` plus `thin/wgsl/{thin, air}.wgsl`; it binds its own copy of the universe table at group 0 binding 5 (`universe/light.wgsl`). `FrameExtras`, `ExtrasContext`, `UniverseData`, `SkyRenderer` and `MapOverlay` are unchanged."
+   - in the count sentence, "(16 in `new_legacy`, 35 with E4)" becomes "(16 in `new_legacy`, 35 with E4, 37 in lift sessions with the thin drawer's 2, L35)".
+7. **§6.8:**
+   - `sky_layer` row: "no full-screen clamp in game, L32" becomes "no full-screen clamp in game, L32; lift sessions use `render_with` and have their own rows below, L35".
+   - new rows:
+     ```
+     | lift sessions (L35): the thin drawer inside `sky_layer` | ≤ 0.10 ms GPU P99 as the paired per-frame difference of `sky_layer` between adjacent frames with and without the drawer (L35, LG8); `sky_layer` ≤ 0.35 ms P99 (a target, provisional until measured on an idle machine, never raised) |
+     | lift sessions (L35): `render_with`'s two full-screen `limit_hdr` passes | ≤ 0.20 ms GPU P99 paired against `render_sky_and_map` (A; provisional, never raised) |
+     | lift sessions (L35): lift frame-thread CPU | ≤ 0.10 ms P99, from the frame-thread rest (`ARCHITEKTUR.md` §7) |
+     | lift sessions (L35): GPU allocations of `lift run` and `lift bench` | ≤ 0.25 MB, no full-resolution target; probe sessions may allocate read-back targets as U16's photometer does |
+     ```
+   - after "The GPU additions sit inside the 2.0 ms named reserve (`ARCHITEKTUR.md` §7)" add "; lift sessions add 0.10 + 0.20 ms there, and U22's lines are judged without the lift (L35)".
+8. **§8.1:**
+   - new bullet after `tour`: "`cpe universe lift [run | shots | bench | probe [--dry] | report [--full]] [--out PATH]` (L35): the opt-in lift test of §8.6; not acceptance evidence. `cpe universe lift` alone is `lift run`. `--out` names the folder for `shots`, `probe` and `report` and the report file for `bench`; `run` takes none. The defaults are the worktree's `lift/` folder and `bench.json` in it, resolved from the crate location as for `tour/`, not from the working directory."
+   - Rust block: add `Lift(LiftArgs), LiftHelp,` to `UniverseArgs` and `pub enum LiftArgs { Run, Shots { out: PathBuf }, Bench { out: PathBuf }, Probe { dry: bool, out: PathBuf }, Report { full: bool, out: PathBuf } }`.
+9. **`ARCHITEKTUR.md` §7:** after "Universe frame-thread work uses ≤ 0.5 ms of the 0.7 ms rest." add "Lift sessions (`UNIVERSUM.md` L35) add the thin drawer (≤ 0.10 ms) and `render_with`'s clamps (≤ 0.20 ms) to the reserve and ≤ 0.1 ms of frame-thread work to the rest."
+10. **`.gitignore`** (repository root): the line `/lift/` under the comment "Default output of `cpe universe lift` (L35)". LB4 adds it with the command.
+
+#### 8.6.8 Build rounds
+
+"GPU" marks what needs the GPU; everything else is CPU. Builders run only crate-scoped CPU unit tests and never cargo during a guarded idle window; `check.ps1` and the GPU tests are the lead's. LB1 and LB2 run in parallel in separate worktrees; the lift branch is brought up to date with the E4 integration branch before LB3 and before LB5.
+
+| Round | Content | Checks |
+|---|---|---|
+| LB0 | The lead: L35, this section, the §14 heading, §8.1's `Tour` fix; with the merge, §8.6.7 | the evaluator's whole-file `\| U` scan still yields exactly 26 rows; the gate assertions of `tests/universe.rs` pass |
+| LB1 | Lift core: `cp-app/src/universe/lift.rs`, `lift/{data.rs, lift.toml, place.rs, statics.rs, epoch.rs, kiesel.rs, route.rs, report.rs, tests.rs}`, `universe/options.rs` (`Lift`, `LiftHelp`, `LiftArgs`, parser), `universe.rs` (`mod lift;` and the dispatch for `lift report`), `cli.rs` (usage line and help text), `tests/universe_cli.rs`. `route.rs` holds the ride with its view keys and every shot's time and pose; `report.rs` the text report (LB4 adds LK13 and lift.json). `cpe universe lift report` prints the placement verdict, the statics table, the diameter table, the test times and Kiesel's passages; `--full` runs the ignored 160-year scan | LK1–LK3, LK4 without its `lift.json` clauses, LK5, LK6 without its 2–20 px clause, LK7, LK8, LK12's CLI and `uses_lift_extras` parts |
+| LB2 | Thin drawer, CPU parts, in parallel with LB1: `cp-render/src/thin/{mod.rs, kernel.rs, layout.rs, tests.rs}`, `thin/wgsl/{thin.wgsl, air.wgsl}`, `src/lib.rs` (`pub mod thin;`), `tests/thin.rs` (LR1–LR9 written, `#[ignore]`); the types of §8.6.3.1's layout | LK9 on synthetic ropes, LK10, uniform and instance layout tests, naga validation of both entry points through the library, `BUILTIN_FILES` completeness unaffected |
+| LB3 | Parts and frame integration, after LB1 and LB2: `lift/parts.rs` (box mesher to PackedQuads on each part's own lattice, Legacy up, the anchor's 0.5 m offset), `lift/materials.rs` (the two copies and a lift-only renderer constructor), `lift/frame.rs` (ThinFrame items, hulls and minimum widths, c′, the box self-occlusion span, back-to-front sort, light inputs, the far.y box fallback), `lift/extras.rs` (`LiftExtras`), `universe/frame.rs` (about 35 lines and the private `lift` field of `UniverseScene`) | LK9 over every ride frame and shot, LK11, LK6's 2–20 px clause, LK12's material-table part; part poses equal Heimat ∘ placement within 1e-9 m; c′ and the sort against twins; existing universe CPU tests green (the lead, `check.ps1`) |
+| LB4 | Command, probes, report, bench entry: `universe/measure/lift.rs` (session, shots, ride bench, re-record instruments, LK13's rays, negative-control flags; the `#[ignore]` GPU tests of LK12's route and tour hashes and of `measure(name)` against the sampler path), `universe/measure/mod.rs` (module line, a `Session` constructor taking the GPU context, the engine and a renderer), `universe/measure/bench.rs` (`measure_with` and `RideSampler`, which `measure(name)` delegates to), `universe/measure/report.rs` (`header` takes the name as `&str`), `universe/measure/holes.rs` and `universe/measure/hdr.rs` (visibility of `slab`, `first_hit` and `LinearReadback::pack`), `lift/report.rs` (lift.json and LK13), `universe/run.rs` (`lift run`), `.gitignore` | the `lift.json` schema test; LK4's `lift.json` clauses; LK13; every negative-control flag changes the predicted inputs or the override constants it names; a CPU test pins the shared frame-time sequence and the route adapter with a synthetic sampler; the lead re-runs the bench layout test (`tests/universe.rs`) |
+| LB5 | GPU: one guarded idle window under L33 (6) and L36 (7)–(8), after E4's own idle runs are recorded, about 2–3 h: LR1–LR9; LG1–LG5, LG7, LG9, LG10 (a), (c), (d), LG11; LN1–LN11 and LN13–LN15; LG8 three times on Vulkan, DX12 reported; LK12's route and tour hash and the comparison of `measure(name)` with the sampler path; the shots and a contact sheet | `lift.json` green, then the owner's first preview |
+| LB6 | GPU, optional, only if U22's eclipse lighting line passes on the idle machine: the slab occluder (`universe/light.rs` `calculate_with_occluders`, `lift/frame.rs`) | LG6, LN12, LG8's lighting increment ≤ 0.30 ms |
+| LB7 | GPU, optional, after E4 acceptance: the bodies package's far.y decision (L35 (13)); until then LB3's box fallback stays | that decision's identity set within U11's limits; then LS9, LS9s, the ride's end and the counterweight dolly judged by LG4 |
+| LB8 | The owner's review of rope colours, diameters (with the counterweight table of §8.6.2.3), strand look and a visibility floor; data only | LK3 on the CPU, LG1–LG4 on the GPU |
+
+The merge after E4 acceptance carries §8.6.7. At the merge the lead repeats LB5's GPU checks once if a file of L35 (16)'s list changed after LB5's base, and runs LG10 (b) only if the merge changed a file under `cp-render/src/voxel`, `shader`, `sky` or `map`. The bounded render entry of L35 (6) is built only if LG8's clamp line fails and the lead assigns it; U11 stays byte-identical.
 
 ---
 
@@ -1751,20 +2625,20 @@ checks with the same-session E3 baseline as specified by L15 in §14.
 | U6 | photometry, eclipses, insolation, stars | cp-universe tests | `irradiance` at Heimat's distance = 1,361.2 ± 0.1 W/m², inverse square; sun from Heimat m = −26.74 ± 0.01, full Kiesel −16.9 ± 0.1; `lambert_cube_flux` vs 1e6-sample integration ≤ 0.5 % on 1,000 geometries; at fixed observer distance, unoccluded irradiance bit-identical over 64 spin phases; `sun_silhouette_visibility` vs independent stratified first-hit ray/box integration in the §3.7 plane (≥ 1e6 samples) ≤ 1e-3 absolute on 2,000 poses including square and hexagonal sources, partial, grazing, overlapping and behind-source boxes; empty/full cover exactly 1/0; Kiesel's centre visibility ≤ 0.01 at the first lunar-eclipse tick (search of `home_system.rs:318-354`); `sun_events` matches every tick and kind of an independent eight-corner horizon and eclipse tick scan (including a grazing rise/set within one coarse bracket) on 1,000 points over one Heimat year (172,800 s); `ColorLut` within 1e-3 of `blackbody_color`; `sky_stars` equals a brute-force magnitude filter of `stars_within` sorted by magnitude, then id (§3.8; same ids, same order); catalogue digest unchanged; naked-eye count (m ≤ 6.5) reported |
 | U7 | schema, identity, data not code | cp-universe and cp-app tests on temporary content directories | every new key parses with file:line errors; `home.toml` loads unchanged and keeps every pinned number, and with C1's values too; `ParamTable` hash independent of key order; `canonical_hash` stable under reordering of tables and sensitive to every field; `BodyTable` round trip, remap after an inserted body, corrupt input an error; both tightenings act (a fixture between the old and new reach is rejected); a fixture system with an extra moon loads, validates and streams every grid for 120 headless frames without code changes; a changed generator parameter changes `macro_hash` and the generated chunks |
 | U8 | sky layer | cp-render GPU tests with `HeadlessTarget` read-back (`cp-render/src/headless.rs:115-282`) | splat sum = flux × (1 ± 1e-3) at 1,000 sub-pixel positions; still frames bit-identical; 64-frame pan at 0.3 px per frame: per-star summed flux std ≤ 0.5 %; T-weighted star behind a static edge: temporal std ≤ 1/255; a point nearer than geometry: full flux ± 1 %; behind geometry: ≤ 1/255; cube-sun checks below (L11); no value above 60,000 |
-| U9 | body light | cp-render GPU tests on synthetic cubes in slots 0 and 1 | slot-1 face luminance = ρ/π·E·cos θ ± 2 %; planetshine ± 2 %; no sky or ground term on slot ≥ 1; slot 0's own face equals E2's daylight sun within 1/255 at 6 elevations; faces with the sun > 1° below their plane and self-shadowed cuts get 0 direct light, risers included; grazing sun across an edge: adjacent-pixel step across the diagonal ownership plane ≤ 2/255; slot-0 ambient on a night face seen from orbit ≤ 5 % of the day face's; universe inactive: pixel-identical to legacy |
+| U9 | body light | cp-render GPU tests on synthetic cubes in slots 0 and 1 | slot-1 face luminance = ρ/π·E·cos θ ± 2 %; planetshine ± 2 %; no sky or ground term on slot ≥ 1; slot 0's own face equals E2's daylight sun within 1/255 at 6 elevations; faces with the sun > 1° below their plane and self-shadowed cuts get 0 direct light, risers included; grazing sun across an edge: adjacent-pixel step across the diagonal ownership plane ≤ 2/255; slot-0 ambient on a night face seen from orbit ≤ 5 % of the day face's; universe inactive: pixel-identical to the same live lighting pass without the universe dispatch |
 | U10 | eclipse factor | cp-render GPU test vs the CPU `sun_silhouette_visibility`, including overlapping occluders and face-, edge- and corner-on sources, 30 configurations × 1,000 pixels | geometric factor before umbral glow: mean absolute error ≤ 0.02 after 32 TAA frames; exactly 0 in the umbra and 1 outside the penumbra |
-| U11 | E2 and E3 unchanged | E2 showcase (hills 0–7, structures 0–2) and E3 showcase (cube 0–19) from the renderer of the E2/E3 commands, `VoxelRenderer::new_legacy`, on Vulkan and on DX12, each against references rendered on the same backend from d4f65059; E3 gates after E4 integration, the A9 and A18 suites on `new_legacy`; the hook-carrying `VoxelRenderer::new` at its default draws the same images on every backend and draw path (`cp-render/tests/voxel_pipeline.rs`) (L23) | ≤ 0.05 % differing pixels (`STREAMING.md:1475`); E3 A1–A19 pass or, if also failing at d4f65059 in the same session, are no worse than that baseline (L15) |
+| U11 | E2 and E3 unchanged | E2 showcase (hills 0–7, structures 0–2) and E3 showcase (cube 0–19) from the renderer of the E2/E3 commands, `VoxelRenderer::new_legacy` with its voxel shaders frozen at `d4f65059` (L34), on Vulkan and on DX12, each against references rendered on the same backend from d4f65059; E3 gates after E4 integration, the A9 and A18 suites on `new_legacy`; the hook-carrying `VoxelRenderer::new` at its default draws the same images on every backend and draw path (`cp-render/tests/voxel_pipeline.rs`) (L23) and, on the integrated tree, renders the 31 showcases on Vulkan and on DX12 against the same references (L34 (4)) | ≤ 0.05 % differing pixels (`STREAMING.md:1475`); E3 A1–A19 pass or, if also failing at d4f65059 in the same session, are no worse than that baseline (L15) |
 | U12 | positions and sizes | `probe positions`: 6 instants from S, 2 from Kiesel; in the rim band of §6.6 the displayed coverage area from the resolved alpha is reported next to the gated depth silhouette (L32) | bodies ≥ 4 px: silhouette centroid within 1 px of the analytic projection, area within 10 % of the projected reference cube (relief included, A); points: brightest pixel within 0.75 px; in the 1° view every in-frame stellar edge lies within 0.5 px of the independently projected eight-corner hull (pan across the edges if cropped); in full and partial occultations, zero farther-body samples inside the stellar core and all unoccluded samples outside it visible, excluding the 1 px AA band |
-| U13 | phases | `probe phases`: Kiesel at 8 phase angles from 120 km in space (42.9 px, inside the rim band of §6.6: the lit fraction and face ratios with the rim weight forced to 0 are reported next to the gated values, L32); Thalassa in a 1° view at greatest elongation | Kiesel's lit fraction within ±0.05 of the analytic Lambert cube; visible face luminance ratios within 10 %; Thalassa 0.5 ± 0.08 |
+| U13 | phases | `probe phases`: Kiesel at 8 phase angles from 120 km in space (42.9 px, inside the rim band of §6.6: the lit fraction and face ratios with the rim weight forced to 0 are reported next to the gated values, L32); Thalassa in a 1° view at greatest elongation (its lit fraction is gated; its face pair is reported, not gated, because U13's face ratios are Kiesel's, L37) | Kiesel's lit fraction within ±0.05 of the analytic Lambert cube; visible face luminance ratios within 10 %; Thalassa 0.5 ± 0.08 |
 | U14 | eclipses | `probe eclipse` at the first solar and the first lunar eclipse after t = 0; the lunar criterion is sampled while Kiesel's centre lies in the umbra (L26) | from 60 km: umbra centroid within 3 % of the umbra width of the §3.7 polygon-shadow prediction at that tick, area within 15 % of its predicted area; on the ground at the umbra centre: direct light ≤ 5 % of uneclipsed and sky-layer sun ≤ 1/255; lunar: Kiesel's mean luminance ≤ 10 % of uneclipsed |
-| U15 | hand-over brightness | `probe handover`: Kiesel, Thalassa and Glacia receding from 8 px to 1 px over 300 frames; and the terrain↔cube↔point chain (L32): the same bodies from 128 px to 1 px over 699 frames at 45° and 60° phase, and at 45° with a lateral drift of 0.3 px per frame over all 699 frames (about 209 px; the read-back window follows the body, and the reference uses each frame's actual phase), and, reported but not gated, Thalassa's chain at 120° phase (§6.6), each with a square aperture over the projected bounding sphere (+2 px, at least 18 px) or the point profile less the median of a 2 px ring outside it; in the chain the Lambert cube reference integrates each visible face's exact solid angle from the eye (it tends to `lambert_cube_flux` as the body recedes), and the far-field value is reported next to it | in every pass: integrated flux within ±15 % of `lambert_cube_flux` (in the chain its exact near-field form) in every frame; frame-to-frame change ≤ 3 % |
-| U16 | no shimmer; day and night | `probe shimmer` on `night` from §8.3's night view (still, and panning about the camera's vertical axis at 0.3 px per frame) at the start of the `night` route (tick 214,800, the night start of L33) and at the darkest instant of the §8.3 night that contains it (the sun below −20° and Kiesel down for the tick and the 600 after it; least reflector illuminance; L33 (1)); star count and pan at the darkest instant, still at both instants (the larger counts); every 5 × 5 sum less 25 × the median of its 17–20 px ring; complete tracks classed by T, codes and mean signal (L33 (2)): occluded (reported; U16 is judged only after O-U16-T, L33 (5)), resolved (the shot decoded to linear light), faint or clipped (the composite input before AgX); with fewer than 10 resolved tracks or fewer than half of the complete tracks gated the pan is not measurable and U16 fails; planetary points with ≥ 8 codes on/off at both instants, at least one at the night start (L33 (4)); reported: raw shot sums, 9 × 9 ring values, the isolated linear signal, per-class sizes and worst tracks, the night start's count and pan; shots at noon and at the first −20° crossing with Kiesel down, planets up or not; the moonlit sky colour comes from Kiesel only (§6.5, L25) | still: star pixel temporal std ≤ 1/255 over 32 frames; pan: per-star 5 × 5 summed std/mean ≤ 2 %; points the same; night: zenith radiance before pre-exposure ≤ 1e-8 lighting units and ≥ 300 stars detected (A); noon: 0 stars detected |
+| U15 | hand-over brightness | `probe handover`: Kiesel, Thalassa and Glacia receding from 8 px to 1 px over 300 frames; and the terrain↔cube↔point chain (L32): the same bodies from 128 px to 1 px over 699 frames at 45° and 60° phase, and at 45° with a lateral drift of 0.3 px per frame over all 699 frames (about 209 px; the read-back window follows the body, and the reference uses each frame's actual phase), and, reported but not gated, Thalassa's chain at 120° phase from the eye azimuth about the sun direction, in 5° steps, with the largest `lambert_cube_flux` (§6.6, L37), each with a square aperture over the projected bounding sphere (+2 px, at least 18 px) or the point profile less the median of a 2 px ring outside it; in the chain the Lambert cube reference integrates each visible face's exact solid angle from the eye (it tends to `lambert_cube_flux` as the body recedes), and the far-field value is reported next to it | in every pass: integrated flux within ±15 % of `lambert_cube_flux` (in the chain its exact near-field form) in every frame; frame-to-frame change ≤ 3 % |
+| U16 | no shimmer; day and night | `probe shimmer` on `night` from §8.3's night view (still, and panning about the camera's vertical axis at 0.3 px per frame at the image centre) at the start of the `night` route (tick 214,800, the night start of L33) and at the darkest instant of the §8.3 night that contains it (the sun below −20° and Kiesel down for the tick and the 600 after it; least reflector illuminance; L33 (1)); judged on the integrated tree after L32 (10), round 3 red on record (L36 (1)); star count and pan at the darkest instant, still at both instants (the larger counts); every 5 × 5 sum less 25 × the median of its 17–20 px ring; every gated sum and every sum O-U16-T decides on also divided frame by frame by the field factor (1 + r²/f²)^1.5 at the tracked position, classes decided on undivided sums (L36 (3)); complete tracks classed by T, codes and mean signal (L33 (2)): occluded (reported; U16 is judged only after O-U16-T on flux-normalised values, L33 (5), L36 (4)), resolved (the shot decoded to linear light), faint or clipped (the composite input before AgX); a track with another drawn star, point or body hull less than 5 px away in x and in y in any pan frame is crowded, and its pan is reported, not gated (L36 (2)); with fewer than 10 uncrowded resolved tracks, or uncrowded resolved and faint or clipped tracks together fewer than half of the complete star tracks, the pan is not measurable and U16 fails; planetary points with ≥ 8 codes on/off (the larger of the luminance step and the largest channel step) at both instants, their still gated and their pan gated unless crowded, at least one uncrowded at the night start (L33 (4), L36 (2), (6)); reported: raw shot sums, 9 × 9 ring values, L33's undivided values and the field factor's own scatter, the isolated linear signal, per-class sizes and worst tracks, every track with its nearest drawn source and its crowding, the night start's count and pan; shots at noon and at the first −20° crossing with Kiesel down, planets up or not; the moonlit sky colour comes from Kiesel only (§6.5, L25) | still: star pixel temporal std ≤ 1/255 over 32 frames; pan: per-star 5 × 5 summed std/mean ≤ 2 %; points the same; night: zenith radiance before pre-exposure ≤ 1e-8 lighting units and ≥ 300 stars detected (A); noon: 0 stars detected |
 | U17 | fly there without loading | real-time `kiesel` and `thalassa`; Deterministic replays with `--check`; `probe holes`: the enclosed background pixels of the threshold are cracks, enclosed pixels whose ray hits occupied voxel data of a drawn body at full resolution; enclosed pixels with a free ray are apertures, reported separately next to the raw enclosed count (L19) | exactly one Settle (scene start); P99 frame < 16.6 ms, no frame > 20 ms; 0 magenta and 0 enclosed background pixels; `validate()` clean every frame; resident ≤ 5,500 and in-frustum ≤ 1,400 every frame; `budget_limited` ≤ 2 %; 0 sink refusals; lag share P99 ≤ 1 %, max ≤ 3 % (E3 A4 definition over all drawn grids, displayed view, `STREAMING.md:1461`); `e_eye` ≤ 1.5; refine latency P99 ≤ 250 ms, max ≤ 500 ms; 0 undeclared TAA cuts; 0 instant LOD switches |
 | U18 | patched-conic transfer | `transfer` with `--check`; enclosed pixels classified into cracks and apertures as in U17 (L19) | U17's seamless conditions; hand-over at `next_event`'s tick with a jump ≤ 1e-6 m and ≤ 1e-9 m/s; capture periapsis in [7.5, 10] km (relaxation to [7.0, 11.0] km recorded, R17); landing reached |
 | U19 | map zoom | real-time `zoom`; the image change of a frame is the residual after reprojecting each pixel into the previous frame with the observed camera motion and the pixel's scene depth (L27): the depth buffer where geometry wrote it; otherwise the known distance of the element drawn there without depth (map lines, markers and labels, the sun, catalogue stars), for an atmosphere's limb glow the depth of the nearest body geometry within 24 px, and infinity for content of unknown depth (where an anti-aliased edge or a glow may show the element or the background beside it, both depths are tried); counted on the pixels visible in both frames: a channel more than 48 codes outside the range of the previous frame's pixels around the reprojected position (L20); reported next to it and not gated: the raw RGB change at the same pixel, the residual with the depth buffer only (every pixel without geometry at infinity) and the disoccluded pixels | 2 m → 2e21 m → 2 m; 0 TAA resets; 0 instant LOD switches; every F change rebased; in 99 % of frames ≤ 1 % of pixels change by > 48/255; every representation band of §7.2 present at 7 checkpoints; P99 < 16.6 ms, no frame > 20 ms; no NaN or ∞ pixel; orbit lines ≤ 1 px from the analytic ellipses; the home star ≤ 1 px from its catalogue projection at 1 kpc and 30 kpc |
 | U20 | telescope | real-time `telescope` with `Streamer::drawn` inspection | drawn level at the view centre ≤ 5 (3.5°), ≤ 4 (2°), ≤ 1 (0.25°) within 3 s of an eyepiece change; `e_eye` ≤ 1.5; caps hold; P99 < 16.6 ms, no frame > 20 ms; tracking error ≤ 5 px over 30 s; Kiesel pixels temporal std ≤ 2/255 over 32 tracking frames; after closing: Primary lag share ≤ 1 % within 1 s and ≥ 90 % of its resident chunks kept |
 | U21 | frame switches | `probe switch` on `kiesel` and `thalassa`; the image criterion uses the raw images; a switch above it still counts as clean when a second history with that switch held fixed renders byte-identical images before, during and after the event (L18); both histories are reported | every change of F, N and the camera's scene: 0 TAA resets, 0 instant LOD switches, image change ≤ 2 × the median of the 10 previous frames; drawn non-subject bodies ≥ 16 px move ≤ 0.05 px per frame in render space (analytic, ×1 routes) |
-| U22 | budgets | bench `universe` object; lighting against a universe-inactive replay of the same frames; the resources pose draws a far body and fails without its timestamp or allocator report (L32); time lines on an idle machine, shown by the guard log of `pair/gpu-run.ps1` (L32 (8), L33 (6)); `sky_layer` from the first three valid paced Vulkan `night` runs of the integrated tree, each ≤ 0.25 ms, with the composite pass's P50/P99 of the same report reported (L33 (6)) | `sky_layer` P99 ≤ 0.25 ms (`night`); `far_terrain` P99 ≤ 0.30 ms over the frames that draw it (`night`, `eclipse`; L32); galaxy ray march ≤ 0.6 ms; lighting +0.20 ms (+0.35 ms in eclipse frames); `overlay_3d` ≤ 0.10 ms; E4 frame-thread CPU P99 ≤ 0.5 ms; selection P99 ≤ 0.5 ms with 8 grids (E3 A6); start-up ≤ 3 s off the frame thread (A); VRAM < 3 GB; E4 GPU resources ≤ 96 MB; base caches as configured (443.5 MiB); pipelines < 64 |
+| U22 | budgets | bench `universe` object; lighting against a universe-inactive replay of the same frames; the resources pose draws a far body and fails without its timestamp or allocator report (L32); every time line, GPU and CPU, only from guarded runs on an idle machine: per route, the first three valid paced Vulkan runs of the integrated tree's code state submitted for acceptance, each within every line the route carries, the largest reported (L32 (8), L33 (6), L36 (10)); every route carries these time lines: the lighting lines of each group with requested frames, `overlay_3d`, the E4 frame-thread CPU, selection, start-up and `far_terrain`, `night` also `sky_layer` and `zoom` also the galaxy line; each GPU line is the report's `p99_all` over its frame set (L37); validity from the guard log of `pair/gpu-run.ps1` under rule `L36 (7)` (`System`'s copy-engine time counts as the bench from the second run sample through the closing sample, `dwm.exe` stays excluded, `csrss` and every other process count as foreign, and a closing sample after the exit enters the verdict) and the machine-wide GPU lock (L36 (8)); the composite pass's P50/P99 of the same report reported next to `sky_layer` (L33 (6)); unguarded reports are records | `sky_layer` P99 ≤ 0.25 ms (`night`); `far_terrain` P99 ≤ 0.30 ms over the frames that draw it (every route; a run without such a frame is not measurable; L32, L37); galaxy ray march ≤ 0.6 ms; lighting +0.20 ms (+0.35 ms in eclipse frames); `overlay_3d` ≤ 0.10 ms; E4 frame-thread CPU P99 ≤ 0.5 ms; selection P99 ≤ 0.5 ms with 8 grids (E3 A6); start-up ≤ 3 s off the frame thread (A); VRAM < 3 GB; E4 GPU resources ≤ 96 MB; base caches as configured (443.5 MiB); pipelines < 64 |
 | U23 | determinism and multiplayer | goldens of 10,000 Conic evaluations, 1,000 `next_event` searches, 10,000 densities, 1,000 `frames_at`, the home `canonical_hash`, on 1, 4 and 9 workers in dev and release; route shots twice; `observer` route | identical hashes; repeat shots differ in ≤ 0.05 % of pixels with no channel off by > 2/255; report byte identity (L8); the Omni camera's nodes within 312 m reach e ≤ 1 within 3 s while the Primary's lag share stays ≤ 1 % |
 | U24 | multi-body forecast | Inline selection with a mock sink at 24 poses (S; Kiesel surface; 20 km, 2 km, 300 m above Kiesel; the 5 eyepieces on Kiesel; 1° on Thalassa; map at block level over Kiesel and over Heimat; observer) with classes from the real `CubeHillsSource` and the shared observer cut of L13 | desired resident ≤ 4,400; Primary in-frustum ≤ 1,120 |
 | U25 | beauty | E4 showcase (32 shots, 4 motion pairs) plus the E2 and E3 showcases; 3 judges, 14 criteria (`ARCHITEKTUR.md` §9, Beauty review) | every judge averages ≥ 8.0, no criterion below 7.0; U1–U24 still pass after every fix |
@@ -1856,7 +2730,8 @@ Paths relative to `engine/`; ownership disjoint. Every path is free of E3 (`STRE
   or merge on 1,000 recorded poses; representation thresholds; factory maps keys and parameters,
   rejects plane generators on cube bodies and unknown keys; `BodyAlbedo` within 1 % of a first-hit
   control on the visible faces, with a fluid-over-floor column, a canopy-over-ground column and a
-  re-prepared chunk (L32);
+  re-prepared chunk (L32), and every body's faces at load and after a settle that refines Heimat
+  equal to the photometer's reference world (L37);
   occluder pre-cull consistent with `sun_silhouette_visibility`; exposure monotone and continuous, night light
   continuous through sunset and eclipses; map focus blend continuous (≤ 1 mm); routes deterministic,
   C¹, within the speed law ± 5 % and clearance; transfer search finds the periapsis band; GPU-gated:
@@ -2009,7 +2884,7 @@ L4 assigns this batch and C1 to one dedicated WP-U0 agent. C1 waits for the WP-U
 | # | Risk | Mitigation |
 |---|---|---|
 | R1 | Visible correctness needs hooks in WP-F's busiest files (renderer, lighting, gbuffer, layout, taa) while E3 integrates or runs its beauty loop | small additive hooks with E4-supplied WGSL; defaults off; U11; one owner serialises them with beauty fixes; time-box and fallbacks; without H-F1 or H-F2 acceptance is blocked and escalated, not faked |
-| R2 | The lighting pass is already over budget (2.2–3.2 ms vs 1.6 ms, repo `docs/STAND.md:170`) | slot 0's additions are O(60 flops) per pixel; eclipse work only for listed occluders after a cone test; U22 against an inactive replay |
+| R2 | The lighting pass is already over budget (2.2–3.2 ms vs 1.6 ms, project notes) | slot 0's additions are O(60 flops) per pixel; eclipse work only for listed occluders after a cone test; U22 against an inactive replay |
 | R3 | Multi-grid streaming was tested in E3 only with synthetic grids (`STREAMING.md:58-59`); E3's odometer is shared across grids | eye quantisation; U24 forecast; H-D2 |
 | R4 | TAA without velocity smears bodies that move in F (warp, telescope foreground ≈ 8 px per frame at 1 km and 2°) | F = displayed subject; ≥ 20° telescope rule; U21 at ×1; H-F4 |
 | R5 | f16 night values (a magnitude-0 star 7e-5 per pixel; moonlit terrain ≈ 4e-5) and overflow after a sudden day | pre-exposure with history rescale and the 60,000 clamp (H-F7); asymmetric adaptation |
@@ -2022,7 +2897,7 @@ L4 assigns this batch and C1 to one dedicated WP-U0 agent. C1 waits for the WP-U
 | R12 | Conic cost against PHYSIK's B5 (2,000 rails bodies) | hybrid evaluator (≤ 3 `sin_cos` for most rails orbits); U1 cost gate; lazy rails poses (P7) |
 | R13 | Moving E3 code: every cited WP-D/F/G/H line moves | hooks against the landed code; builders re-read; names, not lines |
 | R14 | P1 needs cp-universe in parallel | ownership by WP-U1/U2; `UniverseView` frozen on day 0; requests through E4; no cp-core change |
-| R15 | The beauty bar of 8.0 may be out of reach (E2 ended at 6.79 / 6.93 / 7.18, repo `docs/STAND.md:173-175`) | the showcase centres on E4 content; scope told; the owner decides, as for E1/E2 |
+| R15 | The beauty bar of 8.0 may be out of reach (E2 ended at 6.79 / 6.93 / 7.18, project notes) | the showcase centres on E4 content; scope told; the owner decides, as for E1/E2 |
 | R16 | Lost detail around the player while the telescope or map is displayed (Primary at bias 1.5) | re-refines from the memory cache within ≈ 0.5 s; the telescope switch is a cut anyway; U20 measures the return |
 | R17 | The transfer search finds no Kiesel periapsis in [7.5, 10] km (6° inclination, e = 0.02) | 2-D search over departure tick and burn; recorded relaxation to [7.0, 11.0] km |
 | R18 | A displayed Frustum view is not covered by the in-frustum cap (`STREAMING.md:1132-1134`) | ≤ ≈ 900 chunks (D, A); frame-time gates; H-D1 |
@@ -2171,7 +3046,7 @@ A16 and U23 use L8's shared shot criterion.
 
 ---
 
-## 14. Lead decisions (L1–L9 on 2026-11-28, L10–L12 on 2026-11-30, L13 on 2026-12-01; later entries dated where they state it; L29 is reserved for the pending proposal of the crack package)
+## 14. Lead decisions (L1–L9 on 2026-11-28, L10–L12 on 2026-11-30, L13 on 2026-12-01; later entries dated where they state it; the latest is L39)
 The synthesis left eight questions open; §12 needed an order of application. Decided as follows.
 
 | # | Question | Decision | Reason |
@@ -2183,7 +3058,7 @@ The synthesis left eight questions open; §12 needed an order of application. De
 | L5 | H-D1 required or optional | Optional. It becomes required, built by the hook agent in a second short batch, if U24's 2° telescope pose forecasts more than 4,400 resident chunks or U20 breaks a cap. | The forecast of about 430–520 chunks fits without it. Build it only on evidence. |
 | L6 | Beauty bar for E4 (U25) | Unchanged: every judge averages at least 8.0 and no criterion falls below 7.0. The loop runs at most 6 rounds and stops after two consecutive rounds that raise the lowest judge average by less than 0.15. If the bar is still missed, E4 is accepted with the gap recorded as open points, provided U1–U24 and U26 pass (as for E1/E2). The owner sees the images and may order more rounds. | Same rule as E3; E2 ended at 6.79 / 6.93 / 7.18. |
 | L7 | Catalogue v2 (bright stars beyond 50 pc) | Not built up front. If any judge scores a night-sky criterion below 7, or U16 detects fewer than 300 stars, the beauty fixer may introduce catalogue v2 and re-pin its digest (`cp-universe/src/catalogue/tests.rs:60-70`). | No save pins the catalogue yet, so re-pinning is free during E4; after E8 it would need a migration. |
-| L8 | Shot criterion of U23 (and E3's A16) | One rule for both: at most 0.05 % differing pixels and no channel off by more than 2/255. Byte identity is reported, not required. | E2 shots differ in a few LSB (repo `docs/STAND.md`); the rule matches U11. |
+| L8 | Shot criterion of U23 (and E3's A16) | One rule for both: at most 0.05 % differing pixels and no channel off by more than 2/255. Byte identity is reported, not required. | E2 shots differ in a few LSB (project notes); the rule matches U11. |
 | L9 | Applying §12 | All proposals accepted (ARCHITEKTUR 1–13, PHYSIK P1–P8, STREAMING S1–S4, content C1). The day-0 agent applies the document changes after E3 is committed; C1 follows L4. | E3's integrator is editing ARCHITEKTUR.md while this contract is accepted. Applying the changes after E3 lands avoids conflicting edits. |
 | L10 | Which G-buffer byte carries the light slot alongside E3 fades? | All eight bits of albedo A belong to E3: 0 empty, 255 full, `1 + level` child, `18 + level` parent (0–16). In material B, bits 7–4 are translucency class `c = 0, 9, 15` (other, grass, foliage), bits 3–0 are `c ^ slot`. Decode `b = u32(round(textureLoad(material_texture, pixel, 0).b * 255.0))`, `c = b >> 4u`, `slot = (b & 15u) ^ c`, translucency = `f32(c * 17u) / 255.0`. | Legacy translucency bytes `0x00`, `0x99`, `0xff` already have identical nibbles. Slot 0 reproduces them exactly. Every fade code coexists with every slot, so shadow and obscurance taps can keep E3's opposite-role test. No new target, sample or bandwidth. |
 | L11 | What shape does the player see and what casts the penumbra? | Sonne is an emissive cube of half-edge `radius_m` in the root’s 43,200 s spin frame. CPU and GPU project its convex silhouette. Face radiance and the outline corona share the luminosity-based flux, with an equal-flux splat below 1.5 px. Lighting aims at the centre. Polygon coverage defines eclipses, and first/last horizon contact defines rise/set (§§3.7, 6.3–6.4). The amended interfaces are frozen for WP-U5. WP-U7 delivers them after WP-U4 and WP-U0 part B. | The owner chose a cube sun on 2026-11-30. Its shape should be recognisable from space, in the sky and in mirrors while a turning star supplies steady power. |
@@ -2253,14 +3128,22 @@ back to back.
 - **L20 accepted:** U19 reports the raw RGB change and gates the residual after reprojection with the observed camera motion and depth, on pixels visible in both frames, with the same numbers (at most 1 % of pixels over 48 codes in 99 % of frames). Disocclusions are reported separately.
 - **L21 accepted** for showcase 18.
 - **L22 accepted:** the telescope's 50 m TAA cut tests the optical centre's translation in its observer frame; reprojection keeps using the actual previous view.
-- **L23 accepted:** E2/E3 commands build `VoxelRenderer::new_legacy`, U11 certifies that renderer, and the per-backend test covers the hook-carrying renderer at default. Before E4 acceptance: the A9 and A18 suites build `new_legacy` too, and U11 also runs on DX12 against DX12 references rendered from `d4f65059`. Amend U11's method text and I14.
+- **L23 accepted:** E2/E3 commands build `VoxelRenderer::new_legacy`, U11 certifies that renderer, and the per-backend test covers the hook-carrying renderer at default. Before E4 acceptance: the A9 and A18 suites build `new_legacy` too, and U11 also runs on DX12 against DX12 references rendered from `d4f65059`. Amend U11's method text and I14. L34 replaces the legacy library of L23's description: `new_legacy` compiles the voxel shaders frozen at `d4f65059`.
 - **L24 accepted;** amend §10.2 ("pad/resample" and "layer base" give way to the packed atlas).
-- **L25 decided:** (1) option (a). The moonlit sky uses Kiesel only, as §6.5 specifies; planets light terrain but not the sky colour. The roughly 200-fold drop at the −20° crossing must be explained in MESSLAUF.md before U16 counts. (2) The pan gate measures the shot, decoded to linear light; a local background subtraction around each star is allowed. The isolated linear signal stays a diagnostic. L33 (2) refines (2): resolved tracks are gated on the shot, faint or clipped tracks on the composite input, occluded tracks are reported until O-U16-T decides. (3) The pan uses §8.3's original night view, not the near-zenith one, and pans about the camera's vertical axis at 0.3 px per frame.
+- **L25 decided:** (1) option (a). The moonlit sky uses Kiesel only, as §6.5 specifies; planets light terrain but not the sky colour. The roughly 200-fold drop at the −20° crossing must be explained in MESSLAUF.md before U16 counts. (2) The pan gate measures the shot, decoded to linear light; a local background subtraction around each star is allowed. The isolated linear signal stays a diagnostic. L33 (2) refines (2): resolved tracks are gated on the shot, faint or clipped tracks on the composite input, occluded tracks are reported until O-U16-T decides. L36 (2) and (3) refine it again: the pans of crowded tracks are reported, not gated, and every gated sum is divided by the field factor of its tracked position; classes stay decided on undivided sums. (3) The pan uses §8.3's original night view, not the near-zenith one, and pans about the camera's vertical axis at 0.3 px per frame.
 - **U14:** the umbra criterion is sampled while Kiesel's centre lies in the umbra.
 
 **L27 – U19's depth (the lead, 2026-12-05).** L20's "observed depth" is each pixel's scene depth: the depth buffer where geometry wrote it; otherwise the known distance of the drawn element (map lines, markers and labels, the sun, catalogue stars). An atmosphere's limb glow takes the depth of the nearest body geometry within 24 px. Content of unknown depth counts at infinity. `acceptance.json` reports three U19 values: the raw RGB change, the residual with the depth buffer only, and the gated residual with scene depth. Only the last is gated, with L20's unchanged numbers. At the earlier instant (2,975 s) Kiesel's centre still received 0.973 % of the direct sunlight, so that sample measured the entry, not the umbra.
 
 **L28 – the system file's tint once the roots exist (the lead, 2026-12-05).** D19 makes the measured per-face albedo (`BodyAlbedo`: the root meshes' material colour times their ground-map tint) the colour and flux of points and of the hand-over; the system file's `albedo` and `tint` serve only until the roots exist. §6.4's point flux is therefore `lambert_cube_flux(BodyAlbedo)` without a second `tint` factor, and before the roots exist `BodyAlbedo` is `albedo · tint` on every face. U15's reference flux and the far-body representation of L17 use the same `BodyAlbedo`, so resolved terrain, the prefiltered far body and the point share one flux (§6.6, I10). Reason: the bodies package measured Thalassa 1.53 to 1.65 times brighter than its reference flux between 32 and 10 px, because the point and the reference carried the system tint (luminance 0.47) a second time while the terrain light did not. Thresholds unchanged.
+
+**L29 – keep the level-0 crack oracle (lead, 2026-12-17).** L19 stays in force for U17
+and U18. A miss against level 0 still counts even where a ray misses the displayed mesh, too.
+The displayed-level count is a diagnostic only. Address undercoverage in the E4 render source
+for distant terrain and water. Keep level 0, tree detail, the D19 roots, E3, simulation queries
+and stored generator identities unchanged. Give the render snapshot its own mesh cache key and
+use the same source in the forecast. Recorded rays are regression cases. Only a new full check
+of Kiesel, Thalassa and transfer, followed by the holes report and acceptance, can clear the gates.
 
 **L30 – U16 on planet-lit nights (the lead, 2026-12-05).** On §8.3's night, Glacia (29.7° from the zenith) and Zephyr light the ground, and the exposure meters their light: E_eff ≈ 2.89 × 10⁻⁵, P = 14,607. Without reflecting bodies above the horizon P is about 3.7 × 10⁶, 256 times higher (6 magnitudes). The 245 confirmed stars against 300, and the pan signal near the 8-code detection floor, therefore measure a bright planet-lit night, not the star rendering. Decisions:
 - (1) E_eff counts every reflecting body above the horizon, planets included (§6.5 amended). An eye adapts to all the light it sees; metering only the moon would blow out ground lit by Glacia. L26 (1) keeps the sky colour to Kiesel; that is unchanged.
@@ -2271,19 +3154,19 @@ Thresholds unchanged. (2) and (3) are replaced by L33 (1), (2) and (4).
 
 **L31 – `cpe universe tour` (the lead, 2026-12-05).** The planet tour extends §8.1's frozen command set with `cpe universe tour [--bodies key,…] [--out DIR]` (`UniverseArgs::Tour`). It changes no gate, measurement, route or showcase camera, and its images are not acceptance evidence. Its default folder `tour/` is ignored by git.
 
-**L32 – the bodies package: D19, far-body representation, occlusion, layout, targets, budget, the I10 gate (the lead, 2026-12-06).** Two independent verifications of the bodies package (rounds 2 and 3) reproduced the builder's numbers from its code and logs; an adversarial check of this decision against the code corrected its first draft. Amended in §1.1, §2.1, §2.2 (I7–I10), §2.3, §5.3, §5.5, §6.1–§6.4, §6.6–§6.8, §7.2, §8.4, §9 (U12, U13, U15, U22), §10.1, §10.2 (H-F1, H-F2) and `ARCHITEKTUR.md` §5.3, §7 and §8; two further adversarial rounds checked the revision (the third corrected the scope of the rim clip in front of a farther body). Where a rule above or L28 says "once the roots exist", read "once all eight root chunks have contributed" (§5.5). Items the closing list names as open describe the next round; the rest describe round 3 (`ed204040`). Decisions:
-- (1) **D19 counts the visible surface (§5.5).** Per body face and root-cell column only the outermost quad facing that face counts, with its own face material. Reason: "every root-level mesh" also counted buried outward faces. On Thalassa the sea floor under water raised the luminance of the three visible faces from 0.1512/0.1658/0.1635 (first-hit control; the G-buffer agrees within 0.4 %) to 0.2041/0.2124/0.2101, so its point, cube, reference flux and reflected light were about 32 % too bright (the visible surface is 0.76 of the old mean) and I10 failed with a deficit of 20.5–21.3 %. A CPU test holds D19 within 1 % of the first-hit control, with a fluid-over-floor column, a canopy-over-ground column and a re-prepared chunk. Round 3 still sums every regular outward quad of every root layer, classified and tinted at the quad centre and weighted by quad area, recomputes the means on every call and falls back per face; the visible-surface rule of §5.5, its CPU test, the cache and the switch after all eight roots (void roots included) are changes of the next round.
+**L32 – the bodies package: D19, far-body representation, occlusion, layout, targets, budget, the I10 gate (the lead, 2026-12-06).** Two independent verifications of the bodies package (rounds 2 and 3) reproduced the builder's numbers from its code and logs; an adversarial check of this decision against the code corrected its first draft. Amended in §1.1, §2.1, §2.2 (I7–I10), §2.3, §5.3, §5.5, §6.1–§6.4, §6.6–§6.8, §7.2, §8.4, §9 (U12, U13, U15, U22), §10.1, §10.2 (H-F1, H-F2) and `ARCHITEKTUR.md` §5.3, §7 and §8; two further adversarial rounds checked the revision (the third corrected the scope of the rim clip in front of a farther body). Where a rule above or L28 says "once the roots exist", read "once all eight root chunks have contributed", which happens at load (§5.5, L37). Items the closing list names as open describe the next round; the rest describe round 3 (`ed204040`). Decisions:
+- (1) **D19 counts the visible surface (§5.5).** Per body face and root-cell column only the outermost quad facing that face counts, with its own face material. Reason: "every root-level mesh" also counted buried outward faces. On Thalassa the sea floor under water raised the luminance of the three visible faces from 0.1512/0.1658/0.1635 (first-hit control; the G-buffer agrees within 0.4 %) to 0.2041/0.2124/0.2101, so its point, cube, reference flux and reflected light were about 32 % too bright (the visible surface is 0.76 of the old mean) and I10 failed with a deficit of 20.5–21.3 %. A CPU test holds D19 within 1 % of the first-hit control, with a fluid-over-floor column, a canopy-over-ground column and a re-prepared chunk. Round 3 still sums every regular outward quad of every root layer, classified and tinted at the quad centre and weighted by quad area, recomputes the means on every call and falls back per face; the visible-surface rule of §5.5, its CPU test, the cache and the switch after all eight roots (void roots included) are changes of the next round. Round 4 built them, and L37 moves the switch to load (§5.5).
 - (2) **Far-body representation (§6.6).** Terrain hands over to the analytic cube across 20 → 10 px of edge-on size after TAA, faded out near the sun's disc. Shading stays per terrain pixel with L17's footprint prefilter (`far.y`, complete at 137 px). From one to two root cells per pixel only the material albedo blends towards the D19 face colour (`far.w`). From two pixels per root cell to one the rim coverage is normalised to the projected reference hull, and it stays normalised down to 10 px; this clips all silhouette relief to the reference cube, whatever its height (A; Kiesel: rim 84 → 42 px, material 42 → 21 px; the lead checks Kiesel seen from Heimat at about 45 px, where the rim weight is 0.985 and `far.w` is 0). The clip applies against the sky only: in front of a farther drawn body's disc k keeps its relief outside its hull (§6.6), because `far_terrain` cannot restore the terrain behind it (round 3 opens a strip of sky there, up to 2.5 px for Kiesel in front of Heimat's disc). L26 applies: in the rim band U12 keeps gating the depth silhouette (relief included) and also reports the displayed coverage area; U13's Kiesel pose (42.9 px) lies in the band, so U13 also reports its lit fraction and face ratios with the rim weight forced to 0, next to the gated values. Slot 0 uses `far.y`, `far.w` and the rim weight at orbital distance (§6.2), so a body leaving slot 0 shows no step (round 3: reference-normalised steps of at most 0.62 % between 62 and 74 px, against raw steps of 11–53 % at 65.2 px before). The round-2 variant that replaced the whole shaded radiance by the face mean stays rejected.
 - (3) **The cube and the point carry sunlight only.** Planetshine, emission and own haze reach the terrain but end across 20 → 10 px instead of 4 → 2 px (I8 amended; A until E5): below 10 px a body shows no planetshine and no emissive glow to the naked eye (Ignis's lava, at most 5.4 px from Heimat; the telescope resolves it). At the gated phases Thalassa is expected to lose about 5–7 % across the band from its haze, inside I10; near inferior conjunction (phase ≥ 116°), the only naked-eye crossing of the band from Heimat, its haze-lit crescent dims by more, which a reported 120° pass shows. A cube and a point that carry planetshine, haze and the visible surface's emission are an E5 item.
 - (4) **Occlusion (§6.6).** A nearer body k transmits what lies behind it by `T_k = (1 − w_k)·t_k + w_k·(1 − A_k)`, `w_k = 1 − (1 − far.x)·(1 − rim.x)`, with `A_k` faded by the geometry weight in the 4 → 2 px band; `far_terrain` writes the camera-cloud transmission times `T_k` as alpha on every pixel it assigns to k, at every weight including `far.x` = 1, and multiplies the `T_j` of other bodies' overlapping hulls in, so the sky and farther faces both see the product of all nearer `T_k`. Reason: round 3 multiplies k's terrain and hull terms, so a farther cube leaks through k's opaque disc with `w(1 − w)` of its radiance, up to 25 %; at `far.x` = 1 it keeps the terrain's alpha, so relief outside the hull still hides stars; and its HDR alpha takes the minimum of overlapping hulls. A GPU test sets w through `far.x` and through `rim.x` separately, at 0.25, 0.5 and 0.75, at full and at half hull coverage over k's opaque terrain (expected `T_k` = 0 and w/2), once with both at 0.5 (expected 0.375 at half coverage), and two overlapping nearer hulls at half coverage each, both with `far.x` = 1 (so `T` = 0.5 each; expected 0.25 for a farther face and for a star behind them; k's own hull is never applied on top of its `T_k`).
 - (5) **Point depth and visibility (§6.4).** `0.1/d`; in the mixed point/geometry band (0 < point weight < 1) of slots ≥ 1 the sky splat uses the back of the bounding sphere, `0.1/(d + √3·R)`, and the far-body pass adds `max(0, 1 − cloud alpha − T)` of the point's profile on the body's own receiver pixels. The point and the cube use the per-face stellar visibility `v_f`.
-- (6) **Layout (§6.7).** `LightRecord.far` at byte 176 and `rim` at byte 192 (the rim weight moves out of `face_albedo[k][0].w`), `far_faces` at 4864 and `face_albedo` at 6400 of `UniverseData`; 16 reserved vectors remain and the block stays 8,192 B. `far_body.wgsl` is registered in cp-render's `BUILTIN_FILES`; 35 pipelines with E4.
+- (6) **Layout (§6.7).** `LightRecord.far` at byte 176 and `rim` at byte 192 (x: the rim weight, moved out of `face_albedo[k][0].w`; y: 1 while the body's geometry is drawn, the flag with which a farther body counts for the clip against the sky only of (2), since `far.x` = 0 cannot tell a drawn body from a point or one behind the sun, L37; z–w reserved), `far_faces` at 4864 and `face_albedo` at 6400 of `UniverseData`; 16 reserved vectors remain and the block stays 8,192 B. `far_body.wgsl` is registered in cp-render's `BUILTIN_FILES`; 35 pipelines with E4.
 - (7) **Targets and `ExtrasContext` (§6.1, §6.7).** One `Depth32Float` target serves the lighting mask before TAA and `far_terrain`'s receiver depth after TAA (8,294,400 B at 1080p, cleared for each use, never read across frames); the E4 overdraw debug view uses the velocity target after TAA. On `far_terrain` frames `ExtrasContext.depth` and `resolved` are that pass's outputs and composite reads its HDR target; `record_after_lighting` gets the unswapped views (round 3 passes the swapped ones before they are written). With a far body drawn, E4's extra GPU allocations measure 93,348,880 B against 96,000,000 B.
-- (8) **Budget (§6.8).** `far_terrain` is a pass the contract did not foresee and gets its own line: ≤ 0.30 ms GPU P99 over the frames that draw it, on `night` and `eclipse`, charged to the 2.0 ms named reserve. Counting it inside `sky_layer`'s 0.25 ms is rejected: on the shared GPU `far_terrain` read P50/P99 0.285/0.753 ms on `night` and 0.151/0.336 ms on `eclipse` (minima 0.21 and 0.09 ms) while `sky_layer` read P99 0.428 ms against its 0.25 ms. The 0.30 ms line is a target that round 3 does not meet. It is provisional until measured on an idle machine after the neighbourhood search is limited to the projected hull region, widened by the body's projected relief bound and a TAA-ghost margin (so that terrain outside the hull is still removed whatever its height; round 3's region, the hull box ± 2 px, is narrower than Kiesel's 3.7 root cells of relief at s = n). That measurement confirms or lowers the line; it is never raised, and a pass above it is changed, not the line. In game the reserve then carries 0.25 + 0.30 + 0.10 ms. U22's time lines are judged on an idle machine. The resources pose must draw a far body and fail without its timestamp or allocator report; the evaluator gates `far_terrain_drawn` and the new line.
+- (8) **Budget (§6.8).** `far_terrain` is a pass the contract did not foresee and gets its own line: ≤ 0.30 ms GPU P99 over the frames that draw it, on `night` and `eclipse`, charged to the 2.0 ms named reserve. Counting it inside `sky_layer`'s 0.25 ms is rejected: on the shared GPU `far_terrain` read P50/P99 0.285/0.753 ms on `night` and 0.151/0.336 ms on `eclipse` (minima 0.21 and 0.09 ms) while `sky_layer` read P99 0.428 ms against its 0.25 ms. The 0.30 ms line is a target that round 3 does not meet. It is provisional until measured on an idle machine after the neighbourhood search is limited to the projected hull region, widened by the body's projected relief bound and a TAA-ghost margin (so that terrain outside the hull is still removed whatever its height; round 3's region, the hull box ± 2 px, is narrower than Kiesel's 3.7 root cells of relief at s = n). That measurement confirms or lowers the line; it is never raised, and a pass above it is changed, not the line. In game the reserve then carries 0.25 + 0.30 + 0.10 ms. U22's time lines are judged on an idle machine. The resources pose must draw a far body and fail without its timestamp or allocator report; the evaluator gates `far_terrain_drawn` and the new line. L37 gates the line on every route U22 reads; its guarded triples are the idle measurement above, and L37 does not lower the line.
 - (9) **I10 is gated in U15 for the whole chain.** U15's 8 → 1 px window no longer reaches the terrain, because the cube carries all light below 10 px. U15 therefore also gates the chain from 128 px to 1 px over 699 frames at 45° and 60° and in a pass with a lateral drift of 0.3 px per frame over all 699 frames (about 209 px, so the 20 → 10 px and 4 → 2 px bands are crossed off-centre; the read-back window follows the body and the reference uses each frame's actual phase; round 3 drifts from 26 px and stops at 48 px of offset), with U15's limits in every pass. A Thalassa pass at 120° is reported, not gated (3). The aperture is square, its half-width the projected bounding-sphere radius + 2 px (at least 18 px, covering the point profile and its glare), less the median of a 2 px ring outside it. In the chain the reference integrates each visible face's exact solid angle from the eye at every size, so it tends to `lambert_cube_flux` as the body recedes and has no switch (the far-field formula alone is off by about 2 points at 128 px, which measures the reference, not the rendering, L26); the far-field value is reported next to it. The prefilter band 546 → 137 px lies above the gated range (A). Ignis is not added: the cube does not carry its emission (3).
-- (10) **L28 extends** to moonlight, planetshine, the shine source and the exposure field: all read the D19 faces once all eight root chunks have contributed; before that, `albedo · tint`. A body without a voxel world keeps `albedo · tint` for its reflected light (round 3 gives it zero; none exists in the home system).
+- (10) **L28 extends** to moonlight, planetshine, the shine source and the exposure field: all read the D19 faces once all eight root chunks have contributed, at load (§5.5, L37); until then (a root whose build failed at load), `albedo · tint`. A body without a voxel world keeps `albedo · tint` for its reflected light (round 3 gives it zero; none exists in the home system).
 
-Thresholds unchanged. Open after round 3: (1) whole (hence Thalassa's I10); the rim-band reports of (2) (U12's displayed coverage, U13 with the rim weight forced to 0) and the clip against the sky only; the occlusion fix of (4); the rim lane of (6); the unswapped views of (7); the hull-region search and the gate of (8); the chain probe of (9) (exact near-field reference, drift over all frames, the 120° pass) and the U15 gate; the fallback of (10); the paired lighting delta (+0.37/+0.91 ms night, +2.69/+1.88 ms eclipse route against +0.20/+0.35 ms; an A/B against the round-2 state isolates the slot-0 share); and `far_terrain`'s time on an idle machine.
+Thresholds unchanged. Open after round 3: (1) whole (hence Thalassa's I10); the rim-band reports of (2) (U12's displayed coverage, U13 with the rim weight forced to 0) and the clip against the sky only; the occlusion fix of (4); the rim lane of (6); the unswapped views of (7); the hull-region search and the gate of (8); the chain probe of (9) (exact near-field reference, drift over all frames, the 120° pass) and the U15 gate; the fallback of (10); the paired lighting delta (+0.37/+0.91 ms night, +2.69/+1.88 ms eclipse route against +0.20/+0.35 ms; an A/B against the round-2 state isolates the slot-0 share); and `far_terrain`'s time on an idle machine. L37 records what round 4 closed.
 
 **L33 – U16's dark instant, the pan's classes and U22's `sky_layer` timing (the lead, 2026-12-06).** Two reviews of the sky package (rounds 1 and 2), with an independent port of the ephemeris and CPU models of the display chain, reproduced the builder's numbers. Thresholds unchanged (L26). Amended in §3.8, §6.1, §6.4, §6.5, §6.8, §8.4, §9 (U16, U22), L26 (L25 (2)) and L30; an adversarial check of the draft corrected it. Findings:
 - L30 (2) as written ("between the −20° crossing and the next sunrise") selected tick 375,301, 26.82 s before sunrise with the sun at −1.339°: dawn has the least reflector light, but its sky set P = 18.73 and none of 58 candidates was confirmed. §8.3's night is the sun below −20° with Kiesel down; dawn is not part of it.
@@ -2297,7 +3180,236 @@ Decisions:
 - (2) **Pan.** 0.3 px per frame, 64 frames, 5 × 5 sums and 2 % stay. Every sum is taken less 25 times the median of its square ring from 17 to 20 px, outside every 16 px glare; raw sums and the 9 × 9 ring values stay reported. Each confirmed star whose aperture stays on the sensor for all 64 frames falls in exactly one class, decided from its T, its codes and its mean signal, never from its scatter: (a) *occluded*, `(T_max − T_min)/T_max` > 1 % over its aperture pixels in the 64 frames: reported, not gated in E4 (see (5)); (b) *resolved*, not occluded, no channel at code 255 in any frame, and a mean over the 64 frames of the ring-subtracted 5 × 5 sum of Rec. 709 luminance, decoded to linear light, of at least 0.7: gated on the shot decoded to linear light (L26 (2)); (c) *faint or clipped*, every other track: gated on the composite input of the same frames (`hdr.rgb·exposure + sky`, linear, before AgX), read back from the measured frame. The gated value is the largest std/mean in (b) and (c). The pan is not measurable, and U16 red, if (b) holds fewer than 10 tracks or (b) and (c) together hold fewer than half of the complete tracks (A). Reported next to it: the largest shot scatter over all tracks, raw and with the 9 × 9 ring (the values gated until now); each class's size and largest scatter in the shot, in the composite input and isolated; each class's worst track with magnitude, position, mean shot sum, peak code, T range and clipped flag; for class (a) also the T-undone scatter and whether the aperture touches the depth mask. The 0.7 floor and the 1 % T tolerance each leave the measuring chain at most half of the 2 %; they and the two population minima are fixed here. Before any GPU run a CPU pre-report predicts, from the catalogue, the extinction and the runtime's exposure at the chosen tick (§6.5 with the measured faces of L32 (10); the search model's P reported next to it), without masks, the detections and the class (b) size; if it predicts fewer than 300 detections or fewer than 10 class (b) tracks, the lead decides before the GPU run. The probe also reports each class's size at the night start (ungated) before the dark instant's pan is evaluated, so cloud cover that would empty the gated classes shows early. After the GPU measurement none of these parameters changes.
 - (3) **Still.** The star still check (1/255 over 32 frames) is gated at the night start and at the dark instant; the larger value counts.
 - (4) **Points** (replaces L30 (3)). A planetary point with at least 8 codes of on/off contrast is gated at the night start and at the dark instant: still as in (3), pan as in (2) with the same ring and classes; the population minima of (2) count star tracks only; a clipped core falls in class (c). A still sample whose centre pixel is clipped is read at the brightest unclipped pixel of its aperture; the centre value stays reported. Points below 8 codes are reported. At least one point must be gated at the night start. Raw sums stay reported.
-- (5) **Rendering.** No change is ordered. AgX and the fixed dither stay in the shared `composite()` (U11); the splat keeps σ = 0.6 px and the per-pixel T of §6.4. Not adopted in E4: a wider splat (σ 0.8 halves a floor star's displayed light); a display-space splat (it needs an E4 composite path and a 16.6 MB target against 2.65 MB of headroom, L32 (7)); an E4-only dither (still far above 2 % at the floor); a per-star cloud transmission (the sky pipelines would need the frame and cloud inputs that `far_body.wgsl` binds for the far-cube faces of the same pass, and its geometry mask contradicts §6.4's fractional edge weight). Pixel-integrated tone mapping of point sources is left to E5's post chain. O-U16-T: for the five worst class (a) tracks the builder reports the per-frame T at the star's tracked position and over the aperture, and repeats their pan once with the clock held; the probe also reports the largest T-undone scatter over all class (a) tracks whose aperture keeps T > 0 in all 64 frames. U16 is not judged before O-U16-T is recorded in MESSLAUF. If that T-undone value exceeds 2 %, the scatter arises inside the sky pass: a defect of the sky package, fixed there, and class (a) joins the gate on the composite input. Otherwise, if the clock-held repeat of the five worst tracks stays ≤ 2 % in the composite input, the scatter is the stars' drift against the ground-fixed clouds and class (a) stays reported (E7's world-anchored clouds must offer a transmission query per point source). Otherwise the lead decides before U16 is judged; the scatter does not pass to E7 by default.
+- (5) **Rendering.** No change is ordered. AgX and the fixed dither stay in `composite()` (shared with E2/E3 until L34 (3)); the splat keeps σ = 0.6 px and the per-pixel T of §6.4. Not adopted in E4: a wider splat (σ 0.8 halves a floor star's displayed light); a display-space splat (it needs an E4 composite path and a 16.6 MB target against 2.65 MB of headroom, L32 (7)); an E4-only dither (still far above 2 % at the floor); a per-star cloud transmission (the sky pipelines would need the frame and cloud inputs that `far_body.wgsl` binds for the far-cube faces of the same pass, and its geometry mask contradicts §6.4's fractional edge weight). Pixel-integrated tone mapping of point sources is left to E5's post chain. O-U16-T: for the five worst class (a) tracks the builder reports the per-frame T at the star's tracked position and over the aperture, and repeats their pan once with the clock held; the probe also reports the largest T-undone scatter over all class (a) tracks whose aperture keeps T > 0 in all 64 frames. U16 is not judged before O-U16-T is recorded in MESSLAUF. If that T-undone value exceeds 2 %, the scatter arises inside the sky pass: a defect of the sky package, fixed there, and class (a) joins the gate on the composite input. Otherwise, if the clock-held repeat of the five worst tracks stays ≤ 2 % in the composite input, the scatter is the stars' drift against the ground-fixed clouds and class (a) stays reported (E7's world-anchored clouds must offer a transmission query per point source). Otherwise the lead decides before U16 is judged; the scatter does not pass to E7 by default.
 - (6) **U22, `sky_layer`.** The 0.25 ms P99 stands. It is judged on `universe.gpu_ms.sky_layer.p99_all` of the paced Vulkan `night` bench of the integrated E4 tree, on an idle machine: no other build, test, bench or GPU client for the whole run. The run starts through `engine/docs/bench/e4/pair/gpu-run.ps1`. Its guard samples once per second from 30 s before the bench process starts until it exits (the generation samples and the lighting replay included). A run is void if and only if a sample shows a cargo, rustc, clippy-driver, link or cl process; another cpe, test or bench process of this project; or more than 3 % (A) summed GPU-engine utilisation of all processes other than the bench and `dwm.exe`. The script computes this verdict and writes it with the samples into the log before it publishes the report; nobody else voids a run, and these numbers are fixed here. A void run is repeated. The log and a GPU clock trace are committed next to the report, and the bench report records the wall-clock time of every route frame's submission so the trace maps to frames (§8.4). No frame is dropped from a valid run and no power state is excluded. The first three valid runs of the code state submitted for acceptance count, and each must be ≤ 0.25 ms; the largest is the reported value. Every started attempt of every code state, valid or void, is listed in MESSLAUF with its log; a code state whose triple failed stays listed with its three values, and a later code state gets a new triple only if its change is named in MESSLAUF with the measured effect it was made for, not as a repeat of the same code. If the rule voids three attempts in a row on a machine the lead considers idle, the lead fixes a new threshold before any further result is read. The composite pass's P50 and P99 from the same report are reported next to `sky_layer`, not gated. The committed `e4-night.json` (P99 0.985 ms) is a record, not acceptance evidence. Interleaved pairs and the clear, transmission and panorama controls stay development diagnostics. DX12 is measured by the same procedure and reported; a DX12 P99 above 0.25 ms on the idle machine is the open point O-U22-DX12. If the three idle Vulkan runs do not all pass, U22 stays red: the sky package may first skip writes where T = 0 (image-identical, because the target is cleared); beyond that the remedy is to fold the glow and the T read into an E4 composite entry, which the lead assigns because it touches `voxel/renderer.rs` (U11 stays byte-identical). A P99 restricted to one power state may be proposed only with a per-frame clock trace of an over-budget idle run, and needs a new decision. The same guard and validity rule apply to every U22 time line judged on an idle machine (L32 (8)).
 
-Thresholds unchanged. Open: the search, classes, reports and evaluator of (1)–(4) (the sky package's round 3); O-U16-T; the guard of (6), the per-frame wall stamps in the paced bench, and the idle runs, including L32 (8)'s idle `far_terrain` measurement, which counts only under that guard: the guard so far exists only on the sky branch, so both lines are measured on the integrated tree after it has landed.
+Thresholds unchanged. Open: the search, classes, reports and evaluator of (1)–(4) (the sky package's round 3); O-U16-T; the guard of (6), the per-frame wall stamps in the paced bench, and the idle runs, including L32 (8)'s idle `far_terrain` measurement, which counts only under that guard: the guard so far exists only on the sky branch, so both lines are measured on the integrated tree after it has landed. (5) and (6) are read with L34 (3). L36 amends (2), (4), (5) and (6) after round 3's GPU measurement and sets aside (2)'s last sentence for these items (L36 (1)); round 3 stays red on record.
+
+**L34 – the legacy shader freeze (the lead, 2026-12-06).** The U11 package (`d9c76218`) gives `VoxelRenderer::new_legacy` its own frozen shader set: the seven voxel modules and their includes come from 16 files frozen at `d4f65059` under `cp-render/src/shader/legacy/`, pinned by `legacy_modules_match_the_expanded_l15_sources` (FNV-1a of the expanded sources). With it all 31 U11 images are byte-identical with the L15 references on Vulkan and on DX12. DX12 had 21 of 31 byte-identical and 29 of 31 within U11's limits, because E4 edits of the shared voxel shaders changed the HLSL that FXC compiles (18 of the renderer's 25 HLSL texts differed; `fs_lighting`, with the new mirror branch, grew from 77,938 to 159,956 B); freezing only the lighting module already made the two failing views, cube 02 and 14, exact. An independent review reproduced 31 of 31 on both backends with zero differing pixels and compared the 16 files byte for byte with `d4f65059`. Decisions:
+- (1) **Accepted.** U11 certifies the frozen legacy shader set together with the Rust-side legacy pipelines, the overlay, streaming and world generation; L23's description and I14 are read with it. The frozen files are never edited; a deliberate change of the E2/E3 look needs a new L15 reference and a lead decision.
+- (2) **The UI overlay** (`overlay.wgsl` with `common/color.wgsl`) stays shared and live; both files are unchanged since `d4f65059`, and its two HLSL stages are among the 27 identical texts. It draws the labels of the three E2 structures views, so a change there must leave all 31 U11 images byte-identical, or the overlay gets frozen copies as well.
+- (3) **E2/E3 and E4 no longer share the composite shader, AgX or the output dither:** E2/E3 compile the frozen `fs_composite` and `common/agx.wgsl`, E4 the live `composite()`. An E4-only change of the live composite's WGSL no longer reaches U11; the composite's Rust side (its bind-group layout and pipeline in `voxel/pipelines.rs`, `GpuFrame`, `voxel/renderer.rs`) is still shared with `new_legacy`. L33 (5) and (6) were written before the freeze; their other reasons stand (a wider splat halves a floor star's light, a display-space splat needs a 16.6 MB target, an E4 dither alone stays far above 2 % at the floor, a per-star cloud transmission contradicts §6.4's fractional edge weight), and L33 (6)'s remedy, an E4 composite entry, leaves the frozen set untouched but must keep U11 byte-identical through that shared Rust side, as L33 (6) says.
+- (4) **I14 for `VoxelRenderer::new` at its default.** The builder's DX12 data suggest that the hook-carrying renderer still differs from E3 on DX12 water views (freezing only the lighting module made cube 02 and 14 exact); that predates the freeze. Since the freeze no check renders a U11 scene through the live voxel shaders on any backend: U11 renders `new_legacy`, and the 64 × 48 per-backend test draws no cube body, so E3's sea path is never exercised. Before E4 acceptance, on the integrated E4 tree, the 31 U11 showcases are rendered through `new` at its default on Vulkan and on DX12 and compared with the same backend's references within U11's limits (L15); byte identity is reported. If one fails, `new`'s inactive lighting path compiles the frozen lighting module (U22's lighting lines then measure against that pass) and the comparison is repeated; if one still fails, the lead decides before E4 acceptance (`new`'s G-buffer and TAA differ from E3's as well: four targets, the live `ground_address`, `fs_taa_frame`).
+- (5) **Follow-ups** of the U11 package, not blocking: the CPU layout and constant tests run over both libraries; `new_legacy` gets a debug-view set without the E4 views; the line-ending, final-newline and directory checks cover `shader/legacy`; the HLSL and FXC comparison driver is committed with the hashes of the 27 HLSL texts; `u11-baseline.ps1` writes a manifest per backend that gate 11 records; `u11_inactive_showcases` refuses debug builds; gate 11 reports a missing DX12 adapter as not measurable; reasons for missing references use relative paths; a unit test checks that `new_legacy` selects the frozen library; `u11_inactive_showcases` removes `CP_DXC`; the FXC version and flags are recorded with the HLSL hashes.
+
+Thresholds unchanged.
+
+**L35 – the space-elevator test scene (the lead, 2026-12-06).** The owner asked for a new test, a space elevator ("Weltraumlift"): something fixed to a very long rope, with a stone slab in the air, and asked for a real rope rather than a column of blocks; a reference picture of a deck hung from diagonal ropes serves as an idea only. Two read-only fact-finding runs and three independent designs were judged and merged; four adversarial checks (code, contract, mathematics, measurement) corrected the merge, and a further check in five parts (mathematics, physics, code, contract, owner fit and builder completeness) corrected this entry, and two re-checks (numbers and physics; code and contract) corrected its revision. Statics, pixel sizes and Kiesel's crossings were recomputed from `cp-universe/src/gravity.rs:304-311, 393-418` and `home.toml`, the deck's oscillation modes from its cells and legs; the render facts were read in code. Like L31's tour, the scene is opt-in and its results are not acceptance evidence. It changes no planet data, generator output, route, probe, showcase, gate, evaluator or E2/E3 image, and nothing in it binds E4 work. It is not E4 scope: this entry, §8.6, the §14 heading and the `Tour` lines of §8.1's Rust block are recorded now; the other amendments named below apply with the merge after E4 acceptance, and the physics items of (17) are proposals for P2 and P4. Decisions:
+- (1) **Place.** The lift stands on the +Z face-centre axis (body x = y = 0). Only on a face-centre axis is a straight line both the face normal and the local up at every height, and only the four equatorial ones have a synchronous radius; the spin axis is +Y. At S, up to 4,096 m off-centre, a straight tether would be 8.3° off vertical at 7.7 km.
+  - The ground under the 25 × 25 m anchor is read at load from the unclamped surface height (`World::ground` clamps to sea level). Water is allowed: the anchor then reaches the floor.
+  - If a landmark, a tree trunk or a crown meets the anchor, or that ground lies above 160 m, the lift moves to the next equatorial face centre (−Z, +X, −X).
+  - If all four fail, the face with the fewest obstructed cells is used, with crowns accepted but never a landmark. Otherwise the lead decides.
+  - The report names the face.
+- (2) **Parts.** From the ground up:
+  - **Anchor:** a stepped stone anchor. It is 25 × 25 m from 4 m below its lowest ground to 12 m above its highest, with a 13 × 13 × 8 m step and a 5 × 5 × 4 m basalt socket. It sits on a lattice offset by 0.5 m, so no face is coplanar with a terrain voxel face, and a 60 m skirt below hides gaps against coarse terrain.
+  - **Lower tether:** runs through a 4 × 4 m shaft in the deck to the node.
+  - **Deck:** 32 × 32 × 2 m of stone, its top 960 m above the reference surface (body z = 21,440 m), with a 1 m parapet and eight 2 m basalt bollards.
+  - **Legs:** eight, from the bollard tops to a 4 m basalt node at 1,005–1,009 m. Their lines meet at h 1,009.78 m, just above the node.
+  - **Upper tether:** to a 64 m basalt counterweight centred at r = 259,585 m, which is 239.1 km up and 88.8 km beyond the synchronous radius of 170,762 m.
+
+  Deck and node lie where gravity is exactly 9.81 m/s² (≤ 1,024 m). For every camera at or below the deck they lie below the camera's cloud layer. E7 may raise the deck by data.
+- (3) **Statics** (CPU). Rope mass counts and is conserved: diameter and density refer to the unloaded rope, and the loaded linear density is λ0/(1 + T/EA). Until a rope content type exists, the ropes use test constants over the full section: 940 kg/m³, 1.2 GPa breaking stress, 45 GPa modulus. The tether is 0.64 m thick and the legs 0.23 m. With ground at sea level:
+  - the anchor pull is 10.0 MN;
+  - the tether carries 12.9 MN at the node's foot, 72.8 MN above the node, and 120.9 MN at the synchronous radius (376 MPa, safety factor 3.19);
+  - it carries 118.7 MN at the counterweight, whose outward acceleration is 0.153 m/s²;
+  - the legs carry 7.6–7.9 MN (factor 6.3).
+
+  The counterweight's centre is re-solved at load to whole metres for a 10 MN pull and must lie in [250, 270] km (A). A thicker tether therefore needs a larger counterweight: 69 m edge at 0.8 m, 75 m at 1.0 m. Below about 0.6 m the tether's factor falls under 3. The same check computes the deck's small-oscillation periods with the elastic legs: the swing, at first order a rotation about the legs' common apex, takes 13.8 s (13.5 s as a point mass; a pivot at the apex would give 14.5 s), and the twist about the lift axis 30.8 s.
+- (4) **Rope data.** Every rope has the shape of PHYSIK's distance joint:
+  - two ends, each a body key or a lift-part index, with a point local to that grid;
+  - min length 0, max length equal to the rest length;
+  - a spring of material stiffness EA/L0, separate from the solver's joint softness; no damping is stored;
+  - a look.
+
+  No `BodyId` or `EntityId` is written (I18, §12 item 2). The body key resolves to `GridId::Body` at load, and the parts are renderer objects, not grids or constructs. In P2, cp-physics allocates their `EntityId`s and persists body references through the `BodyTable`; the joint fields do not change. The force law this shape needs, a rope that pulls only beyond its max length, is part of (17)'s P2 proposal.
+- (5) **Ropes are drawn analytically.**
+  - One drawer, `cp_render::thin`, records in the sky pass after the sky drawer. It has its own shader library over `BUILTIN_FILES` and 2 pipelines (lit, coverage).
+  - Coverage is the exact pixel-area integral of the rope's strip, blurred by σ = 0.6 px below 1 px of width and fading out by 2 px, and unjittered. Summed across the rope it equals the projected width at every angle and sub-pixel offset.
+  - The drawer writes `c·(L·P − x·B)` back to front, with blend One/OneMinusSrcAlpha on colour. B is the resolved HDR at the pixel and x the exposure. Composite then shows an over of the scene and of everything drawn before, exact up to the sky target's half-float rounding.
+  - This exactness relies on composite's input staying `hdr·x + sky` (§6.1 item 7). L33 (6) is unchanged by the lift: if an E4 composite entry moves an additive sky term out of the sky target, the lift adapts at its merge, where the drawer gets a coverage term for that term and LR6, LG1b and LN8 re-run (§8.6.3.1).
+  - Nothing enters a TAA history, and no target is added.
+  - The far cubes of bodies between 20 and 2 px are recorded after `record_sky` by the bodies package (L32) and lie on top of ropes; such pixels are excluded and reported.
+  - Light comes from `universe/light.wgsl`, unchanged: `universe_clear_sun` with U9's cut, `universe_extra` and `universe_ambient`, evaluated per piece end in the vertex stage as in L14; the eclipse factor per pixel while slot 0 has occluders; and `universe_far_pixel` with an empty foreground in far slots.
+  - The hemisphere ambient, fog and thin air are copies of `lighting.wgsl`'s terms under a parity test.
+  - Depth is tested in the shader. Points beyond the camera's cloud layer are weighted by T.
+  - Thin ropes follow the sky's flux-exact rule (I9). This is a stated exception to `ARCHITEKTUR.md` §8's rule "Structures stay visible at a distance conservatively (slightly inflated), not exactly"; the owner's review decides whether a visibility floor is wanted.
+- (6) **Render entry.**
+  - cp-app's lift adapter forwards `prepare` to the sky, map and thin drawers, `record_sky` to the sky drawer and then the thin drawer, and `record_overlay_3d` to the map.
+  - Lift frames call `render_with`. Its two full-screen `limit_hdr` passes write 60,000 with MIN, and the HDR target never exceeds it. In `sky_layer` the pass takes the place of the far faces' own MIN quads, which `render_with` skips (bodies package round 4). The image therefore equals `render_sky_and_map`'s; LR9 shows bit identity. The passes cost GPU time, so §6.8 gets a line for them.
+  - If that line fails on the idle machine, the lift stays opt-in and reports the cost. The remedy, an additive `VoxelRenderer` entry that records extras which bound their own output, without the full-screen clamps and with the far faces' own MIN quads (`far.record(pass, true)`), is built only if the lead assigns it after E4 acceptance; U11 must stay byte-identical.
+  - No other file under `cp-render/src/voxel`, `sky` or `map`, and no existing WGSL file, changes. The one possible exception is the coverage term of (5) and the binding it needs in an E4 composite entry, made by the lead at the merge with U11 byte-identical; the 16 frozen legacy files never change (L34 (1)).
+- (7) **Solid parts.**
+  - Anchor, deck, node and counterweight are renderer objects with their own 1 m lattices in Legacy up mode, so they sample no ground map.
+  - Each frame they are posed by Heimat's grid pose, with Heimat's light slot and moving flag. They are not streamed.
+  - They use two lift-only copies of the stone and basalt materials with TERRAIN, GROUND_COVER and TOP_LAYER cleared, so a floating slab is not shaded as hillside.
+  - Below 4 px of projected minimum width of its hand-over hull, a part hands over across 4 → 2 px (object fade) to an analytic box from the same drawer. The deck's hull is its slab and parapet; the bollards drop out.
+  - The box composites with coverage w·A/(1 − (1 − w)·A), so no background leaks; plain weights would show 25 % background in the middle of the band, as in L32 (4).
+  - The box covers the part's interior from the first fade level on, so the band entry is a switch of interior shading, bounded by the lighting parity check.
+  - The box ignores depth samples within its own part's depth span.
+- (8) **Sun.**
+  - U9's −1° plane cut stays for every lift pixel.
+  - Test times keep the sun at least 3° above the anchor's horizontal. There the cut and the own-body shadow agree along the whole axis, and E4's elevation factor, including its dusk gain, is the same at every height.
+  - The deck's own-body horizon, atan(1,012·cos α / 20,428) below its horizontal (2.84° for the sun at azimuth α = 0 from the nearer edge normal), and the tether's shadow line are proposed E5 gates (§8.6.6).
+- (9) **Kiesel.**
+  - Kiesel's centre crosses the equatorial plane at r = 117.6 km and r = 122.4 km (tether heights 97.1 km and 101.9 km). Its hull covers 94.4–104.7 km of tether.
+  - On long-run average it passes through the tether about once per Heimat year, for up to about 60 s at the inner node and 70 s at the outer one (median about 40 s; grazing passes are shorter).
+  - Ten sidereal days are 17.0005 Kiesel periods, so passages cluster: at each node about one every 10 sidereal days for about 15 years, then none for about 63 years.
+  - On the ride and in the shots, Kiesel's hull stays at least 50 km from the tether (20 km for the pass shot LS13), and N stays Heimat except for the shot from Kiesel (LS12).
+  - A CPU check scans 160 years and lists every passage and burst.
+  - The game rule belongs to P4 (17).
+- (10) **Command.** `cpe universe lift [run | shots | bench | probe [--dry] | report [--full]] [--out PATH]` (`UniverseArgs::Lift`, `LiftHelp`) extends §8.1's frozen set, as L31 did. `cpe universe lift` alone is `lift run`. `--out` names the folder for `shots`, `probe` and `report` and the report file for `bench`; `run` takes none. The defaults are the worktree's `lift/` folder and `bench.json` in it, resolved from the crate location as for `tour/`, not from the working directory.
+  - `lift run` opens the window of `cpe universe run` with the lift loaded at E_day, plays the ride once and then leaves free flight, map, telescope and warp as in `universe run` (§8.6.4.2).
+  - `RouteName`, `ProbeName`, `ShotSource`, `SHOWCASE` (32 shots) and the evaluator's 26 gates are unchanged.
+  - The default folder `lift/` is ignored by git.
+  - The 168.5 s ride climbs beside the tether, passes through the shaft onto the deck, and rises to the counterweight's sunlit side.
+- (11) **Checks.**
+  - 13 CPU checks run with the build. 9 cp-render GPU unit tests, 10 scene GPU checks and 14 negative controls run in one guarded idle window (LB5). The slab checks LG6 and LN12 belong to the optional LB6, LG4's counterweight dolly waits for the far.y decision (LB7), and LG10 (b) runs after the merge.
+  - All report into `lift/lift.json` (schema "lift-1"). None is an E4 gate.
+  - Each fails when its population is missing, and a CPU pre-report predicts every population before the GPU run, as in L33 (2).
+  - Comparisons use same-frame isolated re-records.
+  - Ids carry the prefix L: checks LK, LR, LG and LN, shots LS, build rounds LB; an id of L with a bare number stays a lead decision.
+  - §8.6 lists the checks with their thresholds and the later gate proposed for each.
+  - No table row outside §9 begins with `| U`.
+- (12) **Budget.** These apply to lift sessions only:
+  - the drawer: ≤ 0.10 ms GPU P99, as the paired per-frame difference of `sky_layer` between adjacent frames with and without the drawer (LG8's three-state cycle); `sky_layer`: ≤ 0.35 ms P99;
+  - `render_with`'s clamps: ≤ 0.20 ms P99, paired against `render_sky_and_map` (A).
+  - Both lines are charged to the 2.0 ms named reserve. They stay provisional until measured on an idle machine under the guard of L33 (6) and L36 (7)–(8) (three valid runs), and they are never raised.
+  - Lift frame-thread CPU: ≤ 0.10 ms P99, taken from the frame-thread rest (E4 0.5 + 0.1 ≤ 0.7 ms). U22's lines do not apply to lift sessions.
+  - `lift run` and `lift bench` allocate ≤ 0.25 MB on the GPU and no full-resolution target. Probe sessions may allocate read-back targets, as U16's photometer does.
+  - +2 pipelines (37 < 64).
+- (13) **far.y.**
+  - Slot 0's footprint prefilter (L32 (2)) is frame-wide. It would shade a lift part next to the camera in orbit like a far face: `far.y` is 0.88 at the synchronous radius and 0.998 at the counterweight.
+  - L35 binds only the fallback: lift parts are drawn as boxes while slot 0's `far.y` exceeds 0.01, and the orbital close-ups of the counterweight are previews.
+  - A per-pixel gate is requested from the bodies package for its own decision after E4 acceptance. It would run from the eye's distance to N's reference cube minus N's generator hull top, with an identity set of the 32 showcases plus the U12, U13 and U15 probe images within U11's limits on Vulkan and DX12.
+- (14) **Slab shadow (optional).** Once the core is green, and only if U22's eclipse lighting line passes on the idle machine, the lift scene may list the deck's lower metre as a slot-0 occluder with glow 0, through a new `light` entry that leaves `LightInput` unchanged.
+  - The ground then gets the exact polygon shadow of the cube sun: with a face-on sun at the zenith, a 15.3 m umbra core and a penumbra out to 48.5 m; with the sun's cube turned 45°, the core narrows to about 8.7 m along the ecliptic.
+  - The box ignores the shaft, which would pass 5.8 % of the sun at the umbra centre.
+  - Receivers inside the box are excluded from its check.
+  - The occluder is dropped if its check fails.
+- (15) **Own identity.** The picture's idea, a slab hung from ropes rising from its edge, is used. No form, item, constant or model is copied from it, from Minecraft or from its mods: the deck carries its own basalt bollards, the ropes end in bollards and a collar node, and the strand looks are the engine's own parameters.
+- (16) **Order.**
+  - The build starts on a feature branch after bodies round 4 and sky round 3 have landed. Before LB3, and again before LB5, the lift branch is brought up to date with the E4 integration branch.
+  - Builders run only crate-scoped CPU unit tests, and never during a guarded idle window; `check.ps1` and the GPU tests are the lead's.
+  - LB5 runs after E4's own guarded idle runs (L32 (8), L33 (6), L34 (4), L36 (10)) are recorded.
+  - Everything merges after E4 acceptance; the GPU checks wait for an idle machine.
+  - At that merge the lead repeats LB5's GPU checks once if the E4 tree changed any of these after LB5's base: `voxel/lighting.wgsl` (the copied terms), the WGSL files the thin library includes (`universe/light.wgsl` and its includes), `voxel/composite.wgsl`, `universe/far_body.wgsl`, `voxel/renderer.rs`, `extension.rs`, or cp-app's `universe/light.rs` or `universe/frame.rs`. Otherwise LR9 and LG10 suffice.
+- (17) **Physics (proposals).** Nothing here changes `PHYSIK.md`, `ARCHITEKTUR.md` §9 or the repository's `docs/PHYSIK-Zusammenfassung.md` now; P2 and P4 decide when they are specified. §8.6.6 holds the full proposed texts.
+  - **For P2, the distance joint.** Each end names a grid and a point local to it (a character's towline end excepted); an end may sit on a static grid: a body grid or an Anchored construct. Saved data names a body through the save's `BodyTable` and a construct by its save-wide `EntityId`; files authored outside a save name a body by its key and a construct by a local part index. The force law: a rope carries no force between its min and max length and pulls beyond max length with spring × (distance − max length), solved in every substep; the spring is the rope's material stiffness EA/L0, stores no damping and is separate from the joint softness. A rope without a spring is rigid at max length, so test 16's stretch bound stays the solver's compliance. Joints stay massless; rope mass stays a property of the lift's CPU statics (§8.6.2).
+  - **For P2, test 31, "lift at rest".** The deck hangs from its eight legs under a static node. Planned values: the swing 13.8 s, at first order about the legs' common apex (13.5 s as a point mass; a pivot at the apex would give 14.5 s), and the twist about the lift axis 30.8 s. Its prerequisites:
+    - the deck stays Active: a player character, PHYSIK's only bubble source, stands on the deck or on the ground under it;
+    - excitations above PHYSIK's Asleep threshold, with a stated speed check: a 3° swing and a 20° twist keep the deck below 0.05 m/s for at most about 9 and 18 ticks at each turning point, against the 30 ticks that put an island to sleep. A 0.5° swing or a 5° twist would let it sleep, and so would a solver that damps the twist by 40 % or the swing by 75 % within the 10 min. The 3° release also excites a bounce of about 7.5 mm, which is accepted;
+    - an energy criterion that fits the symplectic substep: no secular rise of the energy over whole swing or twist periods, instead of a per-tick bound while the deck moves;
+    - each leg's stretch compared with the solver's own joint force over EA/L0, not with test 16's bound;
+    - the force law above.
+  - **For P4.** The Kiesel crossing rule: a joint has no collision shape and celestial bodies follow their ephemeris, so nothing in `PHYSIK.md` stops Kiesel crossing the tether (9); Kiesel's sphere of influence, about 11.7 km, reaches the tether more often than its hull. And a character's apparent gravity on the tether: PHYSIK applies Coriolis and centrifugal terms to bodies and to characters in the far regime; a character standing on a structure uses near-regime apparent gravity without them, and below `float.enter` (0.5 m/s²) it floats. On the tether that apparent gravity falls below 0.5 m/s² at h 70.2 km, or at 64.5 km with the rotating-frame terms; at the synchronous radius it is 0.141 m/s² (0 with them), so a character floats there either way.
+
+- (18) **Owner correction (2026-12-06).** The owner meant the platform to be in space, and the test to show that it does not fall. The deck at 960 m of (2) is therefore revised before LB1, together with (3), (7), (8), the ride, the shots and the proposals of (17). Proposed: the deck 40 km above the reference surface, above the air and the clouds, where the effective gravity is still 1.07 m/s² (D), so that the deck would fall without the rope; close-up cameras there stay below the far.y limit of (13). At the synchronous radius it would stay up without a rope, which proves nothing. In E4 the CPU statics show that the forces balance; the dynamic check that the deck does not fall needs the physics engine and becomes a P2/P4 test. Until the revision, §8.6.1–§8.6.6 describe the superseded 960 m deck and no build round starts.
+
+Amended:
+- Now: §8.6 (new), the §14 heading (its reservation of L35 is removed), §8.1's Rust block (adding L31's `Tour { bodies: Option<Vec<String>>, out: PathBuf }, TourHelp,` after `Shot { … },`, as in `cp-app/src/universe/options.rs:46-54`).
+- With the merge:
+  - §1.2 (a non-goal row), §2.1 (sky layer), I9;
+  - §6.1 items 3, 6 and 7;
+  - §6.4 (the thin drawer and the far-cube exception);
+  - §6.7 (the `cp_render::thin` API and the pipeline count);
+  - §6.8 (the `sky_layer` row and the lift lines);
+  - §8.1 (the command);
+  - `ARCHITEKTUR.md` §7.
+- Proposed: §8.6.6's later gates for E5, E6, E7, E8, P2 and P4, to be taken into `ARCHITEKTUR.md` §9 when those milestones are planned; for P2 also the distance-joint text and test 31 for `PHYSIK.md` (17).
+
+Thresholds unchanged. No gate changes. Open:
+- the revision of (18): the deck in space;
+- the placement verdict at the +Z face centre, which the first CPU run reads;
+- the bodies package's far.y decision of (13);
+- item (14);
+- the move of the copied lighting terms into a shared include (E5);
+- G-buffer tubes for near ropes (E5);
+- whether test 30's per-tick energy bound needs the same cycle-averaged form as the proposed test 31, checked when P2 is specified;
+- the owner's review of rope colours, diameters (with the counterweight table), strand look and a visibility floor. These are data only; the statics re-check them.
+
+**L36 – U16's crowded tracks and field factor, U22's guard after nine void attempts (the lead, 2026-12-06).** Sky round 3 (`296bafe7`) built L33 (1)–(6) and measured U16 on the GPU; the guard of L33 (6) voided every timing attempt. Three reviews (measurement, integrity, reproduction) confirmed 21 findings. The builder addressed the eleven major and minor ones and left the neighbour rule and the field factor to the lead; a re-check confirmed that. Three analyses of the committed probe report, guard logs and recordings reproduced the numbers below without a new GPU run, and three adversarial checks of the draft corrected it. Thresholds unchanged (L26). Amended in §6.8, §8.3, §8.4, §9 (U16, U22), the §14 heading, L26 (L25 (2)) and L33. Findings:
+- **U16 is red only at the pan, and the red value measures crowding.** At the dark instant (tick 349,425, P 61,330.543) class (c) gates 10.906 % on the composite input. Only 3 of its 301 tracks exceed 2 %. Each has another drawn star less than 5 px away in x and in y: V 3.924 with V 2.556 at 4.36 px (flux ratio 3.58), V 4.720 with V 5.715 at 2.41 px (0.39), V 3.857 with V 6.366 at 3.35 px (0.16). The worst scatters 0.189 % in its isolated render. The splat writes its core only on the 5 × 5 pixels around the pixel that holds its centre (§2.3), and the aperture is the same square around the tracked position. A neighbour's core therefore shares aperture pixels only while it is less than 5 px away in both axes. There its share jumps whenever either centre crosses a pixel boundary, every few frames of the pan. A CPU model with the pan's kinematics and the clock's drift reproduces the three values (11.00, 4.87 and 2.05 %); without the drift it gives 6.33 % for the worst, so the value is a matter of pixel phase. Without crowded tracks class (c) is 1.918 %. Class (c) tracks whose nearest drawn star lies 5–7 px away, measured in the larger of the two axes, scatter at most 0.082 % once the field factor is divided out. A bright neighbour's 16 px glare reaches farther, and its share in the aperture also jumps with pixel phase. Seven uncrowded class (c) tracks with a 10 to 71 times brighter star within 18.5 px scatter 0.017–0.074 %, flux-normalised; only one of those stars lies within 10 px, and the report does not show whether they draw glare. At the night start no class (b) or (c) track exceeds 2 %.
+- **The field factor uses most of the 2 %.** Class (b) gates 1.996 %, 0.004 points under the limit (V 2.571 at x 1,905; the pre-report gave 2.032 %). The splat writes irradiance × `inverse_pixel_sr`, that is irradiance × f²/cos³. A constant star's 5 × 5 sum therefore carries Φ = (1 + r²/f²)^1.5, with r its distance from the image centre and f = 935.3 px. An edge star moves 0.6 px per frame, and its sum rises about 6 % over the pan: up to 1.81 % std/mean while the star's light stays constant. On the worst class (b) track Φ alone scatters 1.735 %. The probe's Φ matches the pan's kinematics to five digits on the ten O-U16-T tracks, and their clock-held T-undone series divided by Φ scatter 0.006–0.008 %. Divided out, class (b) is 1.038 % (V 0.652, mean shot sum 2.955; AgX makes the division approximate on the shot) and uncrowded class (c) 0.144 %; no class (b) star is expected above about 1.4 % (estimate). The division leaves large scatter in place: class (c) with its crowded tracks stays 10.952 %, class (a)'s worst 8.848 %. L33 (2)'s premise that the 0.7 floor and the 1 % T tolerance each leave the chain at most half of the 2 % fails at the image edges while Φ stays in the sums.
+- **The pre-report had found both before the GPU run.** The CPU pre-report (`d567f854`) predicted the red value (10.905 %) and traced it to drawn neighbours within 5 px; it traced class (b)'s edge trend to `irradiance · focal² / cos³`. L33 (2) halted the GPU run only on counts.
+- **O-U16-T** took branch 2 (T-undone 1.789 %, clock-held 1.782 %). Both margins to 2 % are Φ: divided out, the values are 0.089 % and 0.494 %.
+- **U22's guard voided all nine attempts** (Vulkan night, Vulkan zoom, DX12 night, three each), each by the GPU sum alone. None of the 537 logged samples showed a tool or project process. About one second after each of ten starts (the nine attempts and the probe) `System`'s copy-engine time stood at 2.42–3.06 % (Vulkan 2.86–3.06, DX12 2.42–2.48), while the bench itself showed 0.03–0.75 %. In the 270 window samples it stayed at or below 0.51 % (median 0; windows are clean by selection). Under WDDM the video memory manager runs as `System` and pages and fills the bench's allocations. `System` decided five of the nine voids: three by that start spike; the first Vulkan zoom attempt by 3.94 % 71 s after the start, when the bench's own load fell from 34 % to 11 %; and the third DX12 attempt, 18 s after the start, by 0.29 % on top of `csrss` 2.52 % and 0.42 % from all other processes. `csrss` (3D engine) reached 7.96 % in the runs. It exceeded 0.01 % only while dwm composed (1,512 of 1,512 samples). In a 242 s recording without build, test or bench, where besides `System`, `csrss` and dwm only desktop programs showed GPU time, `csrss` reached 16.45 %; 138 of its samples exceeded 3 %, and no 30 s window with a 60 s run after it would have been valid. All other processes together stayed at or below 0.62 % in the attempts. With `System`'s copy time after the first run sample counted as the bench, four attempts stay void, all by `csrss` (7.96, 4.46, 3.51 and 3.14 %). The other five were stopped at their first void sample, after 2, 72, 2, 2 and 19 run samples. None of the nine ran to its end, so no run on record is valid under (7); one of the five reached 2.94 % foreign at its last sample (`csrss` 2.52 %).
+- **The machine was not idle.** No tool or project process appeared inside the logged windows and runs. But the script waited 2,935 s for its nine clean windows, with 2,127 dirty samples that it did not log; the first wait ended on two cargo processes, and the bodies package ran GPU work from 08:42 to 08:43 and from 08:58 to 09:12 (UTC+1). `gpu-run.ps1` locked only its own checkout, and `gpu-window.ps1` checked only the start: a later `check.ps1` overlapped the bodies review in 548 of 929 samples. A helper started six attempts after the script had stopped.
+- **The logs fail the public export.** The committed guard logs and recordings name desktop apps and local folders: 2,016 of their 2,218 lines fail the public export check, and so does one line each of `guard.ps1` and `guard-test.ps1`.
+
+Decisions:
+- (1) **Round 3, the freeze and what judges U16 and U22.** Round 3's report stays on record as measured under L33: U16 red at the pan (10.906 %). It is never re-judged. (2), (3), (4), (6) and `System`'s attribution in (7) are measuring-rule changes made after seeing round 3's GPU data. L33 (2) ("After the GPU measurement none of these parameters changes") had fixed the U16 rules; L36 sets that sentence aside for these items only. L33 (6)'s numbers stay, and its escape clause applies under (8). The changes stand under L26. For (2), (3), (4) and (7) the old rule demonstrably measures something other than its gate's purpose (findings), and the pre-report had found both U16 mechanisms before the GPU run. (6) fills a gap, because L33 (4) did not name the measure. (10) changes a measuring rule as well; it only tightens it. None carries a fitted number: 5 px is the reach of §2.3's 5 × 5 core into the 5 × 5 aperture, Φ is the splat's own term with the camera's focal length, and `System` is attributed by its role, not by a level. Every L33 value stays reported next to the gated one. All of these rules, (2)–(12), are fixed here, before the next GPU measurement. U16 is judged on `probe shimmer` of the integrated E4 tree after L32 (10) has landed, run after the pre-report of (5); the report of the code state submitted for acceptance counts. The runtime then meters measured faces, so round 3's P 61,330.543 no longer holds; the tick stays 349,425 (L33 (1)). That run is new evidence for both gated classes. P moves the members of (b) and (c) (the 0.7 floor, code 255, the 8-code detection), the glare weights, the draw cull and the displayed values of (b), and the integrated tree changes T near bodies (L32 (4), (5)). For a track that stays in class (c), a uniform exposure change alone cancels in its linear std/mean. U22 is judged on guarded runs under (7)–(11). From this decision on, no parameter of L33 (1)–(6) or of L36 changes, except a guard threshold that the lead fixes under (8) before any further attempt; any other change needs a new decision that names it as a change after a measurement (L26).
+- (2) **Crowded tracks.** A complete track, star or planetary point, is crowded when, in any of its 64 pan frames, another drawn source lies less than 5 px from its tracked position in x and in y. Drawn sources are every catalogue star of V ≤ 6.5 whose centre lies within 17 px of the sensor, whatever its flux; every planetary point; and every body other than the home body and the sun that spans 2 px or more, by the bounding box of its projected reference hull. Such a body crowds a track when a point of its box lies less than 5 px from the tracked position in x and in y. A body whose hull has a corner behind the eye is no source; its terrain falls under T and the depth mask (class (a)). Positions come from the catalogue and the ephemeris with each frame's pose, never from pixels or from the scatter. A crowded track keeps its class (L33 (2)). Its pan is reported, not gated: its class, its gated series' value undivided and flux-normalised (3), its isolated value, and every source within reach (kind, offset at the still pose, least Chebyshev distance over the frames, flux ratio). Classes (b) and (c) are gated over their uncrowded tracks. O-U16-T uses uncrowded class (a) tracks only (4). A crowded point's pan is reported, not gated, and the point does not count as L33 (4)'s gated point at the night start. Crowding never removes a star or a point from the still checks of L33 (3) and (4). The population minima set uncrowded tracks against all complete star tracks: at least 10 uncrowded class (b) tracks, and uncrowded (b) and (c) tracks together at least half of the complete star tracks. Per class the probe reports the crowded tracks' number and largest values. The strict "less than 5 px" replaces the round-3 probe's test of 5 px or less (`pan::Neighbours::of`, the pre-report's blend test); its CPU test that counts a star exactly 5 px away as crowded is reversed. A CPU test pins the reach: a neighbour 4.99 px away in both axes crowds, one 5.00 px away in either axis does not, and a pair that comes within reach in one frame only crowds. Round 3, tested at the still pose with stars only and the probe's test of 5 px or less (every body in view lay at least 33 px from every complete track): at the dark instant (b) keeps 34 tracks and (c) 289, together 66.6 % of 485, and 23 tracks are crowded (8 in (a), 3 in (b), 12 in (c)); at the night start 153 of 238 (64.3 %). Not adopted: a flux-ratio floor (it would be read off three tracks, and a 0.16 neighbour still gave 2.063 %); a 3 px reach (it keeps the 10.906 % track) or 4 px (5 × 5 cores up to 4.99 px apart still share pixels; round 3 would pass with it too, because its seven class (c) tracks 4–5 px from their nearest drawn star scatter at most 0.97 % undivided and 0.122 % flux-normalised); an 18.5 px reach for every glare-drawing star (only a neighbour far brighter than the track carries enough glare into the aperture, and a floor on that ratio would be fitted; a neighbour with full glare 5 to 6 px away could exceed 2 % from a flux ratio of about 20 to 60 (estimate), so the pre-report of (5) lists every such pair); gating crowded tracks on their isolated signal (L26 (2) keeps it a diagnostic, and crowded class (a) tracks would gate the clouds' drift that O-U16-T reports); a union aperture per crowded group (a new ring rule for 5 % of the tracks, whose stars the isolated signal and U8 already cover).
+- (3) **Field factor.** Every ring-subtracted 5 × 5 sum that U16 gates or that O-U16-T decides on is divided, frame by frame, by Φ = (1 + r²/f²)^1.5 ("flux-normalised"). r is the distance in pixels of the frame's tracked position from the image centre (w/2, h/2). f is the camera's focal length in pixels (`viewport.z`; 935.3 px at 1080p with the eye's 60° vertical field). The division applies to the shot, the composite input, the isolated and T-undone sums, the clock-held repeat and the points. Divided by Φ, a star of constant irradiance without glare has a constant sum anywhere in the field; with glare, the aperture's share of its own light varies by up to about 0.2 % (estimate). Classes stay decided on undivided values (T, codes, mean shot sum ≥ 0.7). The pan's gated value is the largest flux-normalised std/mean over the gated tracks of (b) and (c), and of (a) under O-U16-T's branch 1. Reported next to it: L33's gated value, each track's undivided values, Φ's own std/mean, and the flux-normalised composite input of every class (b) track. The division is exact on the composite input. On the shot it is approximate: AgX's local slope k differs from 1 (estimated 0.56–1.32 over round 3's class (b)), and Φ^(k − 1) stays in the value. That residual is a slow trend along the pan. It adds to scatter that does not follow the field position, and it can offset part of a real trend that does; the flux-normalised composite input of the class (b) tracks shows such a trend. Φ stays in the rendering: a resolved body's pixel sum follows the same law, and U15's point hand-over matches it. A CPU test pins Φ = 1 at the image centre, its value at a corner, and a constant flux-normalised sum for a constant star below the glare threshold panned along the edge. Not adopted: a linear detrend per track (it fits two numbers to each measured series and could absorb a real slow fade); a central-field cut (it drops the edges, where the splat's 17 px cull acts, and fails both population minima with 36 % of the tracks). Round 3 under (2) and (3), a diagnostic only: class (b) 1.038 % and class (c) 0.144 % at the dark instant, 0.794 % and 0.141 % at the night start.
+- (4) **O-U16-T on flux-normalised values.** L33 (5)'s branches read flux-normalised values (3) of uncrowded class (a) tracks (2). Branch 1: the largest T-undone value over the tracks whose aperture keeps T > 0 in all 64 frames exceeds 2 %. Branch 2: otherwise, the clock-held repeat of the five worst tracks, ranked by flux-normalised composite input, stays at or below 2 % in its flux-normalised composite input. Otherwise the lead decides. L33's undivided values stay reported. The branch is decided anew on the judged report, and the five are ranked anew there. Round 3's branch 2 stands on record: undivided 1.789 % and 1.782 %; flux-normalised 0.089 % and 0.494 % (night start 0.099 % and 0.363 %). Round 3 held the clock for L33's five, ranked undivided over all class (a) tracks. At each instant two of (4)'s five have no clock-held repeat in round 3 (dark instant: V 4.78 and V 4.30; night start: V 1.75 and V −2.27), so 0.494 % and 0.363 % are diagnostics of L33's selection only.
+- (5) **The pre-report before the judged probe.** Before the GPU run of (1) the CPU pre-report of L33 (2) is repeated on the integrated tree. Its exposure is the runtime's under L32 (10), from the D19 faces of the root meshes computed on the CPU; `light::calculate` without voxel worlds sees no measured faces. Its P stands next to the search model's and, after the run, next to the probe's. Without masks it predicts under (2) and (3): the detections; the uncrowded class (b) tracks; the uncrowded (b) and (c) share (an upper bound, because the model has no class (a)); each gated class's largest flux-normalised value with its track; every uncrowded gated track with a glare-drawing star brighter than itself within 18.5 px, with its value; and, for every planetary point of both instants, whether a drawn source comes within reach in its aimed pan. If it predicts fewer than 300 detections, fewer than 10 uncrowded class (b) tracks, a share below half, a gated value above 2 % or no uncrowded point at the night start, the lead decides before the GPU run. A decision taken then may stop the run, order a rendering change or declare U16 not measurable. It does not change (2)–(4); a change of those after a pre-report counts under L26 as a change after a measurement and needs a new decision that says so. Round 3's class (b) held 34 uncrowded tracks up to V 2.57; by their magnitudes it would fall to 10 near 0.4 times round 3's P (estimate).
+- (6) **Points.** L33 (4)'s 8 codes are the larger of two steps: the Rec. 709-weighted on/off step (the stars' measure, largest over the 2 × 2 centre pixels) and the largest single-channel step. Both stay reported. Points are tested for crowding (2) in their own aimed pan and divided by Φ (3) like stars; a crowded point keeps its still gate (2). In round 3 both measures gave 255 for Zephyr and Relikt.
+- (7) **U22's guard verdict, rule `L36 (7)`.** It replaces L33 (6)'s GPU clause for attempts started after this decision. The process clause, the 1 s sampling, the 30 s window and the 3 % (A) stay. The guard takes its 30 window samples in the 30 s before the start. It creates the bench process on a sample slot and takes the first run sample at once after it; the log records the creation time (unix ms), and a reader checks that the first run sample follows it. It then samples once per second until the bench exits and takes one closing sample right after the exit; the closing sample enters the verdict. `gpu-window.ps1` starts its steps the same way. Each sample logs, per process and per engine type, the GPU-engine utilisation over the interval since the previous sample, to 10⁻⁴ %; the verdict sums these per-engine values in decimal arithmetic. GPU time falls in three classes. *Bench*: the bench process, and the copy-engine time of `System` (PID 4) in every run sample after the first and in the closing sample. *Compositor*: `dwm.exe`. *Foreign*: everything else, including `csrss.exe`, `System`'s time on other engine types, and `System`'s time in the window samples and in the first run sample, which covers the second before the start. A run is void if and only if a sample shows a cargo, rustc, clippy-driver, link or cl process; another cpe, test or bench process of this project; or more than 3 % (A) summed foreign GPU time. Reported in every sample and as maxima in the verdict, not gated: L33 (6)'s sum of the per-process totals (every process other than the bench and `dwm.exe`, `System` included), `System`, `csrss`, `dwm`, the bench, and `System`'s longest run of samples above 2 %. In every sample in which `System`'s copy time exceeds 2 %, the guard also logs each process's dedicated and shared GPU memory (the `GPU Process Memory` counters) and their change over the interval; reported, not gated. Reason: the findings tie `System`'s copy time at the start to the bench's own memory management, which L33 (6) counted as foreign. A foreign client's own engine time stays foreign. Copy work that the video memory manager does for a foreign client while the bench runs is logged under `System` and counts as the bench's; the guard cannot tell it apart. In the recordings `System` reached 3.08–19.02 % in 10 samples while a test or bench process of the other package used only 0.07–1.40 % itself. (7) therefore relies on the process clause and on the lock and the untouched desktop of (8) to keep foreign clients off the machine. In the recordings the process clause voids all 400 samples that show a tool or project process; the GPU clause alone voids 290 of the 322 samples in which a project process had GPU time (305 under L33 (6)). `csrss` stays foreign. Its 3D time appears without any bench and only while dwm composes, so it marks use of the desktop. Foreign load on the bench's engine can lengthen passes, and it can hold the clock up (the bodies package measured paced route parts at lowered clocks); the guard cannot tell which. Not adopted: counting `csrss` with dwm (it would accept runs beside up to 16 % foreign 3D load); a higher threshold alone (the recorded samples without a tool or project process pass only above 17.33 %, and it detects less foreign project load); a net on `System` (not measured over whole zoom and transfer routes, where streaming may page for seconds). `guard-test.ps1` covers `System`'s copy time in the window samples, in the first run sample, in later run samples and in the closing sample; its time on another engine; `csrss`; the 3 % boundary of the foreign sum; the start order; the count and stop file of (8); and the mapping of (12).
+- (8) **The idle machine.** One GPU lock serves the machine: `%LOCALAPPDATA%\cubeplanet\gpu.lock`. It is opened without sharing and held from the first waiting sample to the result line; the system frees it when its holder dies. The holder writes an owner note beside it (checkout folder, step, start), and a waiting script logs the note. Every GPU step of every checkout runs under the lock. `gpu-run.ps1` and `gpu-window.ps1` take it. Every other GPU step (the test phase of `check.ps1`, crate-scoped GPU test runs, pair drivers, probes, U11 recordings, guard recordings) is started through one of them, or takes the lock itself when started directly. A step started by a lock holder does not open the lock again: the holder sets `CP_GPU_LOCK` to the path of its owner note for its children, and a step that finds it set runs without taking the lock. Builds take no lock; the process clause voids a run they overlap, and the lead schedules U22's acceptance runs when no other package builds or tests. While a guarded U22 run or the idle recording below holds the lock, nobody uses the desktop: every window is minimised before the lock is taken, no window is opened, restored, moved or closed, no screen is captured, no browser or other app is used, and whoever started the run waits for the script's exit. This is the "machine the lead considers idle" of L33 (6). Before the first locked attempt of a code state the guard records 300 s (A) on the locked, untouched machine without a bench (`u22/idle-NN.jsonl`, committed). If a sample of it shows more than 3 % foreign GPU time, no attempt starts and the lead decides from that recording, before any result exists; a recording with a tool or project process is repeated. L33 (6)'s escape clause applies when three locked attempts in a row on the machine, of any report, are void with only GPU findings in their first void sample. A valid attempt resets the count. An attempt void by the process clause is repeated after a new clean window and skipped in the count; an attempt that fails or is aborted neither counts nor resets it. `gpu-run.ps1` keeps the count in `%LOCALAPPDATA%\cubeplanet\`. At three it stops and writes `%LOCALAPPDATA%\cubeplanet\gpu-stop.json` naming the three logs. While that file exists, no attempt starts on the machine. The lead fixes a new threshold from the logs before any further attempt (L33 (6)), enters it in §14 as an amendment of L36 (7), records it in MESSLAUF under that rule version and removes the file. `guard-test.ps1` tests the count and the stop file on a temporary folder, never on the machine's own. The guard and the lock land in every checkout that runs GPU steps; until then the lead serialises GPU steps by hand.
+- (9) **The nine attempts of round 3.** They stay void and listed in MESSLAUF with their logs. None counts, and no result was read. They do not trigger L33 (6)'s escape clause, because the lead does not consider the machine idle: the desktop was active during the attempts (`csrss` up to 7.96 %), and builds and GPU work of both packages ran before and between them (findings). Instead of the new threshold that clause provides, (7) changes `System`'s attribution, a measuring-rule change under (1). Logs written under L33 (6) are never re-judged under (7). MESSLAUF's open items that wait for a new threshold (U22 and the paired transmission control) are rewritten to (7)–(9). The bodies package's GPU times of 2026-12-06 between 08:42 and 08:43, 08:58 and 09:12, and 11:47 and 12:02 (UTC+1) overlapped the sky package's GPU steps and are records only.
+- (10) **Every U22 time line under the guard.** `sky_layer`, `far_terrain`, the galaxy ray march, the lighting deltas, `overlay_3d`, the E4 frame-thread CPU, selection and start-up are judged only on guarded runs. Per route, the first three valid paced Vulkan runs of the integrated tree's code state submitted for acceptance count. Each must meet every line its route carries (U22's method lists them, L37), and the largest value is reported. Each route that U22 reads (kiesel, thalassa, transfer, zoom, night, eclipse, telescope, observer) needs its own three. The lighting deltas come from the same bench process. L33 (6)'s listing of attempts and its rule for a new triple apply to every line. Unguarded reports, `e4-night.json` and the stale `e4-zoom.json` included, are records. DX12 follows the same procedure and is reported (O-U22-DX12). VRAM, resources, caches and pipelines are not time lines and keep their measurement. This extends L33 (6)'s count of three from `sky_layer` to every U22 time line on every route U22 reads. The old rule read these lines from single unguarded runs, which also measure the load of the machine (L33's findings; `ARCHITEKTUR.md` §10 rule 8). No measured value of these lines prompted it.
+- (11) **Evaluators.** U16: the evaluator gates the pan on the new keys of (2)–(4) and (6) and keeps L33's keys, with their meaning, as diagnostics. U16 is not measurable without the crowding and field-factor data of every gated track. The evaluator pins the 5 px reach and the focal length 540/tan 30° = 935.3 px at 1080p that the probe reports, as it pins the 600-tick margin. U22: the U22 arm of `acceptance/evaluate.rs` gates no time line; it keeps VRAM, resources, caches and pipelines and reports the time values of the unguarded `e4-<route>.json` as records. The bodies package's guarded reader (`acceptance/evaluate/budgets.rs`) gates every line of (10) on every route U22 reads, including the lighting groups' `frames_requested` check. It counts an attempt only if: the header names rule `L36 (7)` or a later version of it entered in §14; a committed idle recording of the same commit without a sample over 3 % foreign precedes the code state's first attempt (8); the log holds the 30 window samples, the run samples, the closing sample and a verdict; waiting samples, if present, carry phase `wait` and are not judged; the first run sample follows the logged creation time; and the findings and verdict it recomputes from the logged classes, engine splits and percentages equal the logged ones. It lists any other attempt as unreadable. With fewer than three counted runs a route's time lines are not measurable.
+- (12) **Logs, the public export and records.** Guard logs, window logs and recordings name only `System`, `dwm`, `csrss`, the five tools and this project's processes. Process image paths start at the checkout folder (`<checkout folder>/engine/…`) and temporary copies at `%TEMP%`; no folder above the checkout appears. The header's executable, report and clock-trace paths stay relative to `engine/`, as the guarded reader reads them. Every other process is logged as `other:<tag>`. The tag is the first 8 hex digits of HMAC-SHA-256 over the lower-case image name, keyed with 32 random bytes in `%LOCALAPPDATA%\cubeplanet\guard-key`; the key is never committed, and the owner can check any name locally. Every process a sample lists carries its class: `tool`, `project` or `bench` in the process list; `bench`, `compositor` or `foreign` for GPU time, for `System` per engine type. The class is decided on the unmapped path when the sample is taken, and a reader recomputes from the classes, never from paths. PIDs, engine splits and percentages stay. The header records the commit hash, not the branch name, and keeps the patterns it used. `guard-test.ps1` tests the mapping with a fixed test key. The 13 committed files under `pair/l33/` and `guard-samples.jsonl` are replaced by mapped copies in which every listed process keeps the class L33 (6) gave it, decided on the unmapped path. Their findings and verdicts, recomputed under L33 (6) from these classes and the logged percentages, must equal the logged ones for the nine attempt logs, the two recordings and `guard-samples.jsonl`. `probe-window.jsonl` keeps the `foreign` lists of `gpu-window.ps1` as logged. `check-window.jsonl`, which logged no PID, engine split or process list, is mapped and marked abridged. The originals leave the tree; they stay only in the history of `bc9bde26`, `5b706927` and `296bafe7`, which the tree-based export never publishes, and their SHA-256 go into MESSLAUF. MESSLAUF, `guard.ps1` and `guard-test.ps1` are reworded until the public export check passes. MESSLAUF states that L36's rules postdate round 3. It corrects: "only the worst track" and "bright neighbour"; the claim that an exposure change can move the linear O-U16-T values (a uniform change cancels in std/mean; class membership and framing can move them); the two rounded T values (0.362 and 0.741); the waiting samples and "the same isolated groups"; the six attempts after the stop; and the runtime P that lags its target during the pan.
+
+Thresholds unchanged: U16's 2 %, 1/255, 1e-8 and 300 stars, the 0.7 floor, the 1 % T tolerance, both population minima and the 8 codes; every U22 line; the guard's 1 s, 30 s and 3 % (A). Open: the probe, pre-report and evaluator changes of (2)–(6) and (11), and the judged U16 probe on the integrated tree after L32 (10); the start order, closing sample, classes and verdict of (7), the lock, idle recording, count and stop file of (8) in every checkout, the U22 reader of (11) and the guarded runs of every route of (10) on the integrated tree; whether `csrss` stays under 3 % on the locked, untouched machine (the idle recording of (8) shows it first); the mapped logs and MESSLAUF corrections of (12); the paired control of the transmission-only sky pass against the full pass, under (7) and (8); a display-floor test that asserts per track; `det::asin` for the two reported angles.
+
+**L37 – the bodies package's round 4: D19 at load, `rim.y`, U22's time lines on every route (the lead, 2026-12-06).** Round 4 of the bodies package (`6a113633` to `a30d9483`, on top of the merge `e5956fb4`) built L32's closing list. Three reviews (mathematics, integrity, GPU re-measurement) confirmed 22 findings, one of them major. The builder addressed the twelve major and minor ones. A re-check confirmed eight as fixed and left four to the lead: the `rim.y` lane (two findings), a fifth file outside the round's list of files to change, and `far_terrain` above its line on routes that L32 (8) does not gate. Three analyses (contract wording, budgets, open items) read the code at `a30d9483`, the reports and the unguarded runs of the final build, and dry-merged the branch with the sky package's round 3 (`296bafe7`); none ran the GPU. Three adversarial checks of the draft (measurement, contract, code) corrected it. Every time below is unguarded and a record (L36 (10)). Thresholds unchanged (L26). Amended in §5.5, §6.1, §6.6, §6.7, §6.8, §8.4, §9 (U13, U15, U22), §10.1, the §14 heading, L32 and L36. Findings:
+- **Round 4 closed L32's list except its times.** It built (1) whole: the visible-surface rule, its CPU test, the cache and the switch after all eight roots. Thalassa's I10 passes (U15's chain: its largest error 11.592 % at 60°, its largest step 1.868 %; over all nine passes the largest step is Kiesel's 2.294 % at 60°). It built the rim-band reports and the clip against the sky only of (2), the occlusion of (4) (tested with t_k > 0 under TAA on Vulkan and DX12), the rim lane of (6), the unswapped views of (7), the search of (8) within reach of handed-over terrain with its evaluator (`far_terrain_drawn` in the resources pose, 93,349,136 B, and a guarded reader for `night` and `eclipse`), the chain probe and gate of (9) and the fallback of (10). U13 and U15 now pass: 21 of 26 gates, 20 from a clean checkout, because U11's E3 baseline reports are not committed. The paired lighting delta and every time on an idle machine stay open.
+- **D19 waited for the streamer.** Round 4 first took the switch from the streamer's build state, as §5.5 says. The streamer builds the roots of a body it refines only when it needs them: Heimat had 2 of 8 after one settle. Its reflected light (planetshine on Kiesel, the moon term, the exposure field) kept `albedo · tint` (luminance 0.2628) and stepped to its measured faces (mean 0.1794) at a frame set by the streaming history. Reading the roots' state each frame walked the streamer's whole node arena: up to 92 µs at the median and 2.8 ms at most per frame, outside every CPU timer. The fix builds the 64 root meshes in `Worlds::load` before the first frame (`measure_roots`) and drops the per-frame reading. A re-check found every body's faces equal to the photometer's reference world at load, after a settle that refines Heimat (4 of its 8 roots are cut leaves) and 40 radii from Kiesel. A root whose build fails is dropped without a log. Start-up rose by about 33 ms in the mean of four alternating pairs (2,113–2,151 → 2,148–2,179 ms; pair differences −3 to +63 ms).
+- **`rim.y` is live.** `light.rs` writes `rim.y` = 1 while a body's geometry is drawn (point weight below 1, not behind the sun, not hidden by a probe's isolation, slot 0 included). cp-render reads it on the CPU as the weight with which a farther body counts for the clip against the sky only, `rim.y·(1 − far.x)` (slot 0: `rim.y`). `far.x` = 0 cannot tell such a body from a pure point or one behind the sun. §6.7 still lists y as reserved. The layout test pins the lanes but fills them itself; a GPU test checks the x that `light.rs` writes, no test the y.
+- **`far_terrain` has an upper level on three routes.** P99 over the frames that draw it, one run per route (ms; drawing frames): `night` 0.169 (2,029), `eclipse` 0.195 (2,401), `kiesel` 0.322 (1,441), `thalassa` 0.206 (6,796), `transfer` 0.113 (9,177), `zoom` 0.187 (1,191), `telescope` 0.328 (601), `observer` 0.323 (1,801). A second run of the three high routes reads 0.321, 0.329 and 0.323 ms. The three start on Heimat's ground at S with Kiesel up. Their P50 is 0.165–0.182 ms and their P95 0.32 ms. Their frame time in the 0.5 s timeline drops by 0.16–0.19 ms between 3.5 and 4.0 s (`observer` 3.03 → 2.85 ms) and stays there. The two levels lie 0.153–0.156 ms apart (P95 − P50) on `kiesel` and `observer`, and the means fit about 220 frames at the upper level (3.6–3.7 s; 183 in one `telescope` run), as the timeline shows. `zoom`, which starts from the same eye, reaches 0.356–0.359 ms on fewer than 1 % of its drawing frames; `night` stands on the same ground with Kiesel down and shows no level. `observer`'s camera does not move and `telescope` starts at another epoch, so the pose alone does not explain the level; its cause is not identified. Composite, a full-screen pass of fixed work, reads P99 0.133 ms on `kiesel` and `observer` against P50 0.132 ms, so the level is work of the pass, not the clock. The pass's code is unchanged since `d4f7022b`, where runs at a lowered clock (Composite P50 0.21–0.22 ms) read 0.442 and 0.485 ms on `kiesel` and 0.294–0.301 ms on `thalassa` (P50 0.287–0.294 ms); on the final build `thalassa` reads 0.18–0.21 ms in four runs. `thalassa` has one level and no margin at a lowered clock, and L33 (6) excludes no power state. `ARCHITEKTUR.md` §7 charges the pass's 0.30 ms to the 2.0 ms named reserve without a route; L32 (8) gates it on `night` and `eclipse`, which do not show the level.
+- **The sky lines miss the costliest sky frames.** `sky_layer` P99 over all frames, one run per route: `night` 0.080 ms, `kiesel` 0.066, `telescope` 0.071, `observer` 0.065, `transfer` 0.185, `thalassa` 0.509 (0.213 and 0.219 in two other runs; the cause is not measured), `eclipse` 0.227 (0.225–0.227 in five runs, P95 0.224–0.226: a level 9–10 % under the line). On `night` the sun stands below −20°, while §6.8 budgets the pass with the sun and the far-cube faces of L32. On `zoom` the pass reads 0.702 ms P99 (2.23 ms at most) over all frames and 0.536 ms P99 (0.538 ms at most) over the 701 map frames from 300 pc that the bench reports as the galaxy march, so the slowest 1 % of `zoom`'s frames lie outside them. The march runs on every map frame whose volume weight is above 0, that is from 30 pc (§6.6). Below 300 pc the map also draws catalogue stars (§7.2), beyond the nearest star every one of them (75,334 on `zoom`, at most 5,513 on `kiesel`). `zoom` has 871 march frames (701 from 300 pc, 170 between 30 and 300 pc) and 3,030 without the march. At least 39 frames read 0.70 ms or more outside the 701, more than the 8 and 30 frames that the two P99 of (4) tolerate together, so the recorded run fails at least one of them wherever they lie; a second run reads 0.950 ms P99. Which frames are slow is not reported. `ARCHITEKTUR.md` §7 charges `sky_layer` with ≤ 0.25 ms, ≤ 0.6 ms with the map's galaxy march, to the same reserve.
+- **The night lighting rise compares two views.** Against `89e0bdd6` round 4's `night` replay (`d4f7022b`) costs more on both paths (P50 active/inactive 0.726/0.800 → 1.006/1.015 ms; the final build 1.007/1.017 ms), while `eclipse` and `kiesel` agree within 0.01 ms. `89e0bdd6` renders L25's near-zenith view. Round 4 renders §8.3's original view (L26 (L25 (3))), which reached the branch with the sky package's merge. The scene counters differ accordingly: chunks in the frustum 187.5 → 376.4 on average (502 → 692 at most), stars drawn 4,756 → 4,249 (P50), and the G-buffer's P50 doubles (0.176 → 0.357 ms in the pair; 0.321 ms on the final build). On `kiesel` the counters are equal, on `eclipse` within 0.01 %. The rise is therefore no evidence about the lighting code. On the final build the paired deltas are red on four routes: unoccluded P99 0.43 ms on `night`, 2.69 on `eclipse`, 1.12 on `transfer` and 2.73 on `zoom` (line 0.20); eclipse group 0.85, 1.89 and 1.32 ms on `night`, `eclipse` and `transfer` (line 0.35). `night` and `eclipse` are as in round 2; `transfer` and `zoom` were red in their older committed reports as well. In the 60 km orbit of `eclipse` active and inactive P50 agree with `89e0bdd6` within 0.003 ms, so slot 0's mix with `universe_far_pixel` costs nothing measurable.
+- **The E4 frame-thread CPU is at its line on `eclipse` and `thalassa`.** On `eclipse`, `universe.cpu_us.total` read P95 403–441 µs in all eight runs of both builds and P99 482–757 µs, above 500 µs in seven; on `thalassa` P95 421–429 and P99 518–543 µs in all four runs. Round 4's runs read P99 413–438 and 374–480 µs. The plateau lies in the `views` bucket (P95 272–301 µs), which also carries the report statistics. On every frame with a sink operation they rebuild the cut of all eight grids, and on other frames the cut of each grid with a pending upload; each rebuild walks the streamer's held chunks of all grids and sorts the grid's own (read in the code, not profiled). Selection P99 exceeds 500 µs on six routes (512–1,233 µs in the eight-route run; `eclipse` up to 1,408 µs in repeats); cp-stream is unchanged since `89e0bdd6`, where it was red too.
+- **Thalassa.** U13's Thalassa pose (1° view, 404.9 px) reads a lit fraction of 0.48679 (gate 0.42–0.58). Its face pair, reported, differs from the D19 cube by 26.35 %: the expected ratio rose with the visible-surface faces from 0.2821 to 0.3221, the measured one in the committed reports only from 0.2310 to 0.2372 (error 18.10 → 26.35 %). The evaluator has gated face ratios for Kiesel only since WP-U6 (`f4c1dfc1`), whose report already listed Thalassa's face pair ungated (43.02 %). Thalassa's 120° chain takes the brightest of 72 eye azimuths about the sun direction (270°), because the default azimuth showed no lit face; it reads 22.184 % against the exact reference. At 45° and 60° Thalassa loses about 6 and 8 % of its light across 20 → 10 px; L32 (3) expected about 5–7 %.
+- **Procedure and scope.** With one session for all passes, `probe handover`'s values depended on the passes before it (Glacia). Each pass now opens a fresh session; values moved by at most 0.36 points, and every pass still passes. Round 4 changed five files outside the round's list of files to change: `cp-render/src/voxel/scene.rs` (`light_grids` for the search region), `cp-app/src/universe.rs` (`UniverseStats.far_terrain`), `measure/acceptance.rs` (the guarded runs), `measure/radiance.wgsl` (a read-back window that follows a drifting body) and `universe/worlds.rs` (the `measure_roots` call, 10 added lines). MESSLAUF names four and calls `worlds.rs` a round-2/3 file, which it is not.
+- **The merge.** From `0dc7985f` the branch and the sky package's round 3 merge without a textual conflict; `light.rs`, `evaluate.rs`, `photometry.rs` and `worlds.rs` change in separate hunks. Two breaks remain: the sky test `u16_kiesel_up_colours_the_night_sky` calls `sky_lighting` with its old seven arguments, and `acceptance.json` would mix two generations. The sky pre-report at `296bafe7` builds `Worlds` without voxel worlds and so meters `albedo · tint`. It cannot call `measure_roots` as built: registering a body's grid needs a scene object, and only a GPU scene creates one.
+
+Decisions:
+- (1) **D19 at load (§5.5, L32 (1), (10)).** Accepted as built, except the log of a failed root build. Before the first frame `Worlds::load` builds the eight root meshes of every body as the streamer's single jobs do and takes their candidates. A root that classifies empty, or whose mesh has no quad, counts as contributed without a candidate. The switch to the measured faces never reads the streamer's build state, so every body, Heimat included, uses its measured faces from the first frame; L32's "once all eight root chunks have contributed" happens at load. A later `prepare` of a root chunk replaces its candidates. A root whose build fails at load keeps its body on `albedo · tint` until the streamer prepares it; the failure is logged, and the next round adds that log. Whoever adds edits (E4 makes none) rebuilds every root chunk that an edit's receipt touches in the same way, so a root chunk that becomes void drops its candidates. The photometer's reference world takes its D19 faces from root builds made the same way in its own `Worlds::load`. L36 (5)'s CPU pre-report needs the same faces without a GPU. The bodies branch therefore adds an entry that measures a body's eight roots from its snapshot as `measure_roots` does, without a scene object, and that `light::calculate` reads by grid as it reads the runtime's faces; a CPU test holds both equal. With it the pre-report's exposure is the runtime's, as L36 (5) requires; this changes no L36 rule. §6.8 lists the 64 root meshes under start-up; their cost is judged with start-up on guarded runs (7).
+- (2) **`rim.y` (§6.6, §6.7, L32 (6)).** Accepted as built. y is 1 while the body's geometry is drawn (point weight below 1, not hidden behind the sun, not hidden by a probe's isolation; slot 0 included, without `1 − w_s`), else 0. A body with y = 1 counts as a farther body for the clip against the sky only, with the weight `y·(1 − far.x)` (slot 0: y); cp-render reads y on the CPU. Reason: `far.x` = 0 cannot tell a drawn body from a pure point or one behind the sun, and the lane was reserved, so offsets and size stay. The next round adds a CPU test of the lanes that `light.rs` writes for a drawn body, a pure point, a body behind the sun, a body that a probe's isolation hides, and slot 0.
+- (3) **`far_terrain` on every route (§6.8, §8.4, §9 U22, L32 (8)).** The line, ≤ 0.30 ms GPU P99 over the frames that draw it, is gated on every route U22 reads, not only on `night` and `eclipse`. This changes a measuring rule, the route scope, after seeing round 4's unguarded values. It stands under L26. L32 (8) and `ARCHITEKTUR.md` §7 charge the pass's 0.30 ms to the named reserve in game, on every frame that draws it. `night` and `eclipse` do not show the costliest state found, so the old scope measures the pass on two routes, not its cost in game. The change tightens the rule and changes no threshold: the number, the statistic, the frames and the three guarded runs stay; the old routes stay gated, so a result that passes the new scope passes the old one; the routes are U22's eight of L36 (10), not chosen from the values; and it adds no run, because L36 (10) already takes three on each. At `a30d9483` the pass draws on all eight routes (601 to 9,177 frames). A counted run without a drawing frame makes its route's `far_terrain` line not measurable, as the guarded reader already requires on `night` and `eclipse`; no route loses the line by not drawing. The guarded triples of the eight routes are L32 (8)'s idle measurement. L37 does not lower the line; lowering it later needs a new decision. The bench keeps reporting the P50, P95, P99 and maximum over the drawing frames, and their count. Above the line L32 (8) applies: the pass is changed, never the line; a line that still fails is accepted only with conditions, by the owner (L38 (4)); and a new code state gets a new triple only under L33 (6). Before the pass changes, the bench reports per frame the pass's time, the slots it hands over, the screen area of each such slot's reach rectangle, of the box around them and of the hulls' box, and whether a reach is the whole screen (§8.4). The next round compares them across t = 3.5–4.0 s (about frame 220) on `observer`. If the area steps there, it narrows the reach; otherwise it traces the state that changes with route time. Not adopted now: limiting the colour copy to the hulls' region. It would make `far_terrain` write into the TAA target and save the history, against §6.7, and it leaves the upper level unexplained. The lead decides on it only if a narrowed pass still exceeds the line on guarded runs. `ARCHITEKTUR.md` §7 needs no change.
+- (4) **`sky_layer` and the galaxy march keep their scope (§9 U22, L33 (6)).** `sky_layer`'s 0.25 ms stays gated on `night` and the galaxy march's 0.6 ms on `zoom`'s frames from 300 pc, as L33 (6) and the bench have them. On every other route, and in the map's frames, `sky_layer` is reported, not gated, in E4. The map's sky pass draws every catalogue star beyond the nearest star (75,334 on `zoom`, against at most 5,513 on `kiesel`) and the galaxy on every pixel while its volume weight is above 0, and its frames read up to about 2.2 ms unguarded. That cost needs a budget of its own for the map view, which E5 sets; widening `sky_layer`'s gate now would make E4's acceptance wait on it (L38). `thalassa` (above 0.25 ms in one of three unguarded runs) and `eclipse` (about 0.023 ms of margin) are reported the same way.
+- (5) **The lines each route carries (§9 U22, L36 (10), (11)).** Every route carries these time lines: the lighting lines of each group with requested frames, `overlay_3d`, the E4 frame-thread CPU, selection, start-up and `far_terrain`; `night` also carries `sky_layer`, and `zoom` the galaxy line. The guarded reader of L36 (11) gates exactly these. Each GPU line is the report's `p99_all` over its frame set: rank ⌈0.99·n⌉ of the n frames of the set, a frame without a timestamp counting as slower than every measured one; the frame counts above are these n. For the lighting lines, `overlay_3d`, the CPU lines, start-up and the galaxy line this writes down the routes on which the U22 arm of the evaluator has gated them; the routes and frames of `far_terrain` change by (3); `sky_layer` and the galaxy line keep theirs (4).
+- (6) **Lighting deltas and cross-build comparisons.** The night rise of the A/B against `89e0bdd6` is a change of view, not of lighting code; MESSLAUF corrects its finding and its attribution of the rise to round 4's shader text. A comparison between two builds reports both builds' scene counters (chunks in the frustum, mean and maximum; stars drawn; frames of each lighting group) and claims an effect of code only where they agree; otherwise it compares views. This rule is for MESSLAUF's diagnostics; no gate reads a pair of builds. No same-view A/B is required, because U22 gates the paired delta of one bench process (L36 (10)). The paired deltas stay red on four routes. The bodies package lowers them by a code change on every route (L32), starting from round 2's finding that the `eclipse` peak lies on the sea at the cube edge (frames 1,980–2,400). No guarded run that reads the lighting lines starts before L34 (4)'s I14 check on the integrated tree, because its fallback can change the inactive pass.
+- (7) **E4 frame-thread CPU, selection, start-up (§6.8, §8.4, §9 U22).** No rule changes. These lines are judged only on guarded runs (L36 (10)). The guard measures no foreign CPU load; the lock, the untouched desktop and the process clause of L36 (7), (8) stand for it, and no CPU clause is added. The gated value keeps the report statistics inside `views`; L37 does not take them out after a measurement. The bench reports their time on its own and, for every frame whose total exceeds 0.5 ms, its index and its bucket values (§8.4). The bodies package profiles the plateau and lowers it, so that the line stops depending on the machine; the first suspect is the cut rebuild of all eight grids on frames with a sink operation. Selection P99 (E3 A6) belongs to the streaming code, and the lead assigns it there. Start-up needs no action: 2,138–2,355 ms on the eight routes against 3 s.
+- (8) **Thalassa (§6.6, §9 U13, U15).** U13's face-ratio clause names no body. The lead reads it as Kiesel's: the clause follows Kiesel's lit fraction, Thalassa's own clause is a lit-fraction bound, and U13's method and L32 (2) count face ratios among the gated values only at Kiesel's pose. The evaluator has read it so since WP-U6 (`f4c1dfc1`), and every report since has listed Thalassa's face pair ungated (43.02 % then, 18.10 % before round 4). This is a reading of the existing clause, not a threshold change (L26). U13's threshold cell stays as it is, its method cell records the reading, and no gate result changes. Thalassa's face pair stays reported; the next round finds its cause and enters it in MESSLAUF. The 120° pass keeps the eye azimuth about the sun direction, in 5° steps, at which `lambert_cube_flux` of the D19 faces is largest (270° in round 4), and reports it. Reason: at a crescent phase a cube can turn every lit face away from the eye, as at the default azimuth, and Thalassa's spin changes which azimuths do so, so an instant seen from Heimat would pick one by chance. This changes the reported pass's procedure after round 4's first run; no gate reads it. §6.6 states the measured loss across the band.
+- (9) **`probe handover` in fresh sessions (§8.4, U15).** Accepted. Each pass opens a fresh session (GPU context, renderer and scene), and the probe fails without measured D19 faces. This changes the measuring procedure after round 4's values (L26): the shared session measured the order of the passes, not the hand-over. The probe no longer runs it, so round 4's shared-session values stay reported in MESSLAUF next to the fresh-session values.
+- (10) **Files outside the round's list.** All five are ratified. The root builds stay in `Worlds::load`: it is the only constructor of the live scene and of the photometer's reference world, and the only code that has registered every grid when it runs. WP-U5 owns `universe/worlds.rs` (§10.1: `universe/**` except `measure/**`, which WP-U6 owns). MESSLAUF lists all five.
+- (11) **Text that round 4 made stale.** §6.1 (5) now says that `far_terrain` multiplies in the overlapping hulls' `T_j` and that the hulls write only depth. §6.6 and §6.7 lose their remarks on round 3. §6.8 takes the measured 93,349,136 B. §10.1's D19 test also requires every body's faces at load and after a settle that refines Heimat.
+- (12) **Order on the integrated tree.** First this entry's text. Then the bodies branch, which carries L32 (10) and the entry of (1) that L36 (1) and (5) need. Then the sky package's branch, with its `light.rs` test moved to the new `sky_lighting` signature. Then one regeneration of `acceptance.json` from reports of the integrated tree, never a mix of two generations. U16's judged probe follows the sky branch and its pre-report (L36 (1), (5)), and U18's check run follows the merge (L38 (1)). Next L34 (4)'s I14 check. Then every code change that U22's lines wait for ((3), (6), (7)) and the guarded reader of L36 (11). A step that a later change of the code state can move (U16's judged probe, U18's check run, L34 (4)'s I14 check, the regeneration of `acceptance.json`) runs again on the code state submitted for acceptance when that change touches what it measures; only that report counts (L36 (1), (10), L38 (1)). Then the idle recording of L36 (8) and, last, three guarded runs on each of the eight routes, after the last such step. A failed triple stays listed (L33 (6)).
+
+Thresholds unchanged: U13's ±0.05, 10 % and 0.5 ± 0.08, U15's 15 % and 3 %, and every U22 line, `far_terrain`'s 0.30 ms, `sky_layer`'s 0.25 ms and the galaxy march's 0.6 ms included. Open: the guarded runs of all eight routes and every U22 time line with them; the failed-root-build log and the GPU-free root measurement of (1); the lane test of (2); the cause of `far_terrain`'s upper level and the pass change it needs, and `thalassa`'s margin at a lowered clock; the map's sky cost and `sky_layer` on `eclipse` and `thalassa`, reported (4) and taken up by E5's budget work; the lighting deltas on four routes; the CPU plateau; selection (streaming code); Thalassa's face ratio; L34 (4)'s I14 check; the reviews' ten nits; U16 on the integrated tree (L36); U17 (Kiesel's 28 L19 cracks under L38 (2), and Thalassa's refine lag, 267–383 ms P99 in single unguarded runs); U18's fresh check run (L38 (1)); the old reports of `transfer`, `zoom`, `telescope` and `observer`, the crate-gate reports and the E3 reports, regenerated on the code state submitted for acceptance; U25.
+
+**L38 – the plan for E4's acceptance (the owner and the lead, 2026-12-06).** The owner wants to reach E6–E8 soon and fixed the criteria on which E4's acceptance is asked. Decisions:
+- (1) U16, U18 and U22 must pass: U16 on the integrated tree under L36's rules, U22 from guarded runs (L36 (7)–(10)), U18 on a fresh check run of the integrated tree. Every gate that passes now must still pass on the integrated tree.
+- (2) U17 may be accepted with conditions. The crack package's next round works on Kiesel's L19 cracks; those it does not close are listed with their L19 counts and move to E6 (terrain 2.0).
+- (3) U25 gets at most three beauty rounds once the other gates pass; then the owner decides, and open findings move to E5. *Amended by the owner on 2026-12-07:* two beauty rounds, starting on the integrated tree before the remaining gates (U16, U18, U22) are measured; the judges see the E4 showcase (§8.5, 32 shots and 4 motion pairs), because U11 holds the E2 and E3 showcases identical to their accepted state. Then E5 starts while the remaining E4 measurements finish; every fix of a round keeps U1–U24 as they are. *Accepted by the owner on 2026-12-08:* after round 2 (scores 5.32 → 5.68, synthesis in the beauty folders of rounds e4r1 and e4r2) and its fixes, the owner accepts E4's beauty state (U25 by the owner's decision, L38 (4)); round 2's open E4 items O4, O6, O7 and the rest of O8, and every finding scoped to E5, are conditions at the start of E5; findings scoped to E6 and E7 go to their idea files.
+- (4) U16's and U22's measuring rules stay as L36 and L37 leave them. A gate that still fails is fixed in the rendering or, by the owner's decision, accepted with conditions; it gets no further rule change.
+- (5) E4 is accepted by the owner, as E1–E3 were; this entry fixes what the owner is asked to accept.
+
+Thresholds unchanged.
+
+**L39 – Zephyr at the night start: the pre-report of L36 (5) (the lead, 2026-12-06).** The CPU pre-report on the
+sky package's round 4 (`35142b0a`, with the D19 faces of L37 (1)) keeps the dark instant's star conditions: 716
+detections, 91 uncrowded class (b) tracks, an uncrowded (b) and (c) share of 94.3 % (an upper bound) and a gated
+value of 1.043 %. It predicts no uncrowded planetary point at the night start. The only point there, Zephyr
+(1.807 px), has a drawn catalogue star of V 5.834 at (2.87, −4.58) px in all 64 frames of its aimed pan, with a flux
+ratio of 1.1 × 10⁻⁶ to Zephyr. Under L36 (2) every drawn star of V ≤ 6.5 counts whatever its flux, so Zephyr's pan is
+reported, not gated, and U16's clause for a gated point at the night start would fail on crowding alone. Decisions:
+- (1) The judged `probe shimmer` of L36 (1) runs as planned on the integrated tree. No rendering change is ordered,
+  because the image is not at fault: a catalogue star's position is. U16 is not declared not measurable: every other
+  clause gets its judged values.
+- (2) No rule changes (L38 (4)). L36 (2)–(4) stay as written, the reach for faint drawn stars included.
+- (3) If the judged probe confirms the finding, the lead asks the owner under L38 (4) to accept U16 with conditions:
+  Zephyr's pan at the night start is reported with its undivided and flux-normalised values, its isolated value and
+  the neighbour's flux ratio, and the owner judges whether its value within U16's 2 % stands for the clause. Any other
+  U16 clause that fails is fixed in the rendering (L38 (4)).
+- (4) On 2026-12-17 the owner delegated this decision to the lead. The judged Vulkan run
+  of c0269906 confirms the neighbour (relative flux 1.1208 × 10⁻⁶). The lead accepts only
+  the night-start Zephyr clause with conditions under L38 (4). Retain the crowded flag
+  and publish the raw and flux-normalised values (0.039019 % and 0.032652 %) alongside
+  the isolated pair (0.037179 % and 0.030418 %). Recheck the same cause and the 2 % bound
+  on the integrated build. This covers neither the other U16 failures nor E4 as a whole.
+  The evaluator continues to report its original result.
+
+Thresholds unchanged.

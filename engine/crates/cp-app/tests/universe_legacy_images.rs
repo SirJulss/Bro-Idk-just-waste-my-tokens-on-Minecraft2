@@ -47,13 +47,28 @@ fn pixels(path: &Path) -> (u32, u32, Vec<u8>) {
 #[allow(clippy::print_stderr)] // Archive the measured error for every camera, including successes.
 #[ignore = "release showcase, needs the L15 E2/E3 reference images and matching GPU backend"]
 fn u11_inactive_showcases() {
+    compare_showcases(false);
+}
+
+#[test]
+#[ignore = "I14: release GPU comparison against all 31 backend-matched L15 references"]
+fn i14_live_inactive_showcases() {
+    compare_showcases(true);
+}
+
+#[allow(clippy::print_stderr)]
+fn compare_showcases(live: bool) {
+    if cfg!(debug_assertions) {
+        panic!("showcase comparisons require release");
+    }
     let e2 = env::var_os("E2_REFERENCE").expect("E2_REFERENCE");
     let e3 = env::var_os("E3_REFERENCE").expect("E3_REFERENCE");
-    let out = env::temp_dir().join(format!("cpe-u11-{}", std::process::id()));
-    fs::create_dir_all(&out).unwrap();
+    let gate = if live { "I14" } else { "U11" };
+    let out = env::temp_dir().join(format!("cpe-{gate}-{}", std::process::id()));
+    fs::create_dir_all(&out).expect("create comparison directory");
     // Pin one executable for all cameras even if the workspace is rebuilt during the gate.
     let binary = out.join(format!("cpe{}", env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_cpe"), &binary).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_cpe"), &binary).expect("pin the renderer executable");
     let mut failures = Vec::new();
     for (scene, cameras) in [("hills", 8), ("structures", 3), ("cube", 20)] {
         for camera in 0..cameras {
@@ -65,7 +80,12 @@ fn u11_inactive_showcases() {
             };
             let path = out.join(format!("{name}.png"));
             let (width, height, expected) = pixels(&reference);
-            let status = Command::new(&binary)
+            let mut command = Command::new(&binary);
+            command.env_remove("CP_DXC").env_remove("CP_E4_I14_SHOTS");
+            if live {
+                command.env("CP_E4_I14_SHOTS", "1").env("CP_LOG", "info");
+            }
+            let result = command
                 .env(
                     "CP_BACKEND",
                     env::var_os("CP_BACKEND").unwrap_or_else(|| "vulkan".into()),
@@ -83,12 +103,19 @@ fn u11_inactive_showcases() {
                     "--out",
                 ])
                 .arg(&path)
-                .status()
-                .unwrap();
-            assert!(status.success(), "{name}: {status}");
+                .output()
+                .expect("run showcase renderer");
+            let log = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{name}: {} {log}", result.status);
+            assert_eq!(
+                log.contains("I14: live renderer, universe inactive"),
+                live,
+                "{name}: wrong shot renderer: {log}"
+            );
             let (w, h, actual) = pixels(&path);
             assert_eq!((w, h), (width, height));
-            let byte_identical = fs::read(&reference).unwrap() == fs::read(&path).unwrap();
+            let byte_identical = fs::read(&reference).expect("read reference PNG")
+                == fs::read(&path).expect("read rendered PNG");
             let mut changed = 0;
             let mut max = 0;
             for (a, b) in actual
@@ -113,8 +140,8 @@ fn u11_inactive_showcases() {
     }
     assert!(
         failures.is_empty(),
-        "U11 failures {failures:?}, images in {}",
+        "{gate} failures {failures:?}, images in {}",
         out.display()
     );
-    fs::remove_dir_all(out).unwrap();
+    fs::remove_dir_all(out).expect("remove successful comparison directory");
 }

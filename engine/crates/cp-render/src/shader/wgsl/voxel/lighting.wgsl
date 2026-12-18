@@ -201,6 +201,14 @@ struct LightingVertex {
     @location(0) @interpolate(flat) face_axis: vec4f,
     @location(1) @interpolate(flat) face_curve: vec4f,
 }
+struct UniverseLightingVertex {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) face_axis: vec4f,
+    @location(1) @interpolate(flat) face_curve: vec4f,
+    // E4: the stellar faces' solid-angle integral of mirror_sun_core seen from the
+    // camera, the squared distance it holds for (stellar half edges), 1 when valid.
+    @location(2) @interpolate(flat) mirror: vec4f,
+}
 // The standalone probes can exercise both modes with a single pipeline. A
 // renderer pipeline fixes the mode so FXC can drop the unused branches.
 fn universe_active() -> bool {
@@ -212,6 +220,11 @@ fn vs_fullscreen(@builtin(vertex_index) vertex: u32) -> LightingVertex {
     var face: NearFace;
     if universe_active() { face = universe_near_face(); }
     return LightingVertex(fullscreen_position(vertex), face.axis, face.curve);
+}
+@vertex
+fn vs_universe(@builtin(vertex_index) vertex: u32) -> UniverseLightingVertex {
+    let face = universe_near_face();
+    return UniverseLightingVertex(fullscreen_position(vertex), face.axis, face.curve, mirror_reference());
 }
 
 // Normalised device coordinates of a pixel position (origin top left, y down).
@@ -663,22 +676,55 @@ fn mirror_face_integral(eye: vec3f, side: f32, seed: f32) -> f32 {
         let omega = 2. * atan2(abs(dot(a, cross(b-a, c-a))), 1. + dot(a,b) + dot(b,c) + dot(c,a));
         let ray = normalize(a + b + c);
         let uv = eye.xy + ray.xy * ((side - eye.z) / ray.z);
-        sum += omega * solar_face_profile(abs(ray.z), uv, seed);
+        sum += omega * solar_face_profile(abs(ray.z), uv, seed, 0., 0.);
     }
     return sum;
+}
+
+// The normalising integral over the visible stellar faces from `eye` (star axes,
+// half edges): 128 spherical triangles per face.
+fn mirror_integral(eye: vec3f) -> f32 {
+    var integral = 0.;
+    for (var axis = 0u; axis < 3u; axis++) {
+        if abs(eye[axis]) > 1. {
+            let side = sign(eye[axis]);
+            integral += mirror_face_integral(mirror_face_axes(axis, eye), side, f32(2u * axis + u32(side < 0.)));
+        }
+    }
+    return integral;
+}
+
+// The integral changes over a frame only by the parallax of the star between the
+// camera and the mirror points. The fullscreen triangle evaluates it once at the
+// camera; a sunlit sea would otherwise repeat the quadrature in every glittering pixel.
+fn mirror_reference() -> vec4f {
+    let r = universe.star.w;
+    if r <= 0. { return vec4f(0); }
+    let eye = body_unrotate(universe.star_rotation, -universe.star.xyz) / r;
+    return vec4f(mirror_integral(eye), dot(eye, eye), 1., 0.);
 }
 
 // Reflect the whole pixel cone in the local mirror plane. The virtual eye
 // projects the edges exactly for a flat mirror, including parallax from the
 // real eye to the surface. Face selection and radiometry use the surface point.
-fn mirror_sun_core(position: vec3f, reflected: vec3f, normal: vec3f, ndc: vec2f) -> f32 {
+fn mirror_sun_core(position: vec3f, reflected: vec3f, normal: vec3f, ndc: vec2f, reference: vec4f) -> f32 {
     let r = universe.star.w;
     if r <= 0. { return 0.; }
+    let inv_length = 1. / length((frame.clip_to_render * vec4f(ndc, 0, 1)).xyz);
+    // Most mirror pixels look past the star. Seen from the virtual eye behind the
+    // mirror, the star's bounding sphere and the pixel's own cone (four times the half
+    // diagonal of its footprint) bound every ray of the pixel that can hit a face.
+    let to_star = universe.star.xyz - position;
+    let from_virtual = to_star + length(position) * reflected;
+    let star_distance = length(from_virtual);
+    let footprint = 2. * inv_length * (length(frame.clip_to_render[0].xyz) * frame.viewport.z
+                                     + length(frame.clip_to_render[1].xyz) * frame.viewport.w);
+    let reach = asin(min(1.7320508 * r / star_distance, 1.)) + 2. * footprint;
+    if dot(reflected, from_virtual) < cos(min(reach, 3.14159265)) * star_distance { return 0.; }
     let q = universe.star_rotation;
     let eye = body_unrotate(q, position - universe.star.xyz) / r;
     let view = body_unrotate(q, reflected);
     let virtual_eye = eye - (length(position) / r) * view;
-    let inv_length = 1. / length((frame.clip_to_render * vec4f(ndc, 0, 1)).xyz);
     let dx = body_unrotate(q, reflect(frame.clip_to_render[0].xyz, normal)) * (2. * frame.viewport.z * inv_length);
     let dy = body_unrotate(q, reflect(frame.clip_to_render[1].xyz, normal)) * (-2. * frame.viewport.w * inv_length);
     let rays = transpose(mat3x3f(dx, dy, view));
@@ -700,16 +746,16 @@ fn mirror_sun_core(position: vec3f, reflected: vec3f, normal: vec3f, ndc: vec2f)
             let uv = vec2f(dot(u, at), dot(v, at)) / dot(d, at);
             let hit_ray = normalize(view + dx * at.x + dy * at.y);
             let seed = f32(2u * axis + u32(side < 0.));
-            weighted += pixel.coverage * solar_face_profile(abs(hit_ray[axis]), uv, seed);
+            weighted += pixel.coverage * solar_face_profile(abs(hit_ray[axis]), uv, seed, 0., 0.);
         }
     }
     if weighted <= 0. { return 0.; }
-    var integral = 0.;
-    for (var axis = 0u; axis < 3u; axis++) {
-        if abs(eye[axis]) > 1. {
-            let side = sign(eye[axis]);
-            integral += mirror_face_integral(mirror_face_axes(axis, eye), side, f32(2u * axis + u32(side < 0.)));
-        }
+    // A mirror point nearer than a thousandth of the star's distance sees the faces
+    // under the camera's angles within 0.001 rad: scale the camera's integral by the
+    // inverse square. Nearer stars (test scenes) integrate at the point itself.
+    var integral = reference.x * reference.y / dot(eye, eye);
+    if reference.z == 0. || dot(position, position) > 1e-6 * dot(to_star, to_star) {
+        integral = mirror_integral(eye);
     }
     // The slot supplies irradiance at the receiving body's centre. Move its
     // inverse-square law to the same point that supplied the solid angle.
@@ -835,6 +881,14 @@ fn clouds(direction: vec3<f32>, gloss: f32) -> vec4<f32> {
     var color = mix(lit * rim, shaded, shade);
     color += frame.sun_color.rgb
         * (CLOUD_GLOW * pow(max(mu, 0.0), 6.0) * (1.0 - core));
+    // The dark-adapted eye adds a display floor, not another light source.
+    // Cloud lighting above uses the lifted sky colours. Only the fraction
+    // that came from the physical sky has cloud contrast. The remaining
+    // pedestal is shared with the clear sky. Keep coverage and thus the
+    // transmittance seen by every catalogue source exactly as before.
+    if universe_active() && universe.exposure_fill.w > 0. {
+        color = mix(color, sky(direction, false), universe.exposure_fill.w);
+    }
     // The cloud opacity of VoxelRenderer::set_space fades the layer out with altitude.
     return vec4<f32>(color, cover * exp(-distance / CLOUD_HAZE) * (frame.sun_color.w * air()));
 }
@@ -1367,6 +1421,17 @@ fn fs_lighting(v: LightingVertex) -> @location(0) vec4<f32> {
     return shade_voxel(v);
 }
 
+var<private> universe_mirror: vec4f;
+fn shade_universe(v: UniverseLightingVertex) -> vec4f {
+    universe_mirror = v.mirror;
+    return shade_voxel(LightingVertex(v.position, v.face_axis, v.face_curve));
+}
+
+@fragment
+fn fs_universe(v: UniverseLightingVertex) -> @location(0) vec4<f32> {
+    return shade_universe(v);
+}
+
 // Reversed depth is affine across a projected plane. A tile describes a
 // plane and its four visibility samples; a fragment on a different surface
 // checks its own depth and slot before using any of them.
@@ -1486,10 +1551,10 @@ fn resolve_eclipse(pixel: vec2f, depth: f32) {
 }
 
 @fragment
-fn fs_eclipse(v: LightingVertex) -> @location(0) vec4f {
+fn fs_eclipse(v: UniverseLightingVertex) -> @location(0) vec4f {
     let depth = textureLoad(depth_texture, vec2i(v.position.xy), 0);
     if depth > 0. { resolve_eclipse(v.position.xy, depth); }
-    return shade_voxel(v);
+    return shade_universe(v);
 }
 
 fn shade_voxel(v: LightingVertex) -> vec4f {
@@ -1516,7 +1581,13 @@ fn shade_voxel(v: LightingVertex) -> vec4f {
             return vec4<f32>(vec3<f32>(0.0), transmission);
         }
         if cube_body() {
-            background += limb_glow(direction);
+            // The local limb belongs to the resolved near-atmosphere model. Use
+            // the same footprint blend as its terrain before the environment slot changes.
+            if active_light {
+                background += (1. - universe.lights[0].far.y) * limb_glow(direction);
+            } else {
+                background += limb_glow(direction);
+            }
         }
         return vec4<f32>(background, transmission);
     }
@@ -1571,14 +1642,17 @@ fn shade_voxel(v: LightingVertex) -> vec4f {
         return vec4<f32>(1.0);
     }
     let p = universe.exposure_fill.x;
-    if active_light && !simple_surface && slot != 0u {
+    var orbital = vec4f(0.);
+    let orbital_weight = universe.lights[0].far.y;
+    if active_light && ((!simple_surface && slot != 0u) || (slot == 0u && orbital_weight > 0.)) {
         // Frame colours already contain P; the far model mixes everything before P.
         // Emissive blocks keep their E2 brightness (§6.5).
         let cloud = clouds(-to_eye, 0.0);
         let gain = sky_gain() / p;
         universe_set_foreground(sky(-to_eye, false) * gain, vec4<f32>(cloud.rgb * gain, cloud.a));
         let far = universe_far_pixel(slot, position, normal, albedo, albedo * emissive / p);
-        return vec4<f32>(far.rgb * p, far.a);
+        orbital = vec4<f32>(far.rgb * p, far.a);
+        if slot != 0u || orbital_weight >= 1. { return orbital; }
     }
     // On a cube body every face has its own up: with the camera's (which also tilts near an
     // edge) the tops of every other face counted as far steps, tilted towards the camera's
@@ -1820,7 +1894,7 @@ fn shade_voxel(v: LightingVertex) -> vec4f {
     var core: vec3f;
     if active_light {
         if !simple_surface && gloss > 0. && shadow * upward > 0. && any(incident > vec3f(0)) {
-            core = incident * mirror_sun_core(position, reflected, mirror_normal, ndc);
+            core = incident * mirror_sun_core(position, reflected, mirror_normal, ndc, universe_mirror);
         }
     } else {
         core = sun_core(reflected);
@@ -1926,6 +2000,9 @@ fn shade_voxel(v: LightingVertex) -> vec4f {
     color = mix(color, fog_color(-to_eye, distance), fog);
     if cube_body() {
         color = thin_air(color, position, -to_eye, distance);
+    }
+    if active_light && orbital_weight > 0. {
+        return mix(vec4f(color,alpha), orbital, orbital_weight);
     }
     return vec4<f32>(color, alpha);
 }

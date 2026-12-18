@@ -4,6 +4,9 @@ mod poses;
 mod sheet;
 #[cfg(test)]
 mod tests;
+// The showcase's owner set fits its body portraits like the tour's orbit views and shows the
+// sun from the tour's view.
+pub(super) use poses::{orbit, orbit_view};
 
 use super::{FrameControls, RouteSample, UniverseOptions, UniverseScene, ViewMode, failure};
 use crate::{

@@ -5,14 +5,9 @@ use crate::{
     Failure,
     universe::{RouteSample, UniverseFrameReport, Worlds, light},
 };
-use cp_core::{
-    coords::ChunkKey,
-    ids::{BodyId, GridId},
-};
+use cp_core::ids::BodyId;
 use cp_render::{
-    RenderError,
     extension::{ExtrasContext, FrameExtras},
-    gpu::GpuContext,
     headless::HeadlessTarget,
     scope::capture,
     shader::create_shader_module,
@@ -20,26 +15,10 @@ use cp_render::{
     voxel::FrameInput,
     wgpu,
 };
-use cp_stream::{MeshBackend, RootSet};
-
-struct Tap {
-    sky: SkyRenderer,
-    views: Option<(wgpu::TextureView, wgpu::TextureView)>,
-}
-
-impl FrameExtras for Tap {
-    fn prepare(&mut self, gpu: &GpuContext, ctx: &ExtrasContext<'_>) -> Result<(), RenderError> {
-        self.views = Some((ctx.depth.clone(), ctx.resolved.clone()));
-        self.sky.prepare(gpu, ctx)
-    }
-    fn pipeline_count(&self) -> usize {
-        self.sky.pipeline_count()
-    }
-}
 
 pub(super) struct Photometer {
     pub world: Worlds,
-    tap: Tap,
+    sky: SkyRenderer,
     sky_target: wgpu::TextureView,
     pub readback: LinearReadback,
 }
@@ -47,6 +26,11 @@ pub(super) struct Photometer {
 pub(super) struct LinearReadback {
     output: HeadlessTarget,
     pipeline: wgpu::RenderPipeline,
+    /// The window's top-left pixel in the frame, as the shader reads it (`vec4<u32>`).
+    origin: wgpu::Buffer,
+    /// The window's size and its origin when centred on the frame.
+    size: [u32; 2],
+    centred: [u32; 2],
 }
 #[derive(Clone, Copy)]
 pub(super) enum Receiver {
@@ -75,29 +59,10 @@ fn clear(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
 
 impl Photometer {
     pub fn new(s: &Session, width: u32, height: u32) -> Result<Self, Failure> {
+        // The point shader consumes the actual root-face material averages. The reference world
+        // measures the same eight immutable roots per body at load (§5.5), so the control is
+        // independent of residency.
         let world = s.reference_world()?;
-        // The point shader consumes the actual root-face material averages. Build the
-        // same eight immutable roots per body so the control is independent of residency.
-        let mut mesher = cp_mesh::Mesher::new();
-        for w in &world.worlds {
-            for lod in RootSet::body(w.cube.root_level()).keys() {
-                let padded = w.snapshot.sample_padded(lod);
-                let mesh = mesher
-                    .mesh(&cp_mesh::MeshInput {
-                        cells: padded.cells(),
-                        authored: padded.authored(),
-                        level: lod.level,
-                        tables: s.engine.assets.mesh_tables(),
-                    })
-                    .map_err(failure)?;
-                if !mesh.quads.is_empty() {
-                    world
-                        .backend
-                        .prepare(ChunkKey::new(GridId::Body(w.id), lod), &mesh)
-                        .map_err(failure)?;
-                }
-            }
-        }
         let gpu = &s.gpu;
         let sky = crate::universe::sky_data::Extras::load(gpu, &s.engine, s.target.format())?.sky;
         let sky_target = capture(gpu, "E4 isolated sky", |d| {
@@ -121,7 +86,7 @@ impl Photometer {
         .map_err(failure)?;
         Ok(Self {
             world,
-            tap: Tap { sky, views: None },
+            sky,
             sky_target,
             readback: LinearReadback::new(s, width, height)?,
         })
@@ -136,13 +101,47 @@ impl Photometer {
         receiver: Receiver,
         exposure: f64,
     ) -> Result<Vec<[f64; 2]>, Failure> {
+        self.read_controlled(s, pose, frame, receiver, exposure, false)
+    }
+
+    /// [`Self::read`] with the receiver's rim weight forced to 0: U13 reports its Kiesel pose,
+    /// which lies in the rim band, without the hull normalisation as well (§9 U13, L32 (2)).
+    pub fn read_without_rim(
+        &mut self,
+        s: &mut Session,
+        pose: &RouteSample,
+        frame: &UniverseFrameReport,
+        receiver: Receiver,
+        exposure: f64,
+    ) -> Result<Vec<[f64; 2]>, Failure> {
+        self.read_controlled(s, pose, frame, receiver, exposure, true)
+    }
+
+    fn read_controlled(
+        &mut self,
+        s: &mut Session,
+        pose: &RouteSample,
+        frame: &UniverseFrameReport,
+        receiver: Receiver,
+        exposure: f64,
+        without_rim: bool,
+    ) -> Result<Vec<[f64; 2]>, Failure> {
         let c = displayed(s, pose, frame)?;
         let f = self.world.sys.frames_at(pose.time);
         let body = match receiver {
             Receiver::Body(b) | Receiver::Unoccluded(b) | Receiver::NoDirectSun(b) => Some(b),
             Receiver::All => None,
         };
-        let mut light = light::calculate(
+        let mut controls = Vec::with_capacity(2);
+        match receiver {
+            Receiver::Unoccluded(id) => controls.push(light::BodyControl::Unoccluded(id)),
+            Receiver::NoDirectSun(id) => controls.push(light::BodyControl::NoDirect(id)),
+            _ => {}
+        }
+        if without_rim && let Some(id) = body {
+            controls.push(light::BodyControl::NoRim(id));
+        }
+        let light = light::calculate_controlled(
             &self.world,
             light::LightInput {
                 frames: &f,
@@ -154,32 +153,19 @@ impl Photometer {
                 old_exposure: exposure,
                 dt: 0.,
                 isolate: body,
+                perception: false,
             },
+            &controls,
         );
-        if let Receiver::Unoccluded(id) | Receiver::NoDirectSun(id) = receiver {
-            let i = self
-                .world
-                .worlds
-                .iter()
-                .position(|w| w.id == id)
-                .ok_or_else(|| failure("missing control receiver"))?;
-            let record = &mut light.data.lights[super::super::slot(i, id, frame.environment)];
-            if matches!(receiver, Receiver::NoDirectSun(_)) {
-                record.solar_rgb = [0.; 4];
-            } else {
-                record.occluders = [0; 4];
-            }
-        }
-        self.tap.sky.set_diffuse_gain(light.diffuse_gain);
-        self.tap.sky.set_frame(&light.sky);
+        light.apply_diffuse(&mut self.sky);
+        self.sky.set_frame(&light.sky);
         s.renderer.set_pre_exposure(light.sky.exposure);
         s.renderer
             .set_universe(&s.gpu, Some(light.data.bytes()))
             .map_err(failure)?;
         s.renderer.reset_temporal_history();
         let cam = c.render();
-        let rendered = s
-            .renderer
+        s.renderer
             .render_with(
                 &s.gpu,
                 &FrameInput {
@@ -189,48 +175,34 @@ impl Photometer {
                     target_size: SIZE,
                     overlay: None,
                 },
-                Some(&mut self.tap),
+                Some(&mut self.sky),
             )
             .map_err(failure)?;
-        let (depth, resolved) = self
-            .tap
-            .views
-            .as_ref()
-            .ok_or_else(|| failure("missing HDR history"))?;
-        let aspect = SIZE.0 as f32 / SIZE.1 as f32;
-        let ctx = ExtrasContext {
-            gpu: &s.gpu,
-            camera: &cam,
-            aspect,
-            size: SIZE,
-            render_to_clip: cam.render_to_clip(aspect),
-            jitter_ndc: [0.; 2],
-            frame_index: rendered.frame,
-            clock_ms: s.renderer.clock_ms(),
-            depth,
-            resolved,
-        };
-        self.readback
-            .pack(s, resolved, &self.sky_target, exposure, |enc| {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(clear(&self.sky_target))],
-                    ..Default::default()
-                });
-                self.tap.sky.record_sky(&mut pass, &ctx);
-            })
+        self.readback.submitted(s)
     }
 }
 
 impl LinearReadback {
+    /// A `width` × `height` window, centred on the frame unless [`Self::submitted_at`] moves it.
     pub fn new(s: &Session, width: u32, height: u32) -> Result<Self, Failure> {
         let gpu = &s.gpu;
+        if width > SIZE.0 || height > SIZE.1 {
+            return Err(failure("read-back window larger than the frame"));
+        }
         let output = HeadlessTarget::new(gpu, width * 2, height, wgpu::TextureFormat::Rgba8Unorm)
             .map_err(failure)?;
-        let shader = include_str!("radiance.wgsl")
-            .replace("X_OFFSET", &((SIZE.0 - width) / 2).to_string())
-            .replace("Y_OFFSET", &((SIZE.1 - height) / 2).to_string());
         let module =
-            create_shader_module(gpu, "E4 luminance readback", &shader).map_err(failure)?;
+            create_shader_module(gpu, "E4 luminance readback", include_str!("radiance.wgsl"))
+                .map_err(failure)?;
+        let origin = capture(gpu, "E4 read-back window", |d| {
+            d.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("E4 read-back window"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        })
+        .map_err(failure)?;
         let pipeline = capture(gpu, "E4 aperture readback", |d| {
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("E4 pack luminance"),
@@ -255,7 +227,18 @@ impl LinearReadback {
             })
         })
         .map_err(failure)?;
-        Ok(Self { output, pipeline })
+        Ok(Self {
+            output,
+            pipeline,
+            origin,
+            size: [width, height],
+            centred: [(SIZE.0 - width) / 2, (SIZE.1 - height) / 2],
+        })
+    }
+
+    /// The window's top-left pixel when it is centred on the frame.
+    pub fn centred(&self) -> [u32; 2] {
+        self.centred
     }
 
     /// Read the production splats of separated sources, with the original frame's
@@ -267,6 +250,36 @@ impl LinearReadback {
         pose: &RouteSample,
         frame: &UniverseFrameReport,
         sky: &mut SkyRenderer,
+    ) -> Result<Vec<[f64; 2]>, Failure> {
+        self.isolated_field(s, meter, pose, frame, sky, None)
+    }
+
+    /// [`Self::star_field`] for one planetary point: `body`'s own point as the light frame draws
+    /// it, with a probe's isolation of `body` (so no other body's point), its depth, extinction
+    /// and the resolved T, over the stars `sky` carries (none for U16's points). U16 takes a
+    /// point's isolated value from it (L36 (2), (3)).
+    pub fn point_field(
+        &self,
+        s: &Session,
+        meter: &Photometer,
+        pose: &RouteSample,
+        frame: &UniverseFrameReport,
+        sky: &mut SkyRenderer,
+        body: BodyId,
+    ) -> Result<Vec<[f64; 2]>, Failure> {
+        self.isolated_field(s, meter, pose, frame, sky, Some(body))
+    }
+
+    /// The isolated sky field of [`Self::star_field`] (`point` `None`: no body's point) and of
+    /// [`Self::point_field`].
+    fn isolated_field(
+        &self,
+        s: &Session,
+        meter: &Photometer,
+        pose: &RouteSample,
+        frame: &UniverseFrameReport,
+        sky: &mut SkyRenderer,
+        point: Option<BodyId>,
     ) -> Result<Vec<[f64; 2]>, Failure> {
         let c = displayed(s, pose, frame)?;
         let camera = c.render();
@@ -286,10 +299,15 @@ impl LinearReadback {
                 height: SIZE.1,
                 old_exposure: gain.into(),
                 dt: 0.,
-                isolate: None,
+                isolate: point,
+                // The isolated field replays the live frame's sky.
+                perception: true,
             },
         );
-        light.sky.points.clear();
+        if point.is_none() {
+            light.sky.points.clear();
+        }
+        light.apply_diffuse(sky);
         sky.set_frame(&light.sky);
         let aspect = SIZE.0 as f32 / SIZE.1 as f32;
         let ctx = ExtrasContext {
@@ -305,22 +323,35 @@ impl LinearReadback {
             resolved,
         };
         sky.prepare(&s.gpu, &ctx).map_err(failure)?;
-        self.pack(s, resolved, &meter.sky_target, gain.into(), |enc| {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(clear(&meter.sky_target))],
-                ..Default::default()
-            });
-            sky.record_sky(&mut pass, &ctx);
-        })
+        self.pack(
+            s,
+            resolved,
+            &meter.sky_target,
+            gain.into(),
+            self.centred,
+            |enc| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(clear(&meter.sky_target))],
+                    ..Default::default()
+                });
+                sky.record_sky(&mut pass, &ctx);
+            },
+        )
     }
 
     /// Read precisely the moving frame the user saw, including its accumulated history.
     pub fn submitted(&self, s: &Session) -> Result<Vec<[f64; 2]>, Failure> {
+        self.submitted_at(s, self.centred)
+    }
+
+    /// [`Self::submitted`] in the window whose top-left pixel is `origin`: a window that
+    /// follows a moving image (§9 U15's drifting chain pass, L32 (9)).
+    pub fn submitted_at(&self, s: &Session, origin: [u32; 2]) -> Result<Vec<[f64; 2]>, Failure> {
         let (resolved, sky, _, gain) = s
             .renderer
             .universe_radiance()
             .ok_or_else(|| failure("no rendered universe radiance"))?;
-        self.pack(s, resolved, sky, gain.into(), |_| {})
+        self.pack(s, resolved, sky, gain.into(), origin, |_| {})
     }
 
     fn pack(
@@ -329,8 +360,15 @@ impl LinearReadback {
         resolved: &wgpu::TextureView,
         sky: &wgpu::TextureView,
         exposure: f64,
+        origin: [u32; 2],
         prepare: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Result<Vec<[f64; 2]>, Failure> {
+        if origin[0] + self.size[0] > SIZE.0 || origin[1] + self.size[1] > SIZE.1 {
+            return Err(failure("read-back window outside the frame"));
+        }
+        let words = [origin[0], origin[1], 0, 0];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        s.gpu.queue.write_buffer(&self.origin, 0, &bytes);
         capture(&s.gpu, "E4 capture linear scene and sky", |d| {
             let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
@@ -343,6 +381,10 @@ impl LinearReadback {
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: wgpu::BindingResource::TextureView(sky),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.origin.as_entire_binding(),
                     },
                 ],
             });
@@ -375,4 +417,77 @@ impl LinearReadback {
             })
             .collect())
     }
+}
+
+/// L32 (2): the rim control zeroes the rim weight of its body and nothing else (U13's Kiesel pose
+/// at 120 km lies in the rim band), and a moved read-back window reads the frame's own pixels.
+#[test]
+fn rim_control_and_moved_window() {
+    use crate::universe::{RouteName, represent::pixels};
+    let mut s = Session::configured(cp_stream::StreamMode::DETERMINISTIC, Some(false)).unwrap();
+    let route = s.scene.route(RouteName::Kiesel).unwrap();
+    let time = cp_universe::SimTime::ZERO;
+    let sys = s.scene.system();
+    let f = sys.frames_at(time);
+    let centre = f[route.moon.index()].position;
+    let sun = (f[sys.root().index()].position - centre).normalize();
+    let side = (sun + sun.any_orthonormal_vector()).normalize();
+    let pose = super::silhouette::aimed(centre + 120_000. * side, centre, 60., time);
+    let world = s.reference_world().unwrap();
+    let calculate = |controls: &[light::BodyControl]| {
+        light::calculate_controlled(
+            &world,
+            light::LightInput {
+                frames: &f,
+                camera: pose.camera,
+                env: None,
+                mode: &pose.view,
+                width: SIZE.0,
+                height: SIZE.1,
+                old_exposure: 1.,
+                dt: 0.,
+                isolate: None,
+                perception: false,
+            },
+            controls,
+        )
+        .data
+    };
+    let slot = 1 + world
+        .worlds
+        .iter()
+        .position(|w| w.id == route.moon)
+        .unwrap();
+    let cube = sys.body(route.moon).cube().unwrap();
+    let size = pixels(2. * cube.half_edge(), 120_000., pose.camera.fov_y, SIZE.1);
+    let weight = light::rim_weight(size, light::root_cells(cube));
+    let full = calculate(&[]);
+    let mut zero = calculate(&[light::BodyControl::NoRim(route.moon)]);
+    assert!((42.5..43.5).contains(&size), "{size} px");
+    assert!(weight > 0.998 && weight < 1., "{weight}");
+    assert!((f64::from(full.lights[slot].rim[0]) - weight).abs() < 1e-6);
+    assert_eq!(zero.lights[slot].rim[0], 0.);
+    zero.lights[slot].rim[0] = full.lights[slot].rim[0];
+    assert_eq!(zero.bytes(), full.bytes());
+    // The same frame through a centred window and through one moved by (+5, −3) pixels.
+    s.settle(&pose).unwrap();
+    s.frame(pose.clone()).unwrap();
+    let readback = LinearReadback::new(&s, 64, 48).unwrap();
+    let [x0, y0] = readback.centred();
+    let centred = readback.submitted(&s).unwrap();
+    let moved = readback.submitted_at(&s, [x0 + 5, y0 - 3]).unwrap();
+    // Row r of the moved window is frame row y0 − 3 + r, column c frame column x0 + 5 + c.
+    let mut body = 0;
+    for y in 0..45 {
+        for x in 0..59 {
+            assert_eq!(
+                moved[(y + 3) * 64 + x],
+                centred[y * 64 + x + 5],
+                "({x}, {y})"
+            );
+            body += usize::from(centred[y * 64 + x + 5][0] > 0.);
+        }
+    }
+    assert!(body > 100, "{body} pixels of Kiesel");
+    assert!(readback.submitted_at(&s, [SIZE.0 - 63, 0]).is_err());
 }

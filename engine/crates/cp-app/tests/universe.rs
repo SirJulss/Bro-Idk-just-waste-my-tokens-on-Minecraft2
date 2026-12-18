@@ -64,8 +64,19 @@ fn options_and_errors() {
             out: "b".into()
         }
     );
+    // The fixed 32 and the owner set after them; nothing beyond.
+    for camera in [0, universe::FIXED_SHOTS, universe::SHOWCASE.len() - 1] {
+        assert_eq!(
+            parse(&format!("shot --camera {camera} --out p")).unwrap(),
+            UniverseArgs::Shot {
+                source: ShotSource::Camera(camera),
+                out: "p".into()
+            }
+        );
+    }
+    let beyond = format!("shot --camera {} --out p", universe::SHOWCASE.len());
     for input in [
-        "shot --camera 32 --out p",
+        beyond.as_str(),
         "shot --route kiesel --time NaN --out p",
         "shot --camera 0 --route transfer --time 0 --out p",
         "bench --route kiesel --frames 0 --out b",
@@ -172,9 +183,27 @@ fn kiesel_600_frames_schema_3() {
         ("universe.timeline.0.height_m", "number"),
         ("universe.timeline.0.resident", "number"),
         ("universe.stars_drawn.mean", "number"),
+        ("universe.frame_submit_unix_ms", "array"),
+        ("universe.frame_submit_unix_ms.0", "number"),
     ]) {
         assert_eq!(report.at(field).map(Json::kind), Some(kind), "{field}");
     }
+    // §8.4, L33 (6): the wall-clock submission time of every route frame, paced at 60 Hz.
+    let stamps: Vec<i64> = report
+        .at("universe.frame_submit_unix_ms")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .map(|stamp| stamp.as_i64().unwrap())
+        .collect();
+    assert_eq!(stamps.len(), 600);
+    assert!(stamps.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(
+        stamps[599] - stamps[0] >= 9_900,
+        "{} .. {}",
+        stamps[0],
+        stamps[599]
+    );
 }
 fn decode(path: &Path) -> Vec<u8> {
     let mut r = png::Decoder::new(BufReader::new(

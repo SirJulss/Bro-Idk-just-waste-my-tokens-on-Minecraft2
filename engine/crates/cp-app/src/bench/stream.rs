@@ -257,11 +257,30 @@ impl CubeSession {
         landmarks: bool,
         configure: impl FnOnce(&mut StreamConfig),
     ) -> Result<Self, Failure> {
+        Self::open_inner(options, landmarks, configure, false)
+    }
+
+    /// The shot entry alone selects the opt-in I14 renderer.
+    pub(crate) fn open_shot(options: &SessionOptions, landmarks: bool) -> Result<Self, Failure> {
+        Self::open_inner(options, landmarks, |_| {}, true)
+    }
+
+    fn open_inner(
+        options: &SessionOptions,
+        landmarks: bool,
+        configure: impl FnOnce(&mut StreamConfig),
+        shot: bool,
+    ) -> Result<Self, Failure> {
         let engine = Engine::new()?;
         let gpu = open_headless()?;
         let mut config = renderer_config(&gpu, SHOT_FORMAT);
         config.temporal_aa = options.temporal_aa;
-        let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &config)?;
+        let create = if shot {
+            crate::stage::make_shot_renderer
+        } else {
+            make_legacy_renderer
+        };
+        let mut renderer = create(&gpu, &engine.assets, &config)?;
         if let Some(mode) = options.path {
             renderer
                 .set_draw_mode(mode)

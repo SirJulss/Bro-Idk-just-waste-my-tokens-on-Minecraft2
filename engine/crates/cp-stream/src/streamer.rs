@@ -497,6 +497,10 @@ impl<M: Clone + Send + 'static> Core<M> {
         self.held.push(n);
         let frame = self.frame;
         let node = self.tree.node_mut(n);
+        let previous = self.grids[usize::from(node.grid)]
+            .held_by_key
+            .insert(node.key, n);
+        debug_assert!(previous.is_none());
         node.held_slot = slot;
         node.last_used = frame;
     }
@@ -525,6 +529,10 @@ impl<M: Clone + Send + 'static> Core<M> {
         }
         let quads = node.summary().map_or(0, |s| u64::from(s.quads));
         let slot = node.held_slot as usize;
+        let removed = self.grids[usize::from(node.grid)]
+            .held_by_key
+            .remove(&node.key);
+        debug_assert_eq!(removed, Some(n));
         self.held_quads = self.held_quads.saturating_sub(quads);
         self.resident_count = self.resident_count.saturating_sub(1);
         if slot < self.held.len() && self.held[slot] == n {
@@ -772,8 +780,6 @@ impl<M: Clone + Send + 'static> Core<M> {
         } else {
             self.pressure.bias()
         };
-        let mut travel: f64 = 0.0;
-        let mut drift: f64 = 0.0;
         let mut full = false;
         let mut retarget: Vec<(usize, Turn)> = Vec::new();
         // The largest gain a node of an omni view can carry (the metric takes the larger one).
@@ -816,6 +822,10 @@ impl<M: Clone + Send + 'static> Core<M> {
             }
         }
         for g in 0..self.grids.len() {
+            // H-D2: a quantised far eye can jump by kilometres while the
+            // near eye rests. Only consume slack in the moving reference frame.
+            let mut travel: f64 = 0.0;
+            let mut drift: f64 = 0.0;
             let grid = &self.grids[g];
             let memo: Vec<ViewMemo> = grid
                 .views
@@ -886,15 +896,15 @@ impl<M: Clone + Send + 'static> Core<M> {
                     );
                 }
             }
-            self.grids[g].memo = memo;
+            let grid = &mut self.grids[g];
+            grid.memo = memo;
+            if !drift.is_finite() {
+                full = true;
+                drift = 0.0;
+            }
+            grid.odo.travel += travel;
+            grid.odo.drift += drift;
         }
-        // A NaN or infinite bias never reaches here (the bias is clamped), but stay safe.
-        if !drift.is_finite() {
-            full = true;
-            drift = 0.0;
-        }
-        self.walk.odo.travel += travel;
-        self.walk.odo.drift += drift;
         if full {
             self.walk.full = true;
         } else {
@@ -914,7 +924,6 @@ impl<M: Clone + Send + 'static> Core<M> {
     /// its box meets the demand frustum before or after the move, not both. A subtree whose box,
     /// grown by a rounding margin, meets neither frustum holds no such node (boxes nest).
     fn mark_frustum_change(&mut self, g: usize, turn: &Turn) {
-        let odo = self.walk.odo;
         let mut stack: Vec<u32> = self.grids[g]
             .roots
             .iter()
@@ -927,7 +936,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             let before = inside_demand(turn.old.as_ref(), turn.old_eye, &bounds);
             let after = inside_demand(turn.new.as_ref(), turn.new_eye, &bounds);
             if before != after {
-                self.tree.make_due(n, odo);
+                self.make_due(n);
             }
             let Some(children) = self.tree.children(n) else {
                 continue;
@@ -954,7 +963,6 @@ impl<M: Clone + Send + 'static> Core<M> {
             let roots = self.grids[g].desc.roots;
             let mut candidates: Vec<u32> = Vec::new();
             let mut occluder_dirty = false;
-            let odo = self.walk.odo;
             for receipt in gf.receipts {
                 for &key in &receipt.dirty {
                     if !roots.contains(key) {
@@ -976,7 +984,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                                 if let Some(m) = self.find(g, near) {
                                     self.tree.node_mut(m).opaque_shell = false;
                                     self.tree.node_mut(m).shell_block = NONE;
-                                    self.tree.make_due(m, odo);
+                                    self.make_due(m);
                                 }
                             }
                         }
@@ -989,7 +997,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                     let node = self.tree.node_mut(n);
                     node.rev = receipt.revision;
                     self.clear_subtree_empty(g, key);
-                    self.tree.make_due(n, odo);
+                    self.make_due(n);
                     candidates.push(n);
                 }
                 for change in &receipt.class_changes {
@@ -1003,7 +1011,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                     } else {
                         node.class = Some(change.after);
                     }
-                    self.tree.make_due(n, odo);
+                    self.make_due(n);
                 }
             }
             if occluder_dirty {
@@ -1298,8 +1306,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             if self.role(n, NONE).is_in() {
                 self.mark_around(n);
             }
-            let odo = self.walk.odo;
-            self.tree.make_due(n, odo);
+            self.make_due(n);
             // A chunk that turned out Opaque may complete the opaque shell of a neighbour
             // (the buried rule, §7.3), which is evaluated again only when it is due: a
             // neighbour that stood still kept its "not buried" for ever, and the full walk of
@@ -1312,7 +1319,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                     if let Some(m) = self.find(g, near) {
                         let other = self.tree.node(m);
                         if other.is_opaque() && !other.opaque_shell {
-                            self.tree.make_due(m, odo);
+                            self.make_due(m);
                         }
                     }
                 }
@@ -2306,5 +2313,172 @@ impl<M> Core<M> {
     /// Shortcut for diagnostics: the grid's id of slot `g`.
     pub(crate) fn grid_id(&self, g: usize) -> GridId {
         self.grids[g].desc.grid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::produce::tests_support::{Recorded, RecordingBackend, shaped_world, stream_tables};
+    use crate::{
+        GridFrame, GridView, Refusal, RefusedGroup, SinkCapacity, SinkChunk, SinkGroup, ViewDesc,
+        ViewId,
+    };
+    use cp_core::ids::BodyId;
+    use cp_core::math::{DQuat, IVec3};
+    use cp_jobs::{JobSystem, WorkerPolicy};
+
+    /// Only the upload is simulated. The streamer uses the real inline producer and mesh cache.
+    struct ImmediateSink(u64);
+
+    impl RenderSink<Recorded> for ImmediateSink {
+        fn insert(
+            &mut self,
+            _: ChunkKey,
+            _: Recorded,
+            _: Display,
+        ) -> Result<SinkChunk, Refusal<Recorded>> {
+            self.0 += 1;
+            Ok(SinkChunk(self.0))
+        }
+
+        fn replace(&mut self, _: SinkChunk, _: Recorded) -> Result<(), Refusal<Recorded>> {
+            unreachable!("no edits")
+        }
+
+        fn remove(&mut self, _: SinkChunk) {}
+
+        fn set_display(&mut self, _: SinkChunk, _: Display) {}
+
+        fn apply_group(
+            &mut self,
+            _: SinkGroup<Recorded>,
+        ) -> Result<Vec<SinkChunk>, RefusedGroup<Recorded>> {
+            unreachable!("no edits")
+        }
+
+        fn is_resident(&self, _: SinkChunk) -> bool {
+            true
+        }
+
+        fn capacity(&self) -> SinkCapacity {
+            SinkCapacity {
+                items_free: 8192,
+                pool_free_quads: 1 << 20,
+                pool_largest_free_quads: 1 << 20,
+                pending_bytes: 0,
+            }
+        }
+    }
+
+    #[test]
+    fn fading_child_prefetches_when_crossing_point_seven_before_split() {
+        let jobs = JobSystem::with_policy(WorkerPolicy::new(2, 2), "prefetch-crossing");
+        let backend = Arc::new(RecordingBackend::default());
+        let config = StreamConfig {
+            mode: StreamMode::Inline,
+            skyline_gain: 1.0,
+            ..StreamConfig::default()
+        };
+        let mut stream =
+            Streamer::new(config, jobs.spawner(), backend.clone(), stream_tables()).unwrap();
+        let mut sink = ImmediateSink(0);
+        let snapshot = Arc::new(shaped_world().snapshot());
+        let grid = GridId::Body(BodyId(9));
+        // One surface chunk on the cube's +Z face. Its front child spans z = 960..1024.
+        let child = LodKey::new(1, IVec3::new(0, 0, 15));
+        let root = child.parent().unwrap();
+        let desc = GridDesc {
+            grid,
+            roots: RootSet {
+                level: root.level,
+                min: root.pos,
+                max: root.pos,
+            },
+            cache_salt: None,
+            cube: None,
+        };
+        stream.add_grid(desc, &snapshot).unwrap();
+        let view = ViewDesc {
+            id: ViewId(0),
+            kind: ViewKind::Primary,
+            fov_y: std::f64::consts::FRAC_PI_3,
+            aspect: 16.0 / 9.0,
+            viewport_px: [1920, 1080],
+            lod_bias: 1.0,
+            priority_weight: 1.0,
+        };
+        let focal = crate::view::focal_px(view.fov_y, 1080, stream.config().reference_height_px);
+        let split_distance = 2.0 * focal / stream.config().tau_px;
+        let mut step = |s: &mut Streamer<RecordingBackend>, error: f64| {
+            let frame = s.core.frame + 1;
+            let camera = GridView {
+                view: view.id,
+                eye: DVec3::new(32.0, 32.0, 1024.0 + split_distance / error),
+                view_to_grid: DQuat::IDENTITY,
+                velocity: DVec3::ZERO,
+                up: DVec3::Z,
+                draw: true,
+            };
+            let input = StreamFrame {
+                frame,
+                clock_ms: (frame * 1000 / 60) as u32,
+                taa_cut: false,
+                views: &[view],
+                grids: &[GridFrame {
+                    grid,
+                    snapshot: &snapshot,
+                    receipts: &[],
+                    views: &[camera],
+                }],
+            };
+            s.update(&input, &mut sink);
+            s.validate().unwrap();
+        };
+
+        // Bootstrap outside the root's split distance, then enter it without a camera cut.
+        for _ in 0..32 {
+            step(&mut stream, 0.45);
+            if stream.is_settled() {
+                break;
+            }
+        }
+        assert!(stream.is_settled());
+        for _ in 0..32 {
+            step(&mut stream, 0.69);
+            if !stream.fading_families().is_empty() {
+                break;
+            }
+        }
+        // The ramp start marks its members due. Consume that visit below the threshold.
+        step(&mut stream, 0.69);
+        let n = stream.core.find(0, child).unwrap();
+        assert!(matches!(stream.core.role(n, NONE), Role::Child(_)));
+        assert!((stream.core.eval_node(n, None).0.e - 0.69).abs() < 1e-9);
+        assert!(!stream.core.prefetches.contains_key(&(0, child)));
+
+        // §7.7 requires prefetch during the ramp, well before §7.5 needs a split.
+        step(&mut stream, 0.71);
+        let crossing = stream.core.frame;
+        assert!(matches!(stream.core.role(n, NONE), Role::Child(_)));
+        assert!((stream.core.eval_node(n, None).0.e - 0.71).abs() < 1e-9);
+        let request = stream.core.prefetches.get(&(0, child)).expect("prefetch");
+        assert_eq!(request.frame, crossing);
+
+        // Inline delivers at the next poll. The prefetched mesh belongs in the cache only.
+        step(&mut stream, 0.71);
+        assert_eq!(stream.core.prefetches[&(0, child)].frame, crossing);
+        let key = backend
+            .prepared()
+            .into_iter()
+            .find(|key| key.parent() == Some(child))
+            .expect("a prefetched surface mesh");
+        assert!(stream.core.find(0, key).is_none());
+        let cached = stream
+            .producer
+            .cached(ChunkKey::new(grid, key), snapshot.revision(key));
+        assert!(cached.is_some());
+        stream.shutdown(&mut sink);
+        jobs.shutdown();
     }
 }

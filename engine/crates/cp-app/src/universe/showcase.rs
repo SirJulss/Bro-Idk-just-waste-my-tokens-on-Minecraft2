@@ -1,4 +1,6 @@
-//! The 32 fixed stills and motion pairs of UNIVERSUM §8.5.
+//! The showcase of UNIVERSUM §8.5: the 32 fixed stills and motion pairs, then the owner set of
+//! the beauty review ([`owner`]).
+mod owner;
 use super::{camera::look, route::camera, *};
 use cp_core::{math::DVec3, time::Tick};
 use cp_universe::{PARSEC, RefFrame, SimTime};
@@ -6,6 +8,9 @@ pub struct ShowcaseShot {
     pub index: usize,
     pub name: &'static str,
 }
+/// The fixed showcase: shots `0..FIXED_SHOTS` of [`SHOWCASE`] (the stills and motion pairs of
+/// §8.5). Only the owner set after them may grow.
+pub const FIXED_SHOTS: usize = 32;
 pub const SHOWCASE: &[ShowcaseShot] = &[
     ShowcaseShot {
         index: 0,
@@ -135,9 +140,147 @@ pub const SHOWCASE: &[ShowcaseShot] = &[
         index: 31,
         name: "transfer-d1",
     },
+    // The owner set (owner, 2026-12-07).
+    ShowcaseShot {
+        index: 32,
+        name: "kiesel-flyover-heimatrise",
+    },
+    ShowcaseShot {
+        index: 33,
+        name: "sun-cube",
+    },
+    ShowcaseShot {
+        index: 34,
+        name: "portrait-heimat",
+    },
+    ShowcaseShot {
+        index: 35,
+        name: "portrait-kiesel",
+    },
+    ShowcaseShot {
+        index: 36,
+        name: "portrait-cinder",
+    },
+    ShowcaseShot {
+        index: 37,
+        name: "portrait-ignis",
+    },
+    ShowcaseShot {
+        index: 38,
+        name: "portrait-thalassa",
+    },
+    ShowcaseShot {
+        index: 39,
+        name: "portrait-glacia",
+    },
+    ShowcaseShot {
+        index: 40,
+        name: "portrait-zephyr",
+    },
+    ShowcaseShot {
+        index: 41,
+        name: "portrait-relikt",
+    },
+    ShowcaseShot {
+        index: 42,
+        name: "ground-cinder",
+    },
+    ShowcaseShot {
+        index: 43,
+        name: "ground-ignis",
+    },
+    ShowcaseShot {
+        index: 44,
+        name: "ground-thalassa",
+    },
+    ShowcaseShot {
+        index: 45,
+        name: "ground-glacia",
+    },
+    ShowcaseShot {
+        index: 46,
+        name: "ground-zephyr",
+    },
+    ShowcaseShot {
+        index: 47,
+        name: "ground-relikt",
+    },
+    ShowcaseShot {
+        index: 48,
+        name: "heimat-edge-ridge",
+    },
 ];
+/// The exposure that showcase camera `index` fixes instead of the automatic one, if any (only
+/// the owner set's sun).
+pub fn fixed_exposure(index: usize) -> Option<f64> {
+    owner::fixed_exposure(index)
+}
+/// The colour of the solar filter of showcase camera `index`, if it looks through one (only the
+/// owner set's sun, with [`fixed_exposure`]).
+pub fn solar_filter(index: usize) -> Option<[f32; 3]> {
+    owner::solar_filter(index)
+}
+/// How long (s) shot 7 searches for its lunar eclipse from the epoch on.
+const LUNAR_SEARCH_S: u64 = 30 * 86_400;
+/// Shot 7 (R1, lead, 2026-12-07): the middle of a total lunar eclipse, halfway between the
+/// five-second samples at which Kiesel's centre enters and leaves Heimat's umbra, where all of
+/// Kiesel lies in the umbra, Kiesel stands at least 10° above the horizon of the eye at `ground`
+/// on `home` and the sun at least 20° below it, so the sky is a night sky; the first such eclipse
+/// from the epoch on. Before, the shot took the umbra's entry with the sun anywhere.
+pub(super) fn mid_totality(
+    sys: &cp_universe::SystemDef,
+    home: cp_core::ids::BodyId,
+    moon: cp_core::ids::BodyId,
+    ground: DVec3,
+) -> Option<SimTime> {
+    let local_up = sys.gravity(home).up(ground);
+    let r = sys.body(moon).reference_radius();
+    let in_umbra = |sec: u64| {
+        let f = sys.frames_at(SimTime::at(Tick(sec * 60)));
+        sys.sun_visibility(&f, f[moon.index()].position, Some(moon)) == 0.0
+    };
+    let mut entry = None;
+    for sec in (0..LUNAR_SEARCH_S).step_by(5) {
+        match (entry, in_umbra(sec)) {
+            (None, true) => entry = Some(sec),
+            (Some(first), false) => {
+                entry = None;
+                // The midpoint of the first and the last sample in the umbra, in ticks.
+                let time = SimTime::at(Tick((first + sec - 5) * 30));
+                let f = sys.frames_at(time);
+                let (h, m) = (f[home.index()], f[moon.index()]);
+                let eye = h.point_to_parent(ground);
+                let up = h.direction_to_parent(local_up);
+                let elevation = |p: DVec3| up.dot((p - eye).normalize()).asin().to_degrees();
+                let dark = (0u32..8).all(|corner| {
+                    let c = |bit: u32| if corner & (1 << bit) == 0 { -r } else { r };
+                    let p = m.point_to_parent(DVec3::new(c(0), c(1), c(2)));
+                    sys.sun_visibility(&f, p, Some(moon)) == 0.0
+                });
+                if dark
+                    && elevation(m.position) >= 10.0
+                    && elevation(f[sys.root().index()].position) <= -20.0
+                {
+                    return Some(time);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
 pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
     SHOWCASE.get(i)?;
+    if i >= FIXED_SHOTS {
+        let r = scene.route(RouteName::Kiesel).ok()?;
+        return owner::resolve(
+            scene.system(),
+            r.home,
+            r.ground,
+            &|id, face, a, b| scene.surface_eye(id, face, a, b),
+            i,
+        );
+    }
     let (route, t) = match i {
         3 | 24 | 25 => (RouteName::Night, if i == 25 { 1.0 / 30.0 } else { 0.0 }),
         5 | 6 => (RouteName::Eclipse, if i == 5 { 26.0 } else { 0.0 }),
@@ -172,9 +315,12 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
     let sys = scene.system();
     let local = RefFrame::Body(r.home);
     let up = sys.gravity(r.home).up(r.ground);
-    if matches!(i, 1 | 2 | 4 | 7 | 8) {
+    if i == 7 {
+        s.time = mid_totality(sys, r.home, r.moon, r.ground)?;
+    }
+    if matches!(i, 1 | 2 | 4 | 8) {
         let mut best = f64::INFINITY;
-        for sec in (0..172800u64).step_by(if i == 7 { 5 } else { 60 }) {
+        for sec in (0..172800u64).step_by(60) {
             let time = SimTime::at(Tick(sec * 60));
             let f = sys.frames_at(time);
             let h = f[r.home.index()];
@@ -189,7 +335,6 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
                 1 => (elev - 3.0).abs() + 30.0 * (1.0 - phase) + (moon_e - 10.0).abs() * 0.3,
                 2 => (elev + 20.0).abs() + 30.0 * (1.0 - phase) + (moon_e - 50.0).abs() * 0.2,
                 4 => (elev + 4.0).abs() + 40.0 * (phase - 0.1).abs() + (-moon_e).max(0.0),
-                7 => sys.sun_visibility(&f, m.position, Some(r.moon)) * 100.0 + (-moon_e).max(0.0),
                 8 => {
                     (elev + 4.0).abs()
                         + (10.0
@@ -383,4 +528,44 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
         _ => (),
     }
     Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R1: shot 7's search lands in the middle of a total lunar eclipse in a night sky.
+    #[test]
+    fn shot_7_takes_the_middle_of_a_total_lunar_eclipse_at_night() {
+        use crate::scene::cube::{HEIMAT, load_body};
+        let systems =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let (sys, home) = load_body(&systems, HEIMAT).unwrap();
+        let moon = sys.find("cubeplanet:kiesel").unwrap();
+        let ground = DVec3::Z * (sys.body(home).reference_radius() + 1.7);
+        let time = mid_totality(&sys, home, moon, ground).expect("a total lunar eclipse");
+        let in_umbra = |tick: u64| {
+            let f = sys.frames_at(SimTime::at(Tick(tick)));
+            sys.sun_visibility(&f, f[moon.index()].position, Some(moon)) == 0.0
+        };
+        // Symmetric: the umbra holds Kiesel's centre as long before the middle as after it.
+        let (mut before, mut after) = (0, 0);
+        while in_umbra(time.tick.0 - (before + 1) * 300) {
+            before += 1;
+        }
+        while in_umbra(time.tick.0 + (after + 1) * 300) {
+            after += 1;
+        }
+        assert!(
+            before.abs_diff(after) <= 1 && before > 0,
+            "{before} {after}"
+        );
+        let f = sys.frames_at(time);
+        let h = f[home.index()];
+        let eye = h.point_to_parent(ground);
+        let up = h.direction_to_parent(sys.gravity(home).up(ground));
+        let elevation = |p: DVec3| up.dot((p - eye).normalize()).asin().to_degrees();
+        assert!(elevation(f[moon.index()].position) >= 10.0);
+        assert!(elevation(f[sys.root().index()].position) <= -20.0);
+    }
 }

@@ -141,3 +141,25 @@ impl BaseSource for Parameterized {
         self.source.shape()
     }
 }
+
+/// The render snapshot and the CPU forecast must see the same meshes.
+pub(super) fn render(
+    sys: &SystemDef,
+    id: BodyId,
+    engine: &Engine,
+) -> Result<(CubeSource, Arc<dyn BaseSource>), Failure> {
+    let (src, base) = build(sys, id, engine)?;
+    let CubeSource::Hills(hills) = &src else {
+        return Ok((src, base));
+    };
+    let source = Arc::new(hills.render_cover());
+    let mut identity = source.identity().clone();
+    let params = &sys.details(id).generator_params;
+    if !params.0.is_empty() {
+        identity.macro_hash = hash_combine(identity.macro_hash, params.hash());
+    }
+    Ok((src, Arc::new(Parameterized { identity, source })))
+}
+
+#[cfg(test)]
+mod coverage_tests;

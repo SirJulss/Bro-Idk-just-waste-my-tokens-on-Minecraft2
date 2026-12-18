@@ -21,7 +21,7 @@ fn u24_multi_body_forecast() {
         let Some(cube) = s.body(id).cube() else {
             continue;
         };
-        let (src, base) = generators::build(&s, id, &engine).unwrap();
+        let (src, base) = generators::render(&s, id, &engine).unwrap();
         let l = cube.root_level();
         let desc = GridDesc {
             grid: GridId::Body(id),

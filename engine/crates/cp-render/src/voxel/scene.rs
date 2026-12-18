@@ -964,6 +964,18 @@ impl VoxelScene {
         &self.objects_cpu
     }
 
+    /// Every grid's universe light slot, voxel bounds and pose. A grid's chunks lie inside
+    /// its bounds, so a body's relief lies inside the bounds of its grid (UNIVERSUM §6.6).
+    pub(crate) fn light_grids(&self) -> impl Iterator<Item = (usize, IAabb, GridPose)> + '_ {
+        self.state.object_slots().iter().flatten().map(|entry| {
+            (
+                (entry.flags & 15) as usize,
+                entry.desc.bounds,
+                entry.desc.pose,
+            )
+        })
+    }
+
     pub(crate) fn pool_buffer(&self) -> &wgpu::Buffer {
         &self.pool
     }

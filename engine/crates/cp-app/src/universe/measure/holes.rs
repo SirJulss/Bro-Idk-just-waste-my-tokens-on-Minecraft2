@@ -7,7 +7,7 @@ use super::{SIZE, Session, failure, lighting::displayed};
 use crate::{
     Failure,
     json::Json,
-    metrics::{CrackUnion, enclosed_background_mask, overdrawn_mask},
+    metrics::{CrackUnion, enclosed_background_mask, is_back_face, overdrawn_mask},
     probe::holes::check_thresholds,
     universe::{RouteSample, UniverseCamera, UniverseFrameReport, Worlds},
 };
@@ -26,8 +26,52 @@ use cp_universe::RefFrame;
 use cp_voxel::VoxelSnapshot;
 use std::collections::BTreeMap;
 
-/// Crack samples kept per inspected frame for the report.
+/// Separate caps for reported cracks and logged back faces per inspected frame.
 const SAMPLES_PER_FRAME: usize = 6;
+
+/// One observation from the Holes colour and depth readbacks of the same render.
+struct BackFace {
+    index: usize,
+    threshold: u8,
+    jitter: [f32; 2],
+    frame: u64,
+    depth: f32,
+}
+
+impl BackFace {
+    fn distance(&self, ray: DVec3) -> Option<f64> {
+        // Undo the reversed-Z multiplier HOLES_BACK_BIAS in gbuffer.wgsl.
+        let near = f64::from(cp_core::math::Z_NEAR) * (1.0 - 1e-4);
+        let d = f64::from(self.depth) * -ray.z;
+        (d.is_finite() && d > 0.0).then(|| near / d)
+    }
+}
+
+/// Keep the first observation per pixel, in threshold order, independently of CrackUnion.
+fn sample_back_faces(
+    samples: &mut Vec<BackFace>,
+    rgba: &[u8],
+    depth: &[f32],
+    threshold: u8,
+    jitter: [f32; 2],
+    frame: u64,
+) {
+    let (pixels, _) = rgba.as_chunks::<4>();
+    for (index, (&pixel, &depth)) in pixels.iter().zip(depth).enumerate() {
+        if samples.len() == SAMPLES_PER_FRAME {
+            break;
+        }
+        if is_back_face(pixel) && !samples.iter().any(|s| s.index == index) {
+            samples.push(BackFace {
+                index,
+                threshold,
+                jitter,
+                frame,
+                depth,
+            });
+        }
+    }
+}
 
 /// The enclosed background pixels of one frame over all thresholds, classified.
 #[derive(Default)]
@@ -43,6 +87,8 @@ pub(super) struct Inspection {
     pub apertures: usize,
     /// The first cracks of this frame: pixel, body, distance and the drawn chunk there.
     pub samples: Vec<Json>,
+    /// Log only. The report keeps the full union count and its existing schema.
+    pub back_faces: Vec<String>,
 }
 
 /// Entry and exit distance of a ray through a box, if it passes through it ahead of the origin.
@@ -244,6 +290,50 @@ impl<'a> Rays<'a> {
         DVec3::new((x - cx) / self.focal, (cy - y) / self.focal, -1.0).normalize()
     }
 
+    /// Depth gives a point, not the identity of the quad. At a shared boundary report
+    /// every nearby resident chunk that kept this threshold, including both sides.
+    fn describe_back_face(&self, s: &Session, sample: &BackFace) -> String {
+        let x = sample.index % SIZE.0 as usize;
+        let y = sample.index / SIZE.0 as usize;
+        let pixel = format!(
+            "pixel=({x},{y}) threshold={} render_frame={} jitter={:?} depth={:?}",
+            sample.threshold, sample.frame, sample.jitter, sample.depth
+        );
+        let ray = self.ray(sample.index, sample.jitter);
+        let Some(distance) = sample.distance(ray) else {
+            return format!("{pixel} distance_m=unknown");
+        };
+        let mut candidates = Vec::new();
+        let clock = s.scene.clock_ms();
+        // Allow for sub-metre projection rounding and face edges on chunk boundaries.
+        let tolerance = DVec3::splat(0.05 + distance * 1e-6);
+        for &(i, origin, orientation) in &self.bodies {
+            let w = &self.terrain.worlds[i];
+            let point = origin + (orientation * ray).normalize() * distance;
+            for chunk in s.scene.streamer().drawn(GridId::Body(w.id)) {
+                if !chunk.resident || !chunk.display.fade.keeps(sample.threshold, clock) {
+                    continue;
+                }
+                let lo = chunk.key.origin_voxel().as_dvec3();
+                let hi = lo + DVec3::splat(f64::from(chunk.key.chunk_extent()));
+                if point.cmpge(lo - tolerance).all() && point.cmple(hi + tolerance).all() {
+                    candidates.push(format!(
+                        "body={} approx_lattice_m={:.4?} chunk=L{}{:?} walls={:#04x}",
+                        s.scene.system().body(w.id).key.as_str(),
+                        point.to_array(),
+                        chunk.key.level,
+                        chunk.key.pos.to_array(),
+                        chunk.display.walls.0
+                    ));
+                }
+            }
+        }
+        format!(
+            "{pixel} approx_distance_m={distance:.4} candidates=[{}]",
+            candidates.join(", ")
+        )
+    }
+
     /// The distance (m) at which the ray meets an occupied cell of a chunk the live cut of
     /// body `body` shows, in that chunk's own voxel data: the geometry its mesh stands for.
     /// `threshold` is the uniform dither threshold of the image: a fading family shows there
@@ -328,6 +418,7 @@ pub(super) fn inspect(
     };
     let fading = report.stream.open_families + report.stream.preparing_families > 0;
     let mut union = CrackUnion::default();
+    let mut back_faces = Vec::new();
     let rays = Rays::new(s, terrain, pose.time, camera);
     // Per enclosed pixel: the first occupied voxel found behind it in any image.
     let mut classified: BTreeMap<usize, Option<(usize, f64, IVec3)>> = BTreeMap::new();
@@ -365,7 +456,17 @@ pub(super) fn inspect(
                 images.insert(index, (jitter, threshold));
             }
         }
-        union.add_classified(Some(&image.pixels), &enclosed, &cutout);
+        let (magenta, _, _) = union.add_classified(Some(&image.pixels), &enclosed, &cutout);
+        if magenta > 0 && back_faces.len() < SAMPLES_PER_FRAME {
+            sample_back_faces(
+                &mut back_faces,
+                &image.pixels,
+                &d.depth,
+                threshold,
+                jitter,
+                frame,
+            );
+        }
     }
     s.renderer.set_uniform_dither(None);
     // Restore the last rendered view as well as the selector: a diagnostic view switch
@@ -425,6 +526,10 @@ pub(super) fn inspect(
         in_shown_data,
         apertures,
         samples,
+        back_faces: back_faces
+            .iter()
+            .map(|sample| rays.describe_back_face(s, sample))
+            .collect(),
     })
 }
 
@@ -433,6 +538,30 @@ mod tests {
     use super::*;
     use cp_core::face::Face;
     use cp_voxel::{VoxelWorld, WorldConfig};
+
+    #[test]
+    fn magenta_diagnostics_keep_the_first_matching_threshold_per_pixel() {
+        let front = [240, 0, 255, 255];
+        let back = [255, 0, 255, 255];
+        let mut samples = Vec::new();
+        let first = [front, back].concat();
+        let depth = cp_core::math::Z_NEAR * (1.0 - 1e-4) / 100.0;
+        sample_back_faces(&mut samples, &first, &[0.0, depth], 3, [0.25, -0.5], 71);
+        let next = [back; SAMPLES_PER_FRAME + 2].concat();
+        let depths = [0.0; SAMPLES_PER_FRAME + 2];
+        sample_back_faces(&mut samples, &next, &depths, 4, [0.0; 2], 72);
+        assert_eq!(samples.len(), SAMPLES_PER_FRAME);
+        assert_eq!(samples[0].index, 1);
+        assert_eq!(samples[0].threshold, 3);
+        assert_eq!(samples[0].frame, 71);
+        assert_eq!(samples[0].jitter, [0.25, -0.5]);
+        let ray = DVec3::new(0.6, 0.0, -0.8);
+        assert!((samples[0].distance(ray).unwrap() - 125.0).abs() < 1e-4);
+        assert_eq!(samples[1].index, 0);
+        assert_eq!(samples[1].threshold, 4);
+        assert_eq!(samples[1].distance(ray), None);
+        assert_eq!(samples[2].index, 2);
+    }
 
     #[test]
     fn slab_gives_the_stretch_of_a_ray_inside_a_box() {

@@ -65,6 +65,7 @@ mod calibration;
 mod camera;
 mod cull;
 mod depth;
+mod far_body;
 mod ground;
 mod hiz;
 mod layout;
@@ -85,6 +86,7 @@ pub use camera::{
     cloud_anchor,
 };
 pub use depth::DepthImage;
+pub use far_body::FarTerrainReach;
 pub use ground::{FaceGroundMaps, GroundMap};
 pub use hiz::{HIZ_FORMAT, hiz_base_size, hiz_cover, hiz_level_sizes, hiz_reference};
 pub use layout::{

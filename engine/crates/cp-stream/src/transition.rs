@@ -361,9 +361,8 @@ impl<M: Clone + Send + 'static> Core<M> {
             for i in 0..8 {
                 self.init_quick(first + i);
             }
-            let odo = self.walk.odo;
             for i in 0..8 {
-                self.tree.make_due(first + i, odo);
+                self.make_due(first + i);
             }
         }
         if let Some(children) = self.tree.children(p) {
@@ -467,8 +466,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                 family.revisions = revisions;
             }
         }
-        let odo = self.walk.odo;
-        self.tree.make_due(p, odo);
+        self.make_due(p);
         f
     }
 
@@ -488,8 +486,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             self.drop_content(p);
             self.init_quick(p);
         }
-        let odo = self.walk.odo;
-        self.tree.make_due(p, odo);
+        self.make_due(p);
         f
     }
 
@@ -735,10 +732,9 @@ impl<M: Clone + Send + 'static> Core<M> {
             }
         }
         self.mark_family(f);
-        let odo = self.walk.odo;
         for m in self.members(f) {
             if m != NONE {
-                self.tree.make_due(m, odo);
+                self.make_due(m);
                 self.tree.node_mut(m).last_used = self.frame;
             }
         }
@@ -825,9 +821,8 @@ impl<M: Clone + Send + 'static> Core<M> {
                 self.mark_dirty(m);
             }
         }
-        let odo = self.walk.odo;
         let p = self.members(f)[0];
-        self.tree.make_due(p, odo);
+        self.make_due(p);
     }
 
     /// Ends the ramp of `f` (its level reached 16 or 0): the survivors become Full, the others
@@ -885,10 +880,9 @@ impl<M: Clone + Send + 'static> Core<M> {
             node.in_cut = true;
         }
         self.close_family(f);
-        let odo = self.walk.odo;
         for &m in &members {
             if m != NONE {
-                self.tree.make_due(m, odo);
+                self.make_due(m);
             }
         }
     }
@@ -919,8 +913,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             }
         }
         self.close_family(f);
-        let odo = self.walk.odo;
-        self.tree.make_due(members[0], odo);
+        self.make_due(members[0]);
         self.stats.cancelled += 1;
     }
 
@@ -947,8 +940,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             }
         }
         self.mark_around(p);
-        let odo = self.walk.odo;
-        self.tree.make_due(p, odo);
+        self.make_due(p);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1198,15 +1190,14 @@ impl<M: Clone + Send + 'static> Core<M> {
         for (n, display) in displayed {
             self.tree.node_mut(n).shown = display;
         }
-        let odo = self.walk.odo;
         for &n in &members {
             let node = self.tree.node_mut(n);
             node.group = 0;
             node.pending_class = None;
-            self.tree.make_due(n, odo);
+            self.make_due(n);
         }
         for &n in &helpers {
-            self.tree.make_due(n, odo);
+            self.make_due(n);
         }
         // Failed builds are void now; they are rebuilt after their back-off (§5.4).
         for n in failed {

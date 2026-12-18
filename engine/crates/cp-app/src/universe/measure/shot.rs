@@ -49,6 +49,12 @@ pub fn run(source: &ShotSource, path: &Path) -> Result<(), Failure> {
                     sample,
                 )?;
             } else {
+                if let Some(exposure) = crate::universe::showcase::fixed_exposure(index) {
+                    match crate::universe::showcase::solar_filter(index) {
+                        Some(tint) => session.scene.set_solar_filter(exposure, tint),
+                        None => session.scene.set_fixed_exposure(exposure),
+                    }
+                }
                 session.settle(&sample)?;
                 session.warm(&sample, 32)?;
             }

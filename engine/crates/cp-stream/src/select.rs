@@ -11,7 +11,7 @@ use cp_voxel::NodeClass;
 use crate::metric::{self, Eval, MetricCtx, NodeInput};
 use crate::octree::{Content, NONE, Odometer};
 use crate::seam::{BuildKind, BuildRequest, Produce};
-use crate::sink::{FADE_LEVELS, FadeRamp, SinkCapacity};
+use crate::sink::{FADE_LEVELS, FadeRamp, SinkCapacity, WallBits};
 use crate::stats::LimitCause;
 use crate::streamer::Core;
 use crate::transition::FamilyKind;
@@ -96,8 +96,6 @@ pub(crate) fn frustum_start_limit(max_in_frustum: u32) -> u32 {
 /// State of the incremental walk (§7.5).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Walk {
-    /// The odometers: Ω and the bias drift.
-    pub odo: Odometer,
     /// Where an interrupted walk resumes: grid slot and the next node's key.
     pub cursor: Option<(u16, LodKey)>,
     /// True when the last walk step reached the end of a lap during which no full walk was
@@ -175,6 +173,17 @@ struct Candidate {
 }
 
 impl<M: Clone + Send + 'static> Core<M> {
+    /// Ancestors use the same coordinate system as their descendant. Always
+    /// take the clock from the target node, including group and helper updates.
+    pub(crate) fn make_due(&mut self, n: u32) {
+        let odo = self.grid_clock(n);
+        self.tree.make_due(n, odo);
+    }
+
+    fn grid_clock(&self, n: u32) -> Odometer {
+        self.grids[usize::from(self.tree.node(n).grid)].odo
+    }
+
     // ---------------------------------------------------------------------------------------
     // Metric context
     // ---------------------------------------------------------------------------------------
@@ -243,6 +252,9 @@ impl<M: Clone + Send + 'static> Core<M> {
             eval.slack = never_slack;
             eval.occluded = 0;
             eval.band = false;
+        } else {
+            // The eye may leave a buried node's margin before it reaches a LOD threshold.
+            eval.slack = det::min(eval.slack, never_slack);
         }
         (eval, never)
     }
@@ -268,7 +280,7 @@ impl<M: Clone + Send + 'static> Core<M> {
             node.shell_block = blocker;
         }
         let (eval, never) = self.eval_node_with(n, None, Some(shell));
-        let odo = self.walk.odo;
+        let odo = self.grid_clock(n);
         let clock = self.clock_ms;
         let drawn_leaf = self.is_drawn_leaf(n);
         // The refine latency (gate A4) runs while the leaf can be seen too coarse.
@@ -379,7 +391,11 @@ impl<M: Clone + Send + 'static> Core<M> {
         for view in &grid.views {
             let d = metric::distance_to_box(view.eye, &widened);
             if d <= 0.0 {
-                return (false, f64::INFINITY);
+                // This eye keeps the node eligible until it can cross a face of
+                // the widened box. Recheck at that distance, also on the way out.
+                let to_min = (view.eye - widened.min).min_element();
+                let to_max = (widened.max - view.eye).min_element();
+                return (false, det::min(to_min, to_max));
             }
             slack = det::min(slack, d);
         }
@@ -450,10 +466,9 @@ impl<M: Clone + Send + 'static> Core<M> {
 
     /// Marks every node due (a full walk). A walk under way keeps its cursor.
     pub(crate) fn mark_all_due(&mut self) {
-        let odo = self.walk.odo;
         for (node, subtree_next) in self.tree.nodes.iter_mut().zip(&mut self.tree.subtree_next) {
             if node.alive {
-                let at = odo.at(node.key.level);
+                let at = self.grids[usize::from(node.grid)].odo.at(node.key.level);
                 node.next_check = at;
                 *subtree_next = at;
             }
@@ -536,7 +551,7 @@ impl<M: Clone + Send + 'static> Core<M> {
     fn dfs(&mut self, root: u32, resume: Option<LodKey>, budget: &mut u32) -> Result<(), LodKey> {
         /// Stack state "not evaluated yet".
         const START: u8 = u8::MAX;
-        let odo = self.walk.odo;
+        let odo = self.grid_clock(root);
         let mut stack = core::mem::take(&mut self.walk_stack);
         stack.clear();
         match resume {
@@ -755,7 +770,10 @@ impl<M: Clone + Send + 'static> Core<M> {
                 if self.in_primary_frustum(g, node.key) {
                     pending_frustum += 1.0;
                 }
-                if !node.never_split && node.e > 1.0 {
+                // An undrawn walls-only child can still belong to its parent's
+                // ramp. Its own family slot is empty in that case. Count its
+                // budget, but never replace it inside the active family (I9).
+                if !node.never_split && node.e > 1.0 && self.role(n, NONE) == Role::Leaf {
                     let (p, _, _) = metric::priority(&self.ctx(g), node.key, node.skyline);
                     candidates.push((p, n));
                 }
@@ -783,11 +801,31 @@ impl<M: Clone + Send + 'static> Core<M> {
                 self.limited(LimitCause::Bootstrap);
                 continue;
             }
+            if self.bootstrap_needs_ramp_wall(n) {
+                continue;
+            }
             projected = next;
             projected_frustum = next_frustum;
             // The children are due; the walk reaches them next frame.
             self.bootstrap_split(n);
         }
+    }
+
+    /// An instant split bypasses the normal family's readiness check. Its children can
+    /// uncover a wall of an already fading neighbour (I9, I10). Until that mesh is
+    /// resident or the fade ends, leave this leaf to ordinary admission and check_ready.
+    fn bootstrap_needs_ramp_wall(&self, n: u32) -> bool {
+        let child_level = self.tree.node(n).key.level - 1;
+        Face::ALL.into_iter().any(|face| {
+            self.across(n, face, NONE, &mut |m, role| {
+                let peer = self.tree.node(m);
+                matches!(role, Role::Parent(_) | Role::Child(_))
+                    && peer.key.level != child_level
+                    && peer.is_dormant()
+                    && (!peer.resident || peer.removing)
+                    && WallBits(peer.wall_faces()).contains(face.opposite())
+            })
+        })
     }
 
     /// True when the box of `key` meets the Primary frustum of grid slot `g` at the eye or at
@@ -1232,12 +1270,11 @@ impl<M: Clone + Send + 'static> Core<M> {
             self.walk.full = true;
         }
         if (now < 1) != (before < 1) {
-            let odo = self.walk.odo;
             for g in 0..self.grids.len() {
                 for i in 0..self.grids[g].skyline.len() {
                     let n = self.grids[g].skyline[i];
                     if self.tree.node(n).alive {
-                        self.tree.make_due(n, odo);
+                        self.make_due(n);
                     }
                 }
             }
@@ -1365,17 +1402,21 @@ impl<M: Clone + Send + 'static> Core<M> {
                     };
                     for c in children {
                         let child = self.tree.node(c);
-                        if child.e <= PREFETCH_E || child.never_split || child.key.level == 0 {
+                        if child.key.level == 0 || child.children != NONE || child.never_split {
                             continue;
                         }
-                        if child.children != NONE {
+                        // The incremental walk can sleep through the prefetch threshold
+                        // (0.7) on its way to a split (1.0). Only children of an active
+                        // split ramp need the current look-ahead error here.
+                        let (now, _) = self.eval_node(c, None);
+                        if now.e <= PREFETCH_E {
                             continue;
                         }
                         let keys = child.key.children();
                         let snapshot = &self.grids[g].snapshot;
                         let revisions = core::array::from_fn(|i| snapshot.revision(keys[i]));
                         let (_, key) =
-                            self.band_key(g, child.key, child.e, child.e_eye, child.skyline, true);
+                            self.band_key(g, child.key, now.e, now.e_eye, child.skyline, true);
                         // The frame this prefetch (its identity and revisions) was first
                         // published, not its parent family's: Deterministic mode applies results
                         // exactly `latency_frames` after it (§7.12).

@@ -18,7 +18,7 @@ pub(crate) const NONE: u32 = u32::MAX;
 
 /// The odometers of the incremental walk (STREAMING.md §7.5).
 ///
-/// `travel` is Ω: per frame the largest eye or look-ahead movement of any view, summed, m.
+/// `travel` is Ω: per frame the largest eye or look-ahead movement of any view of this grid, summed, m.
 /// `drift` sums per frame the largest movement of a split or merge threshold distance that bias
 /// changes cause, per metre of cell size (dimensionless): a threshold of level L moves by at most
 /// `2^L · Δdrift` m. A node of level L is due once [`Odometer::at`]`(L)` reaches its

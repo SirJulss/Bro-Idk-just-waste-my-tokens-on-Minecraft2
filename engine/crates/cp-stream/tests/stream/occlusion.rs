@@ -87,6 +87,53 @@ fn occlusion_is_off_with_the_eye_inside_the_occluder() {
 }
 
 #[test]
+fn buried_node_wakes_when_the_eye_leaves_its_widened_box() {
+    let spec = WorldSpec {
+        centre: IVec3::ZERO,
+        half: 1000,
+        root_level: 1,
+        declare_shape: false,
+        cube_frame: false,
+    };
+    let mut h = Harness::new(
+        test_config(StreamMode::Settle),
+        &[(GRID, spec)],
+        Setup::default(),
+    );
+    let roots = cp_stream::RootSet {
+        level: spec.root_level,
+        min: IVec3::splat(-1),
+        max: IVec3::ONE,
+    };
+    h.streamer.set_roots(GRID, roots).expect("valid roots");
+    crate::mock::lock(&h.ctl).worlds.insert(GRID, (roots, spec));
+
+    // Let all roots acquire their classes before approaching the central root. Only this
+    // root has six opaque neighbours. No declared core or L2+ occlusion can hide it.
+    h.camera(DVec3::new(32.0, 32.0, 1024.0), DVec3::NEG_Z, DVec3::ZERO);
+    h.settle(3000);
+    let root = LodKey::new(1, IVec3::ZERO);
+    // The L1 box ends at z = 64 m and its 32-cell margin at z = 128 m. Both poses
+    // are well inside the L1 split distance, so only the buried rule changes here.
+    for (z, buried) in [(127.5, false), (128.5, true), (127.5, false)] {
+        h.camera(DVec3::new(32.0, 32.0, z), DVec3::NEG_Z, DVec3::ZERO);
+        let report = h.step();
+        assert!(report.walk_complete);
+        assert_eq!(report.bias, 1.0);
+        h.streamer
+            .check_walk()
+            .unwrap_or_else(|error| panic!("eye z = {z}: {error}"));
+        h.settle(3000);
+        assert_eq!(leaves_among(&h, &[root]), usize::from(buried), "z = {z}");
+        assert_eq!(
+            leaves_among(&h, &root.children()),
+            if buried { 0 } else { 8 },
+            "z = {z}"
+        );
+    }
+}
+
+#[test]
 fn frustum_core_occlusion_requires_the_hook_and_an_exterior_eye() {
     let spec = WorldSpec::small();
     let far = far_roots(&spec);

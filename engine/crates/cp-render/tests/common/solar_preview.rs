@@ -59,6 +59,15 @@ fn u14_eclipsed_ground_sky() {
             }
         }
     }
+    // U14 reads the isolated sky in 128 pixels of a 30° view around the covered sun, ±1.78°:
+    // the corona (CORONA_WIDTH, CORONA_SHARE) shows beyond Kiesel's outline and stays below 1/255
+    // there too, without extinction (beauty round 1, action 8).
+    let half = (1.78 / (8. / 181.)) as usize;
+    let corona = (90 - half..=90 + half)
+        .flat_map(|y| (100 - half..=100 + half).map(move |x| (x, y)))
+        .map(|(x, y)| dark.channel(x, y, 0))
+        .fold(0., f64::max);
+    assert!(corona > 0. && corona <= 1. / 255., "{corona}");
 }
 
 #[test]

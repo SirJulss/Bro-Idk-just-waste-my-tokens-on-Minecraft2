@@ -17,6 +17,12 @@ use std::{
     path::Path,
     sync::OnceLock,
 };
+/// How far (pc) from the galactic centre, in the plane and perpendicular to it, the closest
+/// approach of a ray through the map's galaxy volume may lie for the ray to take the bulge's
+/// colour (it falls to 1/e there): the catalogue's bulge, of 500 pc scale, outshines the inner
+/// disc out to about 2 kpc in the plane, and everything above the thin disc out to the volume's
+/// edge at 5 kpc.
+const BULGE_TINT_EXTENT_PC: [f32; 2] = [2000.0, 6000.0];
 pub(super) struct Extras {
     pub sky: SkyRenderer,
     pub map: MapOverlay,
@@ -87,6 +93,13 @@ impl Extras {
         }
         sky.set_galaxy_volume(g, [256, 64, 256], &volume)
             .map_err(failure)?;
+        // The colour law of bake version 3: a warm bulge in a blue-white disc.
+        let rgb = |c: [f64; 3]| c.map(|v| v as f32);
+        sky.set_galaxy_tint(
+            rgb(cp_universe::galaxy::DISC_COLOR),
+            rgb(cp_universe::galaxy::BULGE_COLOR),
+            BULGE_TINT_EXTENT_PC,
+        );
         let stars = star_worker
             .join()
             .map_err(|_| Failure::new("star catalogue worker failed"))?;

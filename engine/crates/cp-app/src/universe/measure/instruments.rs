@@ -70,14 +70,39 @@ pub(super) fn resources() -> Result<Json, Failure> {
         float_target: None,
         settles: 0,
     };
-    let pose = s.scene.route(RouteName::Kiesel)?.sample(0.);
+    let route = s.scene.route(RouteName::Kiesel)?;
+    let time = route.sample(0.).time;
+    let sys = s.scene.system();
+    let body = sys.frames_at(time)[route.moon.index()].position;
+    let focal = 0.5 * f64::from(SIZE.1) / 30f64.to_radians().tan();
+    let distance = focal * 2. * sys.body(route.moon).reference_radius() / 12.;
+    let pose = super::silhouette::aimed(body + DVec3::Z * distance, body, 60., time);
     s.settle(&pose)?;
     s.warm(&pose, 2)?;
+    let frame = s.frame(pose.clone())?.render.frame;
+    s.wait()?;
+    // L32 (8): the pose fails without the far body's pass, its timestamp or either allocator
+    // report, instead of reporting a vacuous measurement.
+    if !s.renderer.far_terrain_recorded() {
+        return Err(failure(
+            "the resources frame did not record the far-body pass",
+        ));
+    }
+    let far_terrain_ms = s
+        .renderer
+        .latest_timings()
+        .filter(|t| t.frame == frame)
+        .and_then(|t| t.pass("far_terrain"))
+        .map(|p| p.gpu_ms)
+        .ok_or_else(|| failure("no GPU timestamp of the far-body pass in the resources frame"))?;
     let after = s
         .gpu
         .device
         .generate_allocator_report()
         .map(|r| r.total_allocated_bytes);
+    let (Some(before), Some(after)) = (before, after) else {
+        return Err(failure("the device gave no allocator report"));
+    };
     let pipelines = s.gpu.instance.generate_report().map(|r| {
         r.hub.render_pipelines.num_kept_from_user + r.hub.compute_pipelines.num_kept_from_user
     });
@@ -88,12 +113,12 @@ pub(super) fn resources() -> Result<Json, Failure> {
         .map(|w| w.snapshot.cache_usage().budget)
         .collect();
     Ok(Json::object()
+        .with("body_edge_px", 12.)
+        .with("far_terrain_drawn", true)
+        .with("far_terrain_gpu_ms", far_terrain_ms)
         .with("legacy_allocated_bytes", before)
         .with("universe_allocated_bytes", after)
-        .with(
-            "e4_extra_allocated_bytes",
-            before.zip(after).and_then(|(a, b)| b.checked_sub(a)),
-        )
+        .with("e4_extra_allocated_bytes", after.checked_sub(before))
         .with("live_pipelines", pipelines)
         .with("base_cache_bytes", budgets.iter().sum::<usize>())
         .with(
@@ -109,6 +134,22 @@ pub(super) fn resources() -> Result<Json, Failure> {
             budgets.into_iter().map(Json::from).collect::<Vec<_>>(),
         )
         .with("ground_maps_bytes", s.renderer.memory().ground_maps))
+}
+
+#[test]
+fn u22_resources_with_projected_body() {
+    use std::io::Write;
+    let report = resources().expect("U22 device allocation report");
+    writeln!(std::io::stdout().lock(), "{}", report.render()).unwrap();
+    assert_eq!(
+        report.get("far_terrain_drawn").and_then(Json::as_bool),
+        Some(true)
+    );
+    let bytes = report
+        .get("e4_extra_allocated_bytes")
+        .and_then(Json::as_f64)
+        .expect("allocator reports before and after");
+    assert!(bytes <= 96_000_000., "U22 E4 allocations: {bytes} B");
 }
 
 pub(super) fn transfer() -> Result<Json, Failure> {

@@ -248,6 +248,8 @@ fn finish(out: &mut dyn Write, dir: &Path, mut data: Records, reuse: bool) -> Re
             }
         }
     }
+    // U22's guarded runs: every attempt's guard log and the idle recordings (L36 (7)–(11)).
+    data.insert(evaluate::GUARDED.into(), evaluate::load_guarded(&engine()));
     let report = evaluate(&data).with("reused_existing_reports", reuse);
     let path = dir.join("acceptance.json");
     write_file(&path, super::encode::report(&report).as_bytes())?;

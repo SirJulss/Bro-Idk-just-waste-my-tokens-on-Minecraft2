@@ -3,6 +3,7 @@
 mod albedo;
 mod camera;
 mod clock;
+mod faint;
 mod flight;
 #[cfg(test)]
 mod forecast;
@@ -42,7 +43,7 @@ pub use glue::UniverseBackend;
 pub use map::{MapFocus, MapState};
 pub use options::RouteName;
 pub use route::{Route, RouteSample};
-pub use showcase::{SHOWCASE, ShowcaseShot};
+pub use showcase::{FIXED_SHOTS, SHOWCASE, ShowcaseShot};
 use std::io::Write;
 pub use telescope::{Target, TelescopeDesc};
 use worlds::Worlds;
@@ -95,7 +96,28 @@ pub struct UniverseStats {
     pub stars_drawn: u32,
     pub points_drawn: u32,
     pub cpu_us: [f64; 4],
+    /// The report statistics inside `cpu_us[1]` (views), on their own (§8.4, L37 (7)).
+    pub report: ReportCost,
     pub startup_ms: f64,
+    /// The frame recorded the post-TAA `far_terrain` pass (U22's CPU-side count, L32 (8)).
+    pub far_terrain: bool,
+}
+/// The report statistics of one frame (§8.4, L37 (7)): the cut rebuilds and the frustum and lag
+/// counts after the stream update. Their time stays inside the `views` bucket.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReportCost {
+    /// µs of the report statistics.
+    pub us: f64,
+    /// Of those, µs of the cut rebuilds.
+    pub cut_rebuild_us: f64,
+    /// Grids whose cut was rebuilt. Each rebuild lists the grid's held chunks through
+    /// `Streamer::drawn`, which walks the held chunks of every grid and sorts the grid's own.
+    pub cut_rebuilds: u32,
+    /// Chunks the rebuilt grids hold (the chunks the rebuilds list and sort).
+    pub cut_chunks: u32,
+    /// Frustum tests of the frustum and lag counts: visible chunks times the views that draw
+    /// their grid.
+    pub frustum_tests: u32,
 }
 pub struct GridStats {
     pub grid: GridId,

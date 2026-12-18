@@ -776,7 +776,7 @@ buildings until a ray-traced tier exists.
 | E7 | clouds, water, volumetrics, reflections, fluid channel | golden images coast/waterfall/storm sky/planet from orbit |
 | E8 | sim core (commands, tick, sites, messages), characters and items from `cp-physics`, riding on prescribed test platforms, edits with receipts to physics, saves incl. the physics section | walk, dig, build on all six faces; physics tests 11–13 and 25–27; B6 and B7; state hash identical across save/resume; save survives restart and crash |
 | E9 | weather + detail vegetation | snowstorm and rain scenes within budget |
-| P2 | contraptions, ground and water vehicles (before game step "first loop"): `MotionBoard`, `swept_clear`, assembly, docking, splits, passive joints, wheels, buoyancy, drag panels, build report | physics tests 14–19 and 29; B1 without routes; B2 |
+| P2 | contraptions, ground and water vehicles (before game step "first loop"): `MotionBoard`, `swept_clear`, assembly, docking, splits, passive joints, wheels, buoyancy, drag panels, build report | physics tests 14–19, 24, 29 and 30; B1 without routes; B2 |
 | P3 | trains, flight, routes (before "steam and electricity"): train consists, lifting parts, propellers, balloons, routes, weather wind and tornado field | physics tests 20–21; B1 with routes |
 | P4 | space (before "spaceflight"): rails, timer wheel, SOI changes, system scene, rockets, stations, floating movement, docking in orbit | physics tests 22–23 and 28; B5 complete; B6 descent counter = 0 |
 
@@ -816,9 +816,13 @@ criteria from 1 to 10: composition and readability, colour harmony, lighting, sk
 atmosphere and depth, scale and vastness, **variety**, naturalness, texture quality, close-up detail,
 style cohesion, temporal stability, freedom from artefacts, overall. A fixer implements the
 highest-priority actions within the milestone's scope and changes strategy when scores stagnate.
-**Owner's bar:** the loop continues until every judge averages ≥ 8.0 with no criterion below 7.0
-(round cap 10 as a safety net; the usage guard may pause it, and it resumes after the reset).
-Performance gates must still hold after every beauty fix.
+**Owner's bar:** up to E3 the loop continued until every judge averaged ≥ 8.0 with no criterion below
+7.0 (round cap 10 as a safety net); E4 follows `UNIVERSUM.md` L38 (3). **From E5 on (owner,
+2026-12-06):** at most three rounds per milestone, each with concrete, checkable visual goals fixed
+before the round on the same showcase set (cameras, times of day, settings); then the owner decides,
+and open findings move to the milestone that changes that part of the image. An average of 8.0 with
+no criterion below 7.0 stays the long-term ambition, not a gate. Performance gates must still hold
+after every beauty fix.
 
 Performance targets (measured in release builds, not promised): descent orbit → ground P99
 < 16.6 ms and no frame > 20 ms while streaming; meshing ≤ 0.2 ms and generation ≤ 3 ms per chunk on

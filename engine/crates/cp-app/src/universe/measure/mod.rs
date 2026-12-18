@@ -13,6 +13,8 @@ pub mod metrics;
 mod photometry;
 pub mod probe;
 mod report;
+#[cfg(test)]
+mod selection;
 pub mod shot;
 mod silhouette;
 mod star_detection;

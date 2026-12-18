@@ -36,6 +36,18 @@ use textures::Bake;
 const MAX_POINTS: usize = 16;
 /// Magnitude-zero irradiance in the E2 SUN_TOP = 4 lighting scale (§2.5).
 pub const MAG_ZERO_FLUX: f32 = 8.054_897e-11; // 4 * 10^(-0.4 * 26.74)
+/// The corona's e-folding width (angle from the resolved sun's outline) in units of the square
+/// root of the sun's solid angle (§6.4). Beauty round 1, action 8: wide enough to frame Kiesel in
+/// a total eclipse seen from Heimat, where Kiesel stands three times the sun's size; it was 0.1,
+/// which hid the whole corona behind Kiesel.
+pub const CORONA_WIDTH: f64 = 1.0;
+/// The corona's share of the sun's flux (§6.4), a pure exponential: sized so that U14's isolated
+/// sky at exposure 1 stays below 1/255 around the covered sun, and the corona shows in the live
+/// exposure of totality.
+pub const CORONA_SHARE: f64 = 3e-6;
+/// How far the corona reaches beyond the sun's outline, in widths (e^-5 of its peak there), so a
+/// frame with the sun in view does not pay for a wider sky pass.
+pub const CORONA_REACH: f64 = 5.0;
 
 /// Catalogue position in galaxy axes relative to home, in parsecs. RGB is home
 /// irradiance before extinction, pre-exposure and aperture gain (24 bytes).
@@ -85,6 +97,8 @@ pub struct SkyFrame {
 pub struct SkyStats {
     pub stars_drawn: u32,
     pub points_drawn: u32,
+    /// The telescope's faint stars ([`SkyRenderer::set_faint_stars`]).
+    pub faint_drawn: u32,
 }
 
 #[repr(C)]
@@ -102,6 +116,12 @@ struct Uniforms {
     glow_scale: [f32; 4],
     volume_scale: [f32; 4],
     volume_centre_steps: [f32; 4],
+    // The map volume's colours: the disc's RGB and the bulge's, each with the bulge's extent (pc)
+    // in w, in the plane and perpendicular to it.
+    volume_tint: [[f32; 4]; 2],
+    // The panorama's contrast ([`SkyRenderer::set_diffuse_contrast`]): the exponent and the
+    // reference luminance times the diffuse gain.
+    glow_contrast: [f32; 4],
     points: [SkyPoint; MAX_POINTS + 1],
 }
 
@@ -115,6 +135,28 @@ fn invalid(operation: &str, message: &str) -> RenderError {
 
 fn peak(star: &StarVertex) -> f32 {
     star.flux_rgb.into_iter().fold(0.0, det::max)
+}
+
+/// The nearest home-relative distance (pc) of `stars`, after checking that one buffer holds them
+/// and that every offset and flux is valid.
+fn checked(what: &str, gpu: &GpuContext, stars: &[StarVertex]) -> Result<f64, RenderError> {
+    if size_of_val(stars) as u64 > gpu.caps.enabled_limits.max_buffer_size
+        || stars.len() > u32::MAX as usize
+    {
+        return Err(invalid(what, "too many stars"));
+    }
+    let mut nearest = f64::INFINITY;
+    for star in stars {
+        let offset = DVec3::from_array(star.offset_pc.map(f64::from));
+        if !offset.is_finite()
+            || offset == DVec3::ZERO
+            || !star.flux_rgb.iter().all(|v| v.is_finite() && *v >= 0.0)
+        {
+            return Err(invalid(what, "invalid home-relative offset or flux"));
+        }
+        nearest = det::min(nearest, offset.length());
+    }
+    Ok(nearest)
 }
 
 impl FrameExtras for (&mut SkyRenderer, &mut crate::map::MapOverlay) {
@@ -139,12 +181,17 @@ pub struct SkyRenderer {
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     stars: wgpu::Buffer,
+    faint: wgpu::Buffer,
+    faint_count: u32,
+    faint_flux: f64,
     peaks: Vec<f32>,
     star_bins: Vec<StarBin>,
     visible_stars: Vec<Range<u32>>,
     summed_star_flux: f64,
     nearest_pc: f64,
     diffuse_gain: f32,
+    diffuse_contrast: [f32; 2],
+    galaxy_tint: [[f32; 4]; 2],
     glow: Bake,
     volume: Bake,
     frame: Option<SkyFrame>,
@@ -172,7 +219,15 @@ impl SkyRenderer {
     /// Build all pipelines and black fallback bakes before the first frame.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         let pipelines = Pipelines::new(gpu)?;
-        let (uniform, stars, sampler) = capture(gpu, "sky buffers", |device| {
+        let (uniform, stars, faint, sampler) = capture(gpu, "sky buffers", |device| {
+            let empty = |label| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: size_of::<StarVertex>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                })
+            };
             (
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("sky frame"),
@@ -180,12 +235,8 @@ impl SkyRenderer {
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("empty star catalogue"),
-                    size: size_of::<StarVertex>() as u64,
-                    usage: wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                }),
+                empty("empty star catalogue"),
+                empty("no faint stars"),
                 device.create_sampler(&wgpu::SamplerDescriptor {
                     label: Some("sky linear clamp"),
                     mag_filter: wgpu::FilterMode::Linear,
@@ -198,6 +249,9 @@ impl SkyRenderer {
             pipelines,
             uniform,
             stars,
+            faint,
+            faint_count: 0,
+            faint_flux: 0.0,
             sampler,
             peaks: Vec::new(),
             star_bins: Vec::new(),
@@ -205,6 +259,8 @@ impl SkyRenderer {
             summed_star_flux: 0.0,
             nearest_pc: f64::INFINITY,
             diffuse_gain: 1.0,
+            diffuse_contrast: [0.0; 2],
+            galaxy_tint: [[1.0; 4]; 2],
             glow: Bake::upload(gpu, [1; 3], &[[0.0; 4]])?,
             volume: Bake::upload(gpu, [1; 3], &[[0.0; 2]])?,
             frame: None,
@@ -220,26 +276,8 @@ impl SkyRenderer {
     /// Replace the static catalogue. Sort once so a magnitude-limited view submits
     /// just the bright prefix; the GPU applies parallax and extinction per star.
     pub fn set_stars(&mut self, gpu: &GpuContext, stars: &[StarVertex]) -> Result<(), RenderError> {
-        if size_of_val(stars) as u64 > gpu.caps.enabled_limits.max_buffer_size
-            || stars.len() > u32::MAX as usize
-        {
-            return Err(invalid("sky catalogue", "too many stars"));
-        }
+        let nearest = checked("sky catalogue", gpu, stars)?;
         let mut sorted = stars.to_vec();
-        let mut nearest = f64::INFINITY;
-        for star in &sorted {
-            let offset = DVec3::from_array(star.offset_pc.map(f64::from));
-            if !offset.is_finite()
-                || offset == DVec3::ZERO
-                || !star.flux_rgb.iter().all(|v| v.is_finite() && *v >= 0.0)
-            {
-                return Err(invalid(
-                    "sky catalogue",
-                    "invalid home-relative offset or flux",
-                ));
-            }
-            nearest = det::min(nearest, offset.length());
-        }
         // A quadrant of a cube face bounds each group of home directions.
         // Magnitude order within the group makes the visible prefix contiguous.
         let quadrant = |star: &StarVertex| {
@@ -283,10 +321,44 @@ impl SkyRenderer {
         Ok(())
     }
 
+    /// Replace the telescope's faint stars (`cp_universe::FaintSky`, generated for an eyepiece's
+    /// cone): drawn after the catalogue with its splats, flux law and limits, as long as the
+    /// frame is not the galaxy volume's. An empty slice removes them.
+    pub fn set_faint_stars(
+        &mut self,
+        gpu: &GpuContext,
+        stars: &[StarVertex],
+    ) -> Result<(), RenderError> {
+        checked("faint stars", gpu, stars)?;
+        if !stars.is_empty() {
+            self.faint = capture(gpu, "upload faint stars", |device| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("faint stars"),
+                    contents: bytemuck::cast_slice(stars),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            })?;
+        }
+        self.faint_count = stars.len() as u32;
+        self.faint_flux = stars.iter().map(|s| f64::from(peak(s))).sum();
+        Ok(())
+    }
+
     /// Display gain for diffuse emission on the star map. Catalogue and solar flux
     /// retain their physical scale. Ordinary viewing uses a gain of one.
     pub fn set_diffuse_gain(&mut self, gain: f32) {
         self.diffuse_gain = det::max(gain, 0.0);
+    }
+    /// Contrast of the diffuse panorama: where its Rec. 709 luminance (through the camera's
+    /// air, before the diffuse gain) lies below `reference`, its radiance falls by `(L / reference)^exponent`;
+    /// at and above `reference` it keeps its value. Exponent 0 (the default) leaves the panorama
+    /// as baked. The galaxy volume is unaffected.
+    pub fn set_diffuse_contrast(&mut self, exponent: f32, reference: f32) {
+        self.diffuse_contrast = if exponent > 0.0 && reference > 0.0 {
+            [exponent, reference]
+        } else {
+            [0.0; 2]
+        };
     }
     /// Upload x-fast octahedral linear radiance, +Y at the centre, (X,Z) in the plane.
     pub fn set_glow(
@@ -299,8 +371,8 @@ impl SkyRenderer {
         self.bindings.clear();
         Ok(())
     }
-    /// Upload x-fast emission and optical depth per pc. The volume spans the
-    /// catalogue's galactocentric box of ±(20, 2.5, 20) kpc.
+    /// Upload x-fast emission and optical depth per pc. The volume spans the galactocentric box
+    /// of ±(20, 5, 20) kpc (`cp_universe::galaxy::VOLUME_HALF_EXTENT_PC`).
     pub fn set_galaxy_volume(
         &mut self,
         gpu: &GpuContext,
@@ -310,6 +382,26 @@ impl SkyRenderer {
         self.volume = Bake::upload(gpu, size, voxels)?;
         self.bindings.clear();
         Ok(())
+    }
+    /// The colours of the galaxy volume (luminance-normalised linear RGB): the disc's, and the
+    /// bulge's, which takes over along rays whose closest approach to the galactic centre lies
+    /// within about `bulge_extent_pc` (in the plane, perpendicular to it) of the centre. White by
+    /// default.
+    pub fn set_galaxy_tint(&mut self, disc: [f32; 3], bulge: [f32; 3], bulge_extent_pc: [f32; 2]) {
+        self.galaxy_tint = [
+            [
+                disc[0],
+                disc[1],
+                disc[2],
+                det::max(bulge_extent_pc[0], 1e-3),
+            ],
+            [
+                bulge[0],
+                bulge[1],
+                bulge[2],
+                det::max(bulge_extent_pc[1], 1e-3),
+            ],
+        ];
     }
     /// Set all CPU inputs for the next prepare. At most sixteen body points.
     pub fn set_frame(&mut self, frame: &SkyFrame) {
@@ -383,6 +475,13 @@ impl FrameExtras for SkyRenderer {
         }
         u.volume_scale = self.volume.scale;
         u.volume_scale[0] *= self.diffuse_gain;
+        u.volume_tint = self.galaxy_tint;
+        u.glow_contrast = [
+            self.diffuse_contrast[0],
+            self.diffuse_contrast[1] * self.diffuse_gain,
+            0.0,
+            0.0,
+        ];
         // Catalogue v1 HOME_POSITION in sectors of 2^40 m, at the sector centre.
         // Compose the box centre relative to this eye before narrowing to f32.
         const PC_M: f64 = 149_597_870_700.0 * 648_000.0 / std::f64::consts::PI;
@@ -401,7 +500,9 @@ impl FrameExtras for SkyRenderer {
         let home_cut = (f64::from(min_flux) * ratio * ratio) as f32;
         self.visible_stars.clear();
         self.stats.stars_drawn = 0;
+        self.stats.faint_drawn = 0;
         if f.volume_weight < 1.0 {
+            self.stats.faint_drawn = self.faint_count;
             let forward = f.galaxy_to_render.conjugate() * ctx.camera.orientation * DVec3::NEG_Z;
             // Include the complete glare footprint and the maximum displacement
             // by parallax. Beyond the nearest star, keep all directional bins.
@@ -437,7 +538,14 @@ impl FrameExtras for SkyRenderer {
             let far_y = (0.5 * f64::from(ctx.size.1) + 18.) / focal;
             let longest_ray = (1. + far_x * far_x + far_y * far_y).sqrt();
             let inverse_sr = focal * focal * longest_ray * longest_ray * longest_ray;
-            let stars = self.summed_star_flux * f64::from(f.exposure) * f64::from(f.aperture_gain)
+            let faint = if self.stats.faint_drawn > 0 {
+                self.faint_flux
+            } else {
+                0.0
+            };
+            let stars = (self.summed_star_flux + faint)
+                * f64::from(f.exposure)
+                * f64::from(f.aperture_gain)
                 / (ratio * ratio);
             let points: f64 = f
                 .points
@@ -497,12 +605,18 @@ impl FrameExtras for SkyRenderer {
             if clamp && !self.clamp_splats {
                 break;
             }
-            if self.stats.stars_drawn > 0 {
+            if self.stats.stars_drawn > 0 || self.stats.faint_drawn > 0 {
                 pass.set_pipeline(stars);
+            }
+            if self.stats.stars_drawn > 0 {
                 pass.set_vertex_buffer(0, self.stars.slice(..));
                 for range in &self.visible_stars {
                     pass.draw(0..4, range.clone());
                 }
+            }
+            if self.stats.faint_drawn > 0 {
+                pass.set_vertex_buffer(0, self.faint.slice(..));
+                pass.draw(0..4, 0..self.stats.faint_drawn);
             }
             if self.stats.points_drawn > 0 || self.sun_point {
                 pass.set_pipeline(points);

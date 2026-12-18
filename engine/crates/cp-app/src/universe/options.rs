@@ -253,8 +253,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, U
                     flags
                         .remove("--camera")
                         .and_then(|s| s.to_str()?.parse().ok())
-                        .filter(|&i| i < 32)
-                        .ok_or_else(|| err("expected camera 0..31"))?,
+                        .filter(|&i| i < super::SHOWCASE.len())
+                        .ok_or_else(|| {
+                            err(format!("expected camera 0..{}", super::SHOWCASE.len() - 1))
+                        })?,
                 )
             };
             UniverseArgs::Shot {

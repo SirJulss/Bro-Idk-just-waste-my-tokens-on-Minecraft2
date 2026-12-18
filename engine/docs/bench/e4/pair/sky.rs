@@ -63,9 +63,13 @@ fn main() {
     };
     // An external scheduler can revoke this permit during setup. This keeps
     // already compiled pipelines alive while another checkout uses the GPU.
+    // gpu-run.ps1 no longer revokes it: under L33 (6) its guard voids and
+    // repeats the whole attempt instead.
     let permit = std::env::var_os("CP_SKY_PAIR_PERMIT").map(std::path::PathBuf::from);
+    let waited = std::cell::Cell::new(false);
     let wait = || {
         while permit.as_ref().is_some_and(|p| !p.exists()) {
+            waited.set(true);
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     };
@@ -89,15 +93,25 @@ fn main() {
     );
     assert_eq!(a, b);
     // Both releases see L26's actual view, including during settle and warm-up.
+    // A permit wait leaves the GPU idle for any length of time, so the whole
+    // warm-up is repeated until one passes without a wait; only then is the
+    // first pair timed.
     let start = a[0].saturating_sub(60);
-    for k in 0..60 {
-        let i = (start + k).min(a[0]);
+    loop {
+        waited.set(false);
+        for k in 0..60 {
+            let i = (start + k).min(a[0]);
+            wait();
+            reference(i, directions[i as usize], k == 0);
+            wait();
+            current(i, directions[i as usize], k == 0);
+        }
         wait();
-        reference(i, directions[i as usize], k == 0);
-        wait();
-        current(i, directions[i as usize], k == 0);
+        if !waited.get() {
+            break;
+        }
+        eprintln!("permit wait during the warm-up: warming up again");
     }
-    wait();
     let mut out = std::io::BufWriter::new(std::fs::File::create_new(&args[1]).unwrap());
     let wall_clock = std::env::var_os("CP_SKY_PAIR_WALL_CLOCK").is_some();
     write!(out, "frame,reference_ms,current_ms").unwrap();

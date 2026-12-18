@@ -198,6 +198,8 @@ pub struct VoxelRenderer {
     ids: GraphIds,
     pipelines: Pipelines,
     has_eclipse: bool,
+    /// The analytic far bodies of the sky layer (L17); the universe renderer only.
+    far_bodies: Option<super::far_body::FarBodies>,
     #[cfg(test)]
     reference_lighting: bool,
     layouts: Layouts,
@@ -324,14 +326,25 @@ impl VoxelRenderer {
         let hiz_module = library.create_module(gpu, "voxel/hiz.wgsl")?;
         let gbuffer_module = library.create_module(gpu, "voxel/gbuffer.wgsl")?;
         let lighting_module = library.create_module(gpu, "voxel/lighting.wgsl")?;
+        // L34 (4): DX12's compiler changes the water path even with the universe
+        // disabled. Use the frozen light pass for both renderers in that state.
+        let inactive_lighting = universe
+            .then(|| ShaderLibrary::legacy_voxel().create_module(gpu, "voxel/lighting.wgsl"))
+            .transpose()?;
         let taa_module = library.create_module(gpu, "voxel/taa.wgsl")?;
         let composite_module = library.create_module(gpu, "voxel/composite.wgsl")?;
         let bounds_module = library.create_module(gpu, "voxel/bounds.wgsl")?;
+        let far_bodies = if universe {
+            Some(super::far_body::FarBodies::new(gpu, &library)?)
+        } else {
+            None
+        };
         let modules = Modules {
             cull: &cull_module,
             hiz: &hiz_module,
             gbuffer: &gbuffer_module,
             lighting: &lighting_module,
+            inactive_lighting: inactive_lighting.as_ref().unwrap_or(&lighting_module),
             taa: &taa_module,
             composite: &composite_module,
             bounds: &bounds_module,
@@ -401,6 +414,7 @@ impl VoxelRenderer {
             ids,
             pipelines: created.pipelines,
             has_eclipse: false,
+            far_bodies,
             #[cfg(test)]
             reference_lighting: false,
             layouts: created.layouts,
@@ -810,7 +824,11 @@ impl VoxelRenderer {
             items: self.scene.items_buffer().size() + lists,
             objects: self.scene.objects_buffer().size()
                 + uniforms
-                + self.ground.sets.as_ref().map_or(0, wgpu::Buffer::size),
+                + self.ground.sets.as_ref().map_or(0, wgpu::Buffer::size)
+                + self
+                    .far_bodies
+                    .as_ref()
+                    .map_or(0, |far| far.instance_bytes()),
             targets: self.graph.pool_stats().bytes
                 + self.transient_bindings.as_ref().map_or(0, |b| {
                     b.coverage
@@ -870,7 +888,8 @@ impl VoxelRenderer {
         if self.pipelines.universe.is_some() {
             PIPELINE_COUNT
         } else {
-            PIPELINE_COUNT - 7
+            // Legacy uses neither the seven universe pipelines nor the four body pipelines.
+            PIPELINE_COUNT - 7 - super::far_body::FAR_BODY_PIPELINES
         }
     }
 
@@ -878,6 +897,14 @@ impl VoxelRenderer {
     /// milliseconds.
     pub fn startup_ms(&self) -> f64 {
         self.startup_ms
+    }
+
+    /// True while the far-body drawer holds a bind group or receiver view of an earlier frame.
+    #[cfg(test)]
+    pub(crate) fn far_bodies_hold_bindings(&self) -> bool {
+        self.far_bodies
+            .as_ref()
+            .is_some_and(super::far_body::FarBodies::holds_bindings)
     }
 
     /// The frame graph (transient pool, timing state).
@@ -960,6 +987,9 @@ impl VoxelRenderer {
         let Some(bytes) = data else {
             self.has_eclipse = false;
             self.scene.universe_lighting = false;
+            if let Some(far) = &mut self.far_bodies {
+                far.set(None);
+            }
             return Ok(());
         };
         let invalid = |reason| VoxelError::InvalidConfig { reason };
@@ -1008,6 +1038,9 @@ impl VoxelRenderer {
                 .enumerate()
                 .any(|(slot, light)| slots & (1 << slot) != 0 && light.occluders[0] != 0);
         self.scene.universe_lighting = active != 0;
+        if let Some(far) = &mut self.far_bodies {
+            far.set((active != 0).then_some(&table));
+        }
         Ok(())
     }
 
@@ -1020,7 +1053,8 @@ impl VoxelRenderer {
     }
 
     /// Linear scene and sky consumed by the last universe composite, their scene
-    /// depth and pre-exposure. Sample after `render_sky_and_map`, before another frame.
+    /// receiver depth (including projected hulls) and pre-exposure. Sample after
+    /// `render_sky_and_map`, before another frame.
     pub fn universe_radiance(
         &self,
     ) -> Option<(
@@ -1038,11 +1072,52 @@ impl VoxelRenderer {
             history.next
         };
         Some((
-            &history.views[written],
+            if self
+                .far_bodies
+                .as_ref()
+                .is_some_and(|far| far.resolved_terrain)
+            {
+                bindings.views.get(5)?
+            } else {
+                &history.views[written]
+            },
             bindings.views.get(6)?,
-            bindings.views.get(3)?,
+            self.far_bodies
+                .as_ref()
+                .and_then(|f| f.sky_depth())
+                .unwrap_or(bindings.views.get(3)?),
             self.pre_exposure,
         ))
+    }
+
+    /// Whether the last rendered frame recorded the post-TAA `far_terrain` pass (UNIVERSUM §6.6):
+    /// the CPU side of that pass's GPU time line, which counts the frames that draw it even when
+    /// their timestamps do not arrive (L32 (8)). Read after the frame, before another one.
+    pub fn far_terrain_recorded(&self) -> bool {
+        self.far_bodies
+            .as_ref()
+            .is_some_and(|far| far.resolved_terrain)
+    }
+
+    /// What the last rendered frame's `far_terrain` pass searched, if it recorded the pass: the
+    /// slots it hands over, the pixels of each slot's reach rectangle, of the box around them and
+    /// of the hulls' box (UNIVERSUM §8.4, L37 (3)). Read after the frame, before another one.
+    pub fn far_terrain_reach(&self) -> Option<&super::far_body::FarTerrainReach> {
+        self.far_bodies.as_ref().and_then(|far| far.reach())
+    }
+
+    /// The last frame's TAA resolve as the post-TAA passes read it (alpha = T; `far_terrain`
+    /// never writes it) and the scene depth it was resolved with. Diagnostics of the far-body
+    /// hand-over (UNIVERSUM §6.6, L32 (8)); sample after the frame, before another one.
+    pub fn taa_resolve(&self) -> Option<(&wgpu::TextureView, &wgpu::TextureView)> {
+        let history = self.history.as_ref()?;
+        let bindings = self.transient_bindings.as_ref()?;
+        let written = if self.config.temporal_aa {
+            history.next ^ 1
+        } else {
+            history.next
+        };
+        Some((&history.views[written], bindings.views.get(3)?))
     }
 
     /// Renders a frame with optional HDR, sky and depth-tested output passes (§6.7).
@@ -1260,6 +1335,10 @@ impl VoxelRenderer {
                 },
                 views.clone(),
             )?);
+            // The far-body groups bind the replaced views (and the old receiver depth).
+            if let Some(far) = &mut self.far_bodies {
+                far.release_bindings();
+            }
         }
         let bindings = self
             .transient_bindings
@@ -1270,7 +1349,7 @@ impl VoxelRenderer {
         #[cfg(not(test))]
         let reference = false;
         let layered = self.scene.universe_lighting && !reference;
-        if layered && bindings.coverage.is_none() {
+        if (layered || (universe.is_some() && extras.is_some())) && bindings.coverage.is_none() {
             bindings.coverage = Some(capture(gpu, "universe lighting coverage", |device| {
                 device
                     .create_texture(&wgpu::TextureDescriptor {
@@ -1283,8 +1362,9 @@ impl VoxelRenderer {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Depth16Unorm,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        format: wgpu::TextureFormat::Depth32Float,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
                     })
                     .create_view(&Default::default())
@@ -1338,11 +1418,45 @@ impl VoxelRenderer {
             };
             (extra, ctx)
         });
-        if let Some((extra, ctx)) = &mut extras
-            && let Err(error) = extra.prepare(gpu, ctx)
+        if (extras.is_none() || debug != DebugView::Off)
+            && let Some(far) = &mut self.far_bodies
+        {
+            far.skip_frame();
+        }
+        if let (Some((_, ctx)), Some(far)) = (&extras, &mut self.far_bodies)
+            && debug == DebugView::Off
+            && let Err(error) = far.prepare(
+                gpu,
+                input.camera,
+                size,
+                [
+                    ctx.resolved,
+                    material,
+                    depth,
+                    hdr,
+                    bindings.coverage.as_ref().expect("E4 receiver depth"),
+                ],
+                [
+                    &self.buffers.frame,
+                    self.buffers.universe.as_ref().expect("E4 table"),
+                ],
+                self.scene.light_grids(),
+            )
         {
             self.hiz_reset = true;
             return Err(error);
+        }
+        if let Some((extra, ctx)) = &mut extras {
+            // On far_terrain frames `prepare`, `record_sky` and `record_overlay_3d` get its
+            // outputs: the receiver depth and the HDR target it writes (§6.7, L32 (7)).
+            if let Some(view) = self.far_bodies.as_ref().and_then(|f| f.sky_depth()) {
+                ctx.depth = view;
+                ctx.resolved = hdr;
+            }
+            if let Err(error) = extra.prepare(gpu, ctx) {
+                self.hiz_reset = true;
+                return Err(error);
+            }
         }
 
         let mut readback_slot = None;
@@ -1479,14 +1593,7 @@ impl VoxelRenderer {
                 draws.record(&mut pass, class, phase);
             }
         }
-        if debug == DebugView::Overdraw {
-            let mut pass = frame.begin_render_pass(
-                ids.overdraw_pass,
-                &wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(cleared(overdraw))],
-                    ..Default::default()
-                },
-            )?;
+        let record_overdraw = |mut pass: wgpu::RenderPass<'_>| {
             draws.bind(
                 &mut pass,
                 &self.geometry_bind_group,
@@ -1498,6 +1605,15 @@ impl VoxelRenderer {
                     draws.record(&mut pass, class, phase);
                 }
             }
+        };
+        if debug == DebugView::Overdraw && universe.is_none() {
+            record_overdraw(frame.begin_render_pass(
+                ids.overdraw_pass,
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(cleared(overdraw))],
+                    ..Default::default()
+                },
+            )?);
         }
         let eclipse_groups = bindings.eclipse.as_ref().filter(|_| self.has_eclipse);
         if let Some(tiles) = eclipse_groups {
@@ -1562,6 +1678,18 @@ impl VoxelRenderer {
         // Temporal anti-aliasing: resolve into the history texture `next`, which the composite
         // pass then tone-maps.
         if !built_in_sky && let Some((extra, ctx)) = &mut extras {
+            // Before TAA the hook gets the scene depth and this frame's TAA destination, also
+            // on far_terrain frames: their outputs are written after TAA, and the HDR target
+            // is this pass's attachment (§6.7, L32 (7)).
+            let history = self
+                .history
+                .as_ref()
+                .expect("frames with extras resolve to history");
+            let lit = ExtrasContext {
+                depth,
+                resolved: &history.views[history.next],
+                ..*ctx
+            };
             let mut pass = frame.begin_render_pass(
                 ids.after_lighting.expect("universe pass"),
                 &wgpu::RenderPassDescriptor {
@@ -1569,7 +1697,7 @@ impl VoxelRenderer {
                     ..Default::default()
                 },
             )?;
-            extra.record_after_lighting(&mut pass, ctx);
+            extra.record_after_lighting(&mut pass, &lit);
             limit_hdr(&mut pass, &universe.expect("universe pass").limit_hdr, size);
         }
         let mut composite_group = &bindings.composite;
@@ -1592,7 +1720,37 @@ impl VoxelRenderer {
             }
             _ => false,
         };
+        if debug == DebugView::Overdraw && universe.is_some() {
+            record_overdraw(frame.begin_render_pass(
+                ids.overdraw_pass,
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(cleared(overdraw))],
+                    ..Default::default()
+                },
+            )?);
+        }
         if let Some((extra, ctx)) = &mut extras {
+            if let Some(far) = &self.far_bodies
+                && far.resolved_terrain
+            {
+                let mut pass = frame.begin_render_pass(
+                    ids.far_terrain.expect("universe pass"),
+                    &wgpu::RenderPassDescriptor {
+                        color_attachments: &[Some(cleared(hdr))],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: ctx.depth,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    },
+                )?;
+                far.record_terrain(&mut pass);
+                composite_group = &bindings.composite;
+            }
             let mut pass = frame.begin_render_pass(
                 ids.sky_layer.expect("universe pass"),
                 &wgpu::RenderPassDescriptor {
@@ -1601,6 +1759,9 @@ impl VoxelRenderer {
                 },
             )?;
             extra.record_sky(&mut pass, ctx);
+            if let Some(far) = &self.far_bodies {
+                far.record(&mut pass, built_in_sky);
+            }
             if !built_in_sky {
                 limit_hdr(&mut pass, &universe.expect("universe pass").limit_hdr, size);
             }

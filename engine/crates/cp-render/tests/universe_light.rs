@@ -82,8 +82,22 @@ fn uniform_mirrors() {
         haze,
         shadow,
         occluders,
+        far,
+        rim,
         reserved
     );
+    assert_eq!(offset_of!(LightRecord, far), 176);
+    assert_eq!(offset_of!(LightRecord, rim), 192);
+    assert_eq!(offset_of!(LightRecord, reserved), 208);
+    // The lanes of `rim` (L32 (2), (6), §6.6): x at byte 192 the rim weight, y at byte 196 one
+    // while the body's terrain is drawn (a farther disc then keeps a nearer rim's relief; read
+    // by `voxel/far_body.rs`), z and w reserved and zero.
+    let mut record: LightRecord = bytemuck::Zeroable::zeroed();
+    record.rim = [0.25, 1., 0., 0.];
+    let bytes = bytemuck::bytes_of(&record);
+    let lane = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    assert_eq!((lane(192), lane(196)), (0.25, 1.));
+    assert!(bytes[200..256].iter().all(|b| *b == 0));
     layout!(OccluderRecord, 64, centre, rotation, half_extents, glow);
     layout!(
         UniverseData,
@@ -97,6 +111,8 @@ fn uniform_mirrors() {
         reserved_header,
         lights,
         occluders,
+        far_faces,
+        face_albedo,
         reserved_tail
     );
     assert_eq!(offset_of!(UniverseData, star_rotation), 144);
@@ -116,7 +132,9 @@ fn uniform_mirrors() {
     for (field, offset, stride) in [
         ("lights", 256, 256),
         ("occluders", 4352, 64),
-        ("reserved_tail", 4864, 16),
+        ("far_faces", 4864, 96),
+        ("face_albedo", 6400, 96),
+        ("reserved_tail", 7936, 16),
     ] {
         let m = members
             .iter()

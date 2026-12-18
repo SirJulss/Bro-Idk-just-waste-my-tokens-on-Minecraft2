@@ -164,6 +164,7 @@ pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("sky/solar_face.wgsl"),
     wgsl_file!("universe/body_shape.wgsl"),
     wgsl_file!("universe/eclipse.wgsl"),
+    wgsl_file!("universe/far_body.wgsl"),
     wgsl_file!("universe/ground.wgsl"),
     wgsl_file!("universe/light.wgsl"),
     wgsl_file!("voxel/bounds.wgsl"),

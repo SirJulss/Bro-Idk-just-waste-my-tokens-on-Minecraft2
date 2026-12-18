@@ -62,6 +62,8 @@ pub struct UniverseScene {
     soi: SoiTable,
     clock: Clock,
     scene: Scene,
+    /// L18 control run. Only the SOI selection is held, at the same camera and tick.
+    pub(super) held_scene: Option<Scene>,
     env: Option<BodyId>,
     render_env: Option<BodyId>,
     last: Vec<BodyFrame>,
@@ -80,6 +82,8 @@ pub struct UniverseScene {
     started: Instant,
     exposure: f64,
     fixed_exposure: Option<f64>,
+    /// A solar filter's colour: the frame looks at the sun through it, at the fixed exposure.
+    solar_filter: Option<[f32; 3]>,
     cut: bool,
     isolated: Option<BodyId>,
     pub(super) wheel: i32,
@@ -91,6 +95,10 @@ pub struct UniverseScene {
     event: Cell<Option<(Tick, f64, f64)>>,
     /// The telescope's optical centre at the last frame, in its observer frame (L22).
     optic: Option<(RefFrame, DVec3)>,
+    /// The eyepiece's faint stars.
+    faint: faint::FaintField,
+    /// The map labels' placements over frames (beauty round 2, O3).
+    labels: maps::LabelLayout,
 }
 /// How far (m) the optical centre moved in its observer frame since `previous` (L22). A
 /// tripod at rest on a body does not move there, however fast the target's frame turns.
@@ -148,6 +156,7 @@ impl UniverseScene {
             soi,
             clock,
             scene: Scene::Body(h),
+            held_scene: None,
             env: Some(h),
             render_env: Some(h),
             last,
@@ -169,6 +178,7 @@ impl UniverseScene {
             started,
             exposure: 0.0,
             fixed_exposure: None,
+            solar_filter: None,
             cut: true,
             isolated: None,
             wheel: 0,
@@ -179,6 +189,8 @@ impl UniverseScene {
             previous_levels: Vec::new(),
             event: Cell::new(None),
             optic: None,
+            faint: Default::default(),
+            labels: Default::default(),
         })
     }
     pub fn system(&self) -> &SystemDef {
@@ -186,6 +198,16 @@ impl UniverseScene {
     }
     pub fn streamer(&self) -> &Streamer<UniverseBackend> {
         &self.world.stream
+    }
+    /// The cached D19 face colours of a body with a voxel world; `fallback` until all eight of
+    /// its root chunks have contributed (§5.5).
+    pub(super) fn body_albedo(&self, id: BodyId, fallback: DVec3) -> [DVec3; 6] {
+        self.world.backend.albedo(GridId::Body(id), fallback)
+    }
+    /// How many of a body's eight root chunks have contributed to D19 (§5.5).
+    #[cfg(test)]
+    pub(super) fn roots_contributed(&self, id: BodyId) -> usize {
+        self.world.backend.roots_contributed(GridId::Body(id))
     }
     pub(super) fn reset_refine_samples(&mut self) {
         self.world.stream.reset_refine_samples();
@@ -288,6 +310,13 @@ impl UniverseScene {
     pub(super) fn set_fixed_exposure(&mut self, value: f64) {
         self.fixed_exposure = Some(value);
     }
+    /// Looks through a solar filter: the fixed `exposure` and the filter's colour on the sun's
+    /// image (beauty round 1, action 5). Unlike a measurement's fixed exposure the frame keeps the
+    /// eye's perception.
+    pub(super) fn set_solar_filter(&mut self, exposure: f64, tint: [f32; 3]) {
+        self.fixed_exposure = Some(exposure);
+        self.solar_filter = Some(tint);
+    }
     pub fn route(&self, name: RouteName) -> Result<Route, Failure> {
         let r = Route::build(&self.world, name)?;
         if let Some(a) = &r.transfer {
@@ -306,6 +335,10 @@ impl UniverseScene {
     }
     pub fn showcase(&self, index: usize) -> Option<RouteSample> {
         showcase::resolve(self, index)
+    }
+    /// The map labels as the last frame drew them (beauty round 2, O3); empty outside the map.
+    pub(crate) fn map_labels(&self) -> &[maps::DrawnLabel] {
+        self.labels.drawn()
     }
     pub(super) fn telescope(&self) -> ViewMode {
         let eye = self
@@ -498,6 +531,7 @@ impl UniverseScene {
             &mut SceneSink::new(r.scene_mut(), &mut self.world.sink),
         );
         let reporting = Instant::now();
+        let mut cost = ReportCost::default();
         self.number += 1;
         self.stats.grids.clear();
         self.stats.views.clear();
@@ -517,8 +551,14 @@ impl UniverseScene {
             // Held keys and display commands only change at a sink operation.
             // Outstanding uploads can separately become resident on the next poll.
             if new_cuts || report.sink_ops != 0 || cut.pending {
+                let rebuild = Instant::now();
                 cut.update(&self.world.stream, grid);
+                cost.cut_rebuild_us += rebuild.elapsed().as_secs_f64() * 1e6;
+                cost.cut_rebuilds += 1;
+                cost.cut_chunks += cut.held;
             }
+            let drawing = row.iter().filter(|g| g.draw).count();
+            cost.frustum_tests += (cut.visible.len() * drawing) as u32;
             let mut in_frustum = 0;
             let frusta: Vec<_> = views
                 .iter()
@@ -578,7 +618,11 @@ impl UniverseScene {
                 },
             })
         }
-        self.stats.cpu_us[1] = views_us + reporting.elapsed().as_secs_f64() * 1e6;
+        // The gated `views` bucket keeps the report statistics (L37 (7)); they are also
+        // reported on their own.
+        cost.us = reporting.elapsed().as_secs_f64() * 1e6;
+        self.stats.cpu_us[1] = views_us + cost.us;
+        self.stats.report = cost;
         report
     }
     /// Warms the selected pose for tools on the 60 Hz frame clock (STREAMING.md K7).
@@ -748,12 +792,14 @@ impl UniverseScene {
         let eye = self.eye.in_frame(RefFrame::System, self.system(), &f);
         self.env = environment(self.system(), &f, eye.position, self.env);
         let tick = TickUniverse::new(self.system(), &self.soi, time.tick);
-        self.scene = tick.scene_of(
-            self.eye
-                .in_frame(RefFrame::System, self.system(), tick.frames())
-                .position,
-            Some(self.scene),
-        );
+        self.scene = self.held_scene.unwrap_or_else(|| {
+            tick.scene_of(
+                self.eye
+                    .in_frame(RefFrame::System, self.system(), tick.frames())
+                    .position,
+                Some(self.scene),
+            )
+        });
         self.eye = self.eye.in_frame(
             self.env.map_or(RefFrame::System, RefFrame::Body),
             self.system(),
@@ -873,7 +919,7 @@ impl UniverseScene {
             self.stream(r, &f, c, size, cut, scale)
         });
         let l = Instant::now();
-        let light = light::calculate(
+        let mut light = light::calculate(
             &self.world,
             light::LightInput {
                 frames: &f,
@@ -891,8 +937,16 @@ impl UniverseScene {
                     ctl.dt_s
                 },
                 isolate: self.isolated,
+                // A fixed exposure measures the physical image (`probe handover`); a solar
+                // filter is the eye's.
+                perception: self.fixed_exposure.is_none() || self.solar_filter.is_some(),
             },
         );
+        if let Some(tint) = self.solar_filter {
+            for (flux, t) in light.sky.sun_flux_rgb.iter_mut().zip(tint) {
+                *flux *= t;
+            }
+        }
         self.stats.cpu_us[2] = l.elapsed().as_secs_f64() * 1e6;
         let sky = Instant::now();
         self.exposure = light.sky.exposure.into();
@@ -906,8 +960,22 @@ impl UniverseScene {
         } else {
             None
         });
-        self.extras.sky.set_diffuse_gain(light.diffuse_gain);
+        light.apply_diffuse(&mut self.extras.sky);
         self.extras.sky.set_frame(&light.sky);
+        // The eyepiece's faint stars (beauty round 1, action 7), fixed in galaxy axes.
+        let eyepiece = match &self.mode {
+            ViewMode::Telescope(t) if t.eyepiece_fov_deg <= faint::FAINT_EYEPIECE_DEG => Some((
+                light.sky.galaxy_to_render.conjugate() * c.orientation * DVec3::NEG_Z,
+                0.5 * c.fov_y,
+            )),
+            _ => None,
+        };
+        if let Some(stars) = self.faint.update(eyepiece) {
+            self.extras
+                .sky
+                .set_faint_stars(g, &stars)
+                .map_err(failure)?;
+        }
         let map_view = maps::MapView {
             sys: &self.world.sys,
             frames: &f,
@@ -944,7 +1012,8 @@ impl UniverseScene {
         let map = match &self.mode {
             ViewMode::Map(m) => {
                 let overlay = hud.get_or_insert_with(Default::default);
-                map_view.labels(m, overlay);
+                self.labels.update(&map_view, m, ctl.dt_s);
+                self.labels.draw(&map_view, m, overlay);
                 if let Some(text) = &self.star_info {
                     use cp_render::overlay::OverlayColor;
                     overlay.text_panel(
@@ -963,12 +1032,16 @@ impl UniverseScene {
                     self.scene,
                     self.eye,
                     time.tick,
+                    &map::marker_tints(&light::albedos(&self.world)),
                 )
             }
-            _ => MapFrame {
-                eyepiece: matches!(self.mode, ViewMode::Telescope(_)),
-                ..Default::default()
-            },
+            _ => {
+                self.labels.clear();
+                MapFrame {
+                    eyepiece: matches!(self.mode, ViewMode::Telescope(_)),
+                    ..Default::default()
+                }
+            }
         };
         self.extras.map.set_frame(&map);
         if self.eyepiece_fade > 0.0 {
@@ -998,6 +1071,7 @@ impl UniverseScene {
                 &mut self.extras.map,
             )
             .map_err(failure)?;
+        self.stats.far_terrain = r.far_terrain_recorded();
         let sk = self.extras.sky.stats();
         self.stats.stars_drawn = sk.stars_drawn;
         self.stats.points_drawn = sk.points_drawn;

@@ -43,6 +43,7 @@ pub(super) fn checkpoint(
         r.scene,
         pose.camera,
         pose.time.tick,
+        &[],
     );
     let mut labels = cp_render::overlay::Overlay::default();
     view.labels(m, &mut labels);
@@ -109,6 +110,7 @@ pub(super) fn checkpoint(
             old_exposure: 1.,
             dt: 0.,
             isolate: None,
+            perception: true,
         },
     );
     let visible_grids = st.grids.iter().filter(|g| g.draw).count();
@@ -164,6 +166,7 @@ pub(super) fn catalogue(
         &frames,
         camera,
         SIZE.1,
+        &[],
     );
     let home = cp_universe::StarCatalogue::new(cp_universe::HOME_SYSTEM_SEED).home();
     let expected = sys
@@ -567,6 +570,7 @@ impl Candidates {
                 report.scene,
                 pose.camera,
                 pose.time.tick,
+                &[],
             );
             for line in &map.lines {
                 for pair in line.points.windows(2) {
@@ -578,17 +582,11 @@ impl Candidates {
                     stamp.disc(c, f64::from(marker.radius_px) + 2.0, z);
                 }
             }
-            for label in view.placed_labels(m) {
+            // The labels as the frame drew them, a label changing its place at both places
+            // (beauty round 2, O3).
+            for label in s.scene.map_labels() {
                 if let Some((_, z)) = stamp.project(eye(label.anchor)) {
-                    let extent = cp_render::overlay::Overlay::measure(label.text, 1);
-                    stamp.rect(
-                        (label.x - 1, label.y - 1),
-                        (
-                            label.x + extent.width as i32 + 5,
-                            label.y + extent.height as i32 + 5,
-                        ),
-                        z,
-                    );
+                    stamp.label(label, z);
                 }
             }
         }
@@ -609,6 +607,7 @@ impl Candidates {
                 old_exposure: 1.,
                 dt: 0.,
                 isolate: None,
+                perception: true,
             },
         );
         let sky = &light.sky;
@@ -688,6 +687,19 @@ struct Stamp {
     focal: f64,
 }
 impl Stamp {
+    /// Panel and leader share the anchor depth and the original one-pixel AA margin (L27).
+    fn label(&mut self, label: &crate::universe::maps::DrawnLabel, z: f64) {
+        let (width, height) = label.size();
+        self.rect(
+            (label.x - 1, label.y - 1),
+            (label.x + width + 1, label.y + height + 1),
+            z,
+        );
+        for (x, y) in label.leader_pixels() {
+            self.rect((x - 1, y - 1), (x + 2, y + 2), z);
+        }
+    }
+
     /// Camera-space point → pixel position of the unjittered frame and its distance.
     fn project(&self, q: DVec3) -> Option<(DVec2, f64)> {
         let (w, h) = (self.size.0 as f64, self.size.1 as f64);
@@ -1294,6 +1306,57 @@ mod tests {
 
     const SIZE: (u32, u32) = (96, 64);
     const FOCAL: f64 = 55.4;
+
+    #[test]
+    fn scaled_map_panels_and_leaders_stamp_the_anchor_depth() {
+        use crate::universe::{MapState, camera::look, maps::LabelLayout, tests::home};
+        use cp_render::overlay::Overlay;
+        let (sys, home) = home();
+        let frames = sys.frames_at(cp_universe::SimTime::ZERO);
+        let eye = UniverseCamera {
+            frame: RefFrame::Body(home),
+            position: DVec3::Z * (sys.body(home).reference_radius() + 1.7),
+            orientation: look(DVec3::X, DVec3::Z),
+            velocity: DVec3::ZERO,
+            fov_y: std::f64::consts::FRAC_PI_3,
+        };
+        let mut state = MapState::open(eye);
+        state.distance_m = 2e12;
+        for (size, scale) in [((1280, 720), 1), ((1920, 1080), 2), ((2560, 1440), 2)] {
+            let view = MapView {
+                sys: &sys,
+                frames: &frames,
+                camera: state.camera(eye, &sys, &frames),
+                size,
+            };
+            let mut layout = LabelLayout::default();
+            layout.update(&view, &state, 1. / 60.);
+            let label = &layout.drawn()[0];
+            assert_eq!(label.anchor, DVec3::ZERO);
+            let mut stamp = Stamp {
+                z: vec![f32::INFINITY; (size.0 * size.1) as usize],
+                size: (size.0 as usize, size.1 as usize),
+                focal: 0.5 * f64::from(size.1) / (view.camera.fov_y * 0.5).tan(),
+            };
+            let camera = view.camera;
+            let frame = sys.ref_frame(camera.frame, &frames);
+            let point = frame.point_to_body(label.anchor) - camera.position;
+            let (_, z) = stamp
+                .project(camera.orientation.conjugate() * point)
+                .unwrap();
+            stamp.label(label, z);
+            let depth = |x: i32, y: i32| stamp.z[y as usize * stamp.size.0 + x as usize];
+            let text = Overlay::measure(&label.text, scale);
+            let right = label.x + (text.width + 4 * scale) as i32;
+            let bottom = label.y + (text.height + 4 * scale) as i32;
+            assert_eq!(depth(label.x - 1, label.y - 1), z as f32);
+            assert_eq!(depth(right, bottom), z as f32);
+            assert!(depth(right + 1, bottom + 1).is_infinite());
+            let leader = label.leader_pixels();
+            assert!(!leader.is_empty());
+            assert!(leader.iter().all(|&(x, y)| depth(x, y) == z as f32));
+        }
+    }
 
     /// A rectangle facing the camera at height `z` with a procedural texture.
     struct Plane {

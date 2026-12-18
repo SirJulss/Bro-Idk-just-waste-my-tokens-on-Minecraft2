@@ -445,10 +445,11 @@ impl<M: Clone + Send + 'static> Core<M> {
         if !self.walk.complete || self.walk.full {
             return Ok(());
         }
-        let odo = self.walk.odo;
         let merge = self.config.merge_factor();
         for (n, node) in self.tree.nodes.iter().enumerate() {
-            if !node.alive || node.next_check <= odo.at(node.key.level) {
+            if !node.alive
+                || node.next_check <= self.grids[usize::from(node.grid)].odo.at(node.key.level)
+            {
                 continue;
             }
             let n = n as u32;

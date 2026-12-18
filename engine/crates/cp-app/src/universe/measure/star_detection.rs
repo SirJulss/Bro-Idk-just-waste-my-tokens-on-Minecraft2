@@ -148,10 +148,13 @@ pub(super) fn on_off(
             ),
             dt: 0.,
             isolate: None,
+            // The live frame's light, as the shot draws it.
+            perception: true,
         },
     );
     let camera = c.render();
     let mut extras = Extras::load(&s.gpu, &s.engine, s.target.format())?;
+    light.apply_diffuse(&mut extras.sky);
     extras.sky.set_frame(&light.sky);
     s.renderer.set_pre_exposure(light.sky.exposure);
     s.renderer.set_space(light.space, light.clouds);

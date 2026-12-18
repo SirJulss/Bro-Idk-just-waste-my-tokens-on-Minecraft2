@@ -108,7 +108,7 @@ fn tangent(v: DVec3, normal: DVec3) -> DVec3 {
         .unwrap_or_else(|| normal.any_orthonormal_vector())
 }
 
-fn orbit(id: BodyId, radius: f64, outward: DVec3) -> UniverseCamera {
+pub(in crate::universe) fn orbit(id: BodyId, radius: f64, outward: DVec3) -> UniverseCamera {
     let mut cam = camera(RefFrame::Body(id), DVec3::ZERO, -outward, DVec3::Y);
     let up = cam.orientation * DVec3::Y;
     let mut lo = radius * 3.0_f64.sqrt();
@@ -169,7 +169,11 @@ pub(super) fn illumination(cam: UniverseCamera, r: f64, sun: DVec3) -> (f64, f64
     (lit / total, shaded / total - 0.2 * largest / total)
 }
 
-pub(super) fn orbit_view(sys: &SystemDef, id: BodyId, time: SimTime) -> UniverseCamera {
+pub(in crate::universe) fn orbit_view(
+    sys: &SystemDef,
+    id: BodyId,
+    time: SimTime,
+) -> UniverseCamera {
     let radius = sys.body(id).reference_radius();
     if id == sys.root() {
         return orbit(id, radius, DVec3::new(1.0, 0.45, 0.7).normalize());

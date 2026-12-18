@@ -87,11 +87,10 @@ impl<B: MeshBackend> Streamer<B> {
         let Some(g) = core.grid_slot(grid) else {
             return Vec::new();
         };
-        let mut out: Vec<DrawnChunk> = core
-            .held
-            .iter()
+        core.grids[g]
+            .held_by_key
+            .values()
             .map(|&n| core.tree.node(n))
-            .filter(|node| usize::from(node.grid) == g)
             .map(|node| DrawnChunk {
                 key: node.key,
                 display: node.shown,
@@ -99,9 +98,7 @@ impl<B: MeshBackend> Streamer<B> {
                 class: node.class,
                 regular_quads: node.summary().map_or(0, |s| s.regular_quads),
             })
-            .collect();
-        out.sort_by_key(|chunk| chunk.key);
-        out
+            .collect()
     }
 
     /// Every family whose ramp runs, in the order they were opened.

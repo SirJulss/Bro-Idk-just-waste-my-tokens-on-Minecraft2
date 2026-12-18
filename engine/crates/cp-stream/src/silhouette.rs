@@ -401,7 +401,6 @@ impl<M: Clone + Send + 'static> Core<M> {
         let mut stamps = core::mem::take(&mut self.sky.stamps);
         stamps.clear();
         stamps.resize(self.tree.nodes.len(), UNSEEN);
-        let odo = self.walk.odo;
         for (g, found) in fresh.into_iter().enumerate() {
             let mut now: Vec<u32> = Vec::with_capacity(found.len() * 2);
             for (n, by_leaf_rule) in found {
@@ -445,13 +444,13 @@ impl<M: Clone + Send + 'static> Core<M> {
                     && self.tree.node(n).skyline
                 {
                     self.tree.node_mut(n).skyline = false;
-                    self.tree.make_due(n, odo);
+                    self.make_due(n);
                 }
             }
             for &n in &now {
                 if !self.tree.node(n).skyline {
                     self.tree.node_mut(n).skyline = true;
-                    self.tree.make_due(n, odo);
+                    self.make_due(n);
                 }
             }
             self.grids[g].skyline = now;

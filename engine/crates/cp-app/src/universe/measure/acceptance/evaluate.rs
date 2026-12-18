@@ -2,6 +2,7 @@ use super::{Json, Records};
 use std::collections::BTreeMap;
 const CONTRACT: &str = include_str!("../../../../../../docs/UNIVERSUM.md");
 mod legacy;
+mod shimmer;
 
 #[derive(Default)]
 struct Gate {
@@ -234,6 +235,11 @@ fn legacy_images(g: &mut Gate, backend: &str, suite: &Json) {
         }
     }
 }
+// U22's time lines on guarded runs (L36 (7)–(11), L37 (5)) and U15's chain (L32 (9)).
+mod budgets;
+mod handover;
+pub(super) use budgets::{GUARDED, load as load_guarded};
+
 fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
     let mut g = Gate::default();
     match n {
@@ -313,104 +319,13 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
             // Fixed-exposure sky-layer and lunar body-light readbacks at the first two eclipses.
             g.test_gate(r, 14);
         }
-        15 => {
-            let j = probe(r, "handover");
-            g.check(
-                "receding bodies",
-                array(j, "bodies").len().into(),
-                "3 x 300 frames",
-                j.get("bodies").map(|_| {
-                    array(j, "bodies").len() == 3
-                        && array(j, "bodies")
-                            .iter()
-                            .all(|b| array(b, "samples").len() == 300)
-                }),
-            );
-            for b in array(j, "bodies") {
-                g.upper("flux", b, "zero_to_nonzero_steps", 0.);
-                g.upper("flux", b, "relative_flux_error_max", 0.15);
-                g.upper("flux", b, "relative_step_max", 0.03);
-            }
-        }
+        15 => handover::gate(&mut g, probe(r, "handover")),
         16 => {
             let j = probe(r, "shimmer");
-            g.upper("night start", j, "night_start.still_std_max", 1.0 / 255.0);
-            g.flag(
-                "L30 measurement tick belongs to the night",
-                j.at("darkest_tick")
-                    .and_then(Json::as_i64)
-                    .zip(j.at("evening_crossing_tick").and_then(Json::as_i64))
-                    .zip(j.at("sunrise_tick").and_then(Json::as_i64))
-                    .zip(j.at("tick").and_then(Json::as_i64))
-                    .map(|(((t, evening), sunrise), measured)| {
-                        evening <= t && t < sunrise && measured == t
-                    }),
-            );
-            for key in [
-                "darkest_tick",
-                "darkest_sun_elevation_deg",
-                "evening_crossing_tick",
-                "sunrise_tick",
-                "reflector_horizontal_darkest",
-                "reflector_horizontal_start",
-                "night_pre_exposure",
-                "pan_display_raw_relative_std_max",
-                "still_std_max",
-                "night_start.tick",
-                "night_start.night_detections",
-                "night_start.night_pre_exposure",
-                "night_start.pan_display_relative_std_max",
-                "night_start.pan_display_raw_relative_std_max",
-                "night_start.pan_relative_std_max",
-                "night_start_zenith_radiance",
-            ] {
-                g.diagnostic("night", j, key, "L26/L30 comparison");
-            }
-            g.upper("pan", j, "pan_display_relative_std_max", 0.02);
-            g.diagnostic(
-                "pan",
-                j,
-                "pan_relative_std_max",
-                "isolated pre-composite signal (L26 diagnostic)",
-            );
-            g.upper("noon", j, "noon_detections", 0.0);
-            between(&mut g, j, "night_detections", 300., f64::from(1920 * 1080));
-            g.upper("night", j, "zenith_radiance", 1e-8);
-            g.diagnostic(
-                "night",
-                j,
-                "planet_free_zenith_radiance",
-                "first -20° crossing with every reflector down (L26 diagnostic)",
-            );
-            for (key, label) in [
-                ("planetary_points", "night start point"),
-                ("darkest_planetary_points", "darkest point"),
-            ] {
-                if array(j, key).is_empty() {
-                    g.missing(&format!("no {label} observations"));
-                }
-                for p in array(j, key) {
-                    g.flag(
-                        &format!("{label} detected"),
-                        p.at("source_contrast_codes")
-                            .and_then(Json::as_i64)
-                            .map(|v| v > 0),
-                    );
-                    if key == "planetary_points" {
-                        g.upper(label, p, "still_std", 1. / 255.);
-                        g.diagnostic(label, p, "pan_raw_relative_std", "night start comparison");
-                    } else {
-                        g.upper(label, p, "pan_raw_relative_std", 0.02);
-                        g.diagnostic(label, p, "still_std", "darkest instant comparison");
-                    }
-                    g.diagnostic(
-                        label,
-                        p,
-                        "pan_ring_relative_std",
-                        "9x9 ring inside the glare (L30)",
-                    );
-                }
-            }
+            // L33 (1)–(5) and L36 (2)–(4), (6), (11): the dark instant, still at both instants,
+            // the pan's uncrowded tracks flux-normalised, the planetary points, O-U16-T and the
+            // pins of reach, focal length and margin (`shimmer.rs`).
+            shimmer::gate(&mut g, j);
         }
         17 => {
             for name in ["kiesel", "thalassa"] {
@@ -587,49 +502,41 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                 "observer",
             ] {
                 let j = route(&mut g, r, name, false);
-                for (p, v) in [
-                    ("universe.cpu_us.total.p99", 500.),
-                    ("cpu.select_us.p99", 500.),
-                    ("universe.startup_ms", 3000.),
-                    ("universe.gpu_ms.overlay_3d.p99_all", 0.1),
-                    ("vram.total", 3e9 - 1.),
-                ] {
-                    g.upper(name, j, p, v);
+                g.upper(name, j, "vram.total", 3e9 - 1.);
+                // L36 (10), (11), L37 (5): every time line is gated only on guarded runs
+                // (budgets.rs); the acceptance run's own route reports are unguarded records.
+                let mut records = vec![
+                    "universe.gpu_ms.lighting_delta.unocculted.p99_all",
+                    "universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+                    "universe.gpu_ms.lighting_delta.eclipse.p99_all",
+                    "universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+                    "universe.gpu_ms.overlay_3d.p99_all",
+                    "universe.cpu_us.total.p99",
+                    "cpu.select_us.p99",
+                    "universe.startup_ms",
+                    "universe.gpu_ms.far_terrain.p99_all",
+                    "universe.gpu_ms.far_terrain.frames_recorded",
+                    "universe.gpu_ms.sky_layer.p99_all",
+                ];
+                if name == "zoom" {
+                    records.push("universe.gpu_ms.galaxy_volume.p99_all");
                 }
-                if name == "night" || name == "zoom" {
-                    g.upper(
+                for p in records {
+                    g.diagnostic(
                         name,
                         j,
-                        if name == "zoom" {
-                            "universe.gpu_ms.galaxy_volume.p99_all"
-                        } else {
-                            "universe.gpu_ms.sky_layer.p99_all"
-                        },
-                        if name == "zoom" { 0.6 } else { 0.25 },
+                        p,
+                        "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))",
                     );
                 }
-                let delta = j
-                    .at("universe.gpu_ms.lighting_delta")
-                    .unwrap_or(&Json::Null);
-                let mut measured = 0;
-                for (group, limit) in [("unocculted", 0.20), ("eclipse", 0.35)] {
-                    if let Some(n) = delta
-                        .at(&format!("{group}.frames_requested"))
-                        .and_then(Json::as_i64)
-                        && n > 0
-                    {
-                        g.upper(name, delta, &format!("{group}.p99_all"), limit);
-                        measured += n;
-                    }
-                }
-                g.flag(
-                    &format!("{name} lighting samples classified"),
-                    j.at("frames.count")
-                        .and_then(Json::as_i64)
-                        .map(|total| total > 0 && measured == total),
-                );
             }
             let j = get(r, "inspection-resources");
+            // L32 (8): the resources pose draws a far body (and fails without its timestamp
+            // or the allocator report).
+            g.flag(
+                "U22 resources pose draws a far body (far_terrain_drawn)",
+                j.get("far_terrain_drawn").and_then(Json::as_bool),
+            );
             g.upper("U22", j, "e4_extra_allocated_bytes", 96e6);
             g.upper("U22", j, "live_pipelines", 63.);
             let edges = array(j, "body_edges_m");
@@ -661,6 +568,9 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                     .and_then(Json::as_i64)
                     .map(|n| n == total),
             );
+            // Every time line of every route on the idle machine: the first three valid guarded
+            // runs of the submitted code state, every attempt listed (L36 (10), (11), L37 (5)).
+            budgets::gate(&mut g, r);
         }
         23 => {
             g.test_gate(r, 23);
@@ -835,54 +745,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn u16_uses_the_darkest_shot_and_the_raw_planet_aperture() {
-        let verdict = |count, shot: f64, point: f64| {
-            let j = Json::object()
-                .with("tick", 8)
-                .with("darkest_tick", 8)
-                .with("evening_crossing_tick", 4)
-                .with("sunrise_tick", 12)
-                .with("night_detections", count)
-                .with("pan_display_relative_std_max", shot)
-                .with("pan_relative_std_max", 0.05141)
-                .with(
-                    "night_start",
-                    Json::object()
-                        .with("night_detections", 245)
-                        .with("pan_display_relative_std_max", 0.12354)
-                        .with("still_std_max", 0.001391),
-                )
-                .with("noon_detections", 0)
-                .with("zenith_radiance", 2e-9)
-                .with(
-                    "planetary_points",
-                    vec![
-                        Json::object()
-                            .with("source_contrast_codes", 255)
-                            .with("still_std", 0.)
-                            .with("pan_raw_relative_std", 0.10),
-                    ],
-                )
-                .with(
-                    "darkest_planetary_points",
-                    vec![
-                        Json::object()
-                            .with("source_contrast_codes", 255)
-                            .with("still_std", 0.)
-                            .with("pan_raw_relative_std", point)
-                            .with("pan_ring_relative_std", 0.03625),
-                    ],
-                );
-            let r = Records::from([("probe-shimmer".into(), Json::object().with("data", j))]);
-            gate(16, &r, &[]).status()
-        };
-        assert_eq!(verdict(300, 0.02, 0.02), "pass");
-        assert_eq!(verdict(299, 0.02, 0.02), "fail");
-        assert_eq!(verdict(300, 0.0201, 0.02), "fail");
-        assert_eq!(verdict(300, 0.02, 0.0201), "fail");
     }
 
     #[test]

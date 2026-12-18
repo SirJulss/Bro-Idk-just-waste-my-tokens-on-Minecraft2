@@ -48,7 +48,18 @@ pub struct LightRecord {
     pub shadow: SelfShadow,
     /// Count, first and second global indices, reserved. Unused lanes are zero.
     pub occluders: [u32; 4],
-    pub reserved: [[u32; 4]; 5],
+    /// Far-body prefilter (L17). x, slots 1 and above: share of this body's light
+    /// that the analytic far cube and the point carry instead of the lit terrain
+    /// (0 keeps the terrain fully lit, 1 leaves it dark and opaque). y: weight of
+    /// the footprint prefilter of the terrain's own shading (0 off: shade the
+    /// G-buffer surface itself). z: §5.3 geometry weight. w: subpixel material weight.
+    pub far: [f32; 4],
+    /// x: rim weight (L32, §6.6): the coverage after TAA is normalised to the projected
+    /// reference hull. y: 1 while the body's terrain is drawn, so that a nearer body's
+    /// rim keeps its relief in front of this body's disc (§6.6); 0 for a pure point, a
+    /// body hidden behind the sun and a body that is not shown. z, w reserved. At byte 192.
+    pub rim: [f32; 4],
+    pub reserved: [[u32; 4]; 3],
 }
 
 /// Oriented reference box in F, half extents in metres, atmospheric glow in RGB.
@@ -70,7 +81,7 @@ pub struct UniverseData {
     /// Camera-relative star centre and emitting half-edge, in metres.
     pub star: [f32; 4],
     pub air: CameraAir,
-    /// Pre-exposure, neutral map-fill irradiance, camera altitude (m), reserved.
+    /// Pre-exposure, neutral map-fill irradiance, camera altitude (m), visual sky-floor share.
     pub exposure_fill: [f32; 4],
     /// Sixteen column fractions sampled uniformly from sea level to air top.
     pub columns: [[f32; 4]; 4],
@@ -79,7 +90,13 @@ pub struct UniverseData {
     pub reserved_header: [[u32; 4]; 6],
     pub lights: [LightRecord; MAX_LIGHT_SLOTS],
     pub occluders: [OccluderRecord; MAX_OCCLUDERS],
-    pub reserved_tail: [[u32; 4]; 208],
+    /// Per slot, the six face radiances (+X, −X, +Y, −Y, +Z, −Z in body axes) of the
+    /// analytic far cube: unobscured pre-exposed Lambert RGB after camera extinction.
+    /// Alpha is the face-mean stellar visibility. Terrain applies its local eclipse.
+    pub far_faces: [[[f32; 4]; 6]; MAX_LIGHT_SLOTS],
+    /// Linear D19 material reflectance before lighting, haze and exposure; alpha reserved.
+    pub face_albedo: [[[f32; 4]; 6]; MAX_LIGHT_SLOTS],
+    pub reserved_tail: [[u32; 4]; 16],
 }
 impl Default for UniverseData {
     fn default() -> Self {

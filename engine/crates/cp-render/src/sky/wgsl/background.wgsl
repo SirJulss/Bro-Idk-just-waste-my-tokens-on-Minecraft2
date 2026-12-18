@@ -1,6 +1,20 @@
 #include "sky/solar.wgsl"
 #include "common/octahedral.wgsl"
 
+// The Milky Way panorama's radiance at `uv` (gain included), with its contrast
+// (`SkyRenderer::set_diffuse_contrast`): below the reference luminance the radiance falls by
+// (L / reference)^exponent.
+// Evaluate contrast on the light reaching the eye through clear air.
+// Attenuation of the radiance itself is applied once by the caller.
+fn panorama_radiance(uv: vec2f, transmission: vec3f) -> vec3f {
+    let diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb;
+    if sky.glow_contrast.x <= 0. {
+        return diffuse;
+    }
+    let l = dot(diffuse * transmission, vec3f(0.2126, 0.7152, 0.0722));
+    return diffuse * pow(clamp(l / sky.glow_contrast.y, 0., 1.), sky.glow_contrast.x);
+}
+
 struct PanoramaVertex {
     @builtin(position) position: vec4f,
     @location(0) galactic_ray: vec3f,
@@ -24,8 +38,9 @@ fn panorama_fragment(in: PanoramaVertex) -> @location(0) vec4f {
     let inv_length = inverseSqrt(dot(in.galactic_ray, in.galactic_ray));
     // Octahedral projection divides by the L1 norm, cancelling any ray length.
     let uv = octahedral_encode(in.galactic_ray.xzy);
-    let diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb;
-    let hdr = diffuse * (sky.viewport.w * t) * extinction_at_sine(in.height * inv_length);
+    let transmission = extinction_at_sine(in.height * inv_length);
+    let diffuse = panorama_radiance(uv, transmission);
+    let hdr = diffuse * (sky.viewport.w * t) * transmission;
     return vec4f(clamp(hdr, vec3f(0), vec3f(60000)), 0);
 }
 
@@ -51,10 +66,11 @@ fn galaxy_accumulate(samples: mat4x2f, step: f32, incoming: vec2f) -> vec2f {
     return vec2f(incoming.x + dot(weight, emit * integral), entry.w * t.w);
 }
 
-// Slab intersection in home-relative parsecs: catalogue support is 20 kpc by
-// 2.5 kpc (half extents). March the intersected chord, even for an external eye.
+// Slab intersection in home-relative parsecs: the volume spans 20 kpc by 5 kpc (half extents,
+// `cp_universe::galaxy::VOLUME_HALF_EXTENT_PC`). March the intersected chord, even for an
+// external eye.
 fn galaxy(dir: vec3<f32>) -> f32 {
-    let half_size = vec3<f32>(20000.0, 2500.0, 20000.0);
+    let half_size = vec3<f32>(20000.0, 5000.0, 20000.0);
     let origin = -sky.volume_centre_steps.xyz;
     let safe_dir = select(vec3<f32>(1e-20), dir, abs(dir)>vec3<f32>(1e-20));
     let a = (-half_size - origin) / safe_dir;
@@ -99,6 +115,16 @@ fn galaxy(dir: vec3<f32>) -> f32 {
     return transfer.x;
 }
 
+// The colour of the galaxy volume along `dir`: the bulge's warm light where the ray passes close
+// to the galactic centre, the disc's blue-white beyond (`cp_universe::galaxy::DISC_COLOR`). One
+// evaluation per pixel from the ray's closest approach, outside the march.
+fn galaxy_tint(dir: vec3<f32>) -> vec3<f32> {
+    let origin = -sky.volume_centre_steps.xyz;
+    let closest = origin + dir * max(0.0, -dot(origin, dir));
+    let r = vec2f(length(closest.xz) / sky.volume_disc.w, closest.y / sky.volume_bulge.w);
+    return mix(sky.volume_disc.rgb, sky.volume_bulge.rgb, exp(-dot(r, r)));
+}
+
 // Solar RGB is unattenuated incident flux. Foreground geometry and points
 // cover only faces behind them; the integrated CPU visibility is for splats.
 fn sunlight(ray: vec3f, pixel: vec2f, t: f32) -> vec4f {
@@ -138,6 +164,8 @@ fn sunlight(ray: vec3f, pixel: vec2f, t: f32) -> vec4f {
     if coverage < 1. && t > 0. {
         radiance += (1. - coverage) * t * sky.solar.params.w * exp(-corona_distance(ray) / sky.solar.flux_width.w);
     }
+    // The glare share of a small resolved sun is drawn by its splat (`splat.wgsl`).
+    radiance *= 1. - sky.solar.sampling.w;
     return vec4f(sky.solar.flux_width.rgb * (sky.viewport.w * radiance) * extinction(ray), coverage);
 }
 
@@ -152,12 +180,14 @@ fn diffuse_background(in: PanoramaVertex) -> @location(0) vec4f {
     if t == 0. { return vec4f(0); }
     let inv_length = inverseSqrt(dot(in.galactic_ray, in.galactic_ray));
     let weight = sky.stars.z;
-    var radiance = vec3f(galaxy(in.galactic_ray * inv_length) * weight);
+    let galactic = in.galactic_ray * inv_length;
+    let transmission = extinction_at_sine(in.height * inv_length);
+    var radiance = galaxy(galactic) * weight * galaxy_tint(galactic);
     if weight < 1. {
         let uv = octahedral_encode(in.galactic_ray.xzy);
-        radiance += textureSampleLevel(panorama, linear_sampler, uv, 0.).rgb * sky.glow_scale.rgb * (1. - weight);
+        radiance += panorama_radiance(uv, transmission) * (1. - weight);
     }
-    let hdr = radiance * (sky.viewport.w * t) * extinction_at_sine(in.height * inv_length);
+    let hdr = radiance * (sky.viewport.w * t) * transmission;
     return vec4f(clamp(hdr, vec3f(0), vec3f(60000)), 0);
 }
 
@@ -171,16 +201,17 @@ fn sky_background(pixel: vec2f, resolved_sun: bool) -> vec4f {
     let ray = normalize(world);
     let gal = (transpose(sky.galaxy_to_render) * vec4<f32>(ray, 0.0)).xyz;
     let weight = sky.stars.z;
+    let transmission = extinction(ray);
     var diffuse = vec3<f32>(0.0);
     if weight < 1.0 {
         let uv = octahedral_encode(gal.xzy);
-        diffuse = textureSampleLevel(panorama, linear_sampler, uv, 0.0).rgb * sky.glow_scale.rgb * (1.0 - weight);
+        diffuse = panorama_radiance(uv, transmission) * (1.0 - weight);
     }
     if weight > 0.0 {
-        diffuse += vec3<f32>(galaxy(gal) * weight);
+        diffuse += galaxy(gal) * weight * galaxy_tint(gal);
     }
     var solar = vec4f(0);
     if resolved_sun { solar = sunlight(ray,pixel,t); }
-    let hdr = diffuse * (sky.viewport.w * t * (1.-solar.a)) * extinction(ray) + solar.rgb;
+    let hdr = diffuse * (sky.viewport.w * t * (1.-solar.a)) * transmission + solar.rgb;
     return vec4<f32>(clamp(hdr, vec3<f32>(0.0), vec3<f32>(60000.0)), 0.0);
 }
