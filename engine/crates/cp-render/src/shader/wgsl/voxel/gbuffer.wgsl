@@ -318,6 +318,22 @@ fn residency_color(age_ms: u32, level: u32) -> vec3<f32> {
     return lod_color(level) * 0.5;
 }
 
+// How far (m) a corner of coarse water `above` metres over the sea level of its face moves down
+// to it (see vs_voxel). Below level 4 a water top lies at most half a cell above the sea level.
+// From level 4 on (cp_worldgen's FAR_CANOPY_MIN_LEVEL) the render source fills the cell that
+// holds the sea level with water (UNIVERSUM.md L29), so its top lies up to a whole cell above.
+// Always less than a cell: the top stays over its cell's bottom as drawn (far_mirror) and so
+// inside the item's box (item_bounds).
+fn water_drop(above: f32, cell: i32, object_flags: u32) -> f32 {
+    // frame.body.w is the sea level of the render frame's body, the grid that does not move in
+    // that frame. Another body's water (bit 4) has nothing to do with it.
+    if (object_flags & 16u) != 0u {
+        return 0.0;
+    }
+    let reach = above <= 0.5 * f32(cell) || (cell >= 16i && above < f32(cell));
+    return select(0.0, above, above > 0.0 && reach);
+}
+
 @vertex
 fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) -> VoxelVertex {
     // Bit 31 of the item index marks the draws of the late phase of Hi-Z culling.
@@ -346,30 +362,31 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
 
     // Position: integer offset from the anchor first, then the matrix with the fraction.
     let cell_size = item_cell_size(item);
-    let local = (item.origin - object.anchor) + lattice * cell_size;
+    let mirrored = far_mirror(item.origin + lattice * cell_size, item_level(item), object);
+    let local = (item.origin - object.anchor) + lattice * cell_size + mirrored;
     var clip = object.local_to_clip * vec4<f32>(vec3<f32>(local), 1.0);
     // How far the corner moves from its lattice place (object axes, m), see below.
     var moved = vec3<f32>(0.0);
-    // The sea of a cube body never stands above its sea level. A coarse column's water top is
-    // the top of the last cell whose centre lies below the sea level, up to half a cell off
-    // it (+3, -5, +11, -21, +43 m on Heimat's levels 3 to 7), so neighbouring levels' seas
-    // differed by 8 to 128 m and every level border was a step with a wall on open water
-    // (beauty review E3, round 2). A corner of a fluid quad up to half a cell above its
-    // face's sea level moves down to it along the face's axis: the seas of the levels that
-    // stood too high (3, 5, 7) lie at the sea level, and the steps to the others shrink to
-    // 5, 21 and 85 m. The land beside a lowered sea shows its side, which the mesher emits
-    // against water.
+    // The voxel data of a cube body's coarse sea misses the sea level, because a water top is a
+    // lattice plane. Under the point rule (levels 1 to 3, and every level of E3) it is the top
+    // of the last cell whose centre lies below the sea level, up to half a cell off it. From
+    // level 4 on the render source covers level 0 (UNIVERSUM.md L29) and lifts land and sea
+    // alike by half a cell: the cell that holds the sea level is water, and its top stands up
+    // to a whole cell too high (Heimat's +Z at levels 4 to 9: 11, 11, 43, 43, 171, 171 m; -Z:
+    // 5, 21, 21, 85 m, then 171 m twice where far_mirror draws them). Left there, every level
+    // border is a step with a wall on open water (beauty review E3, round 2; U17, Kiesel's frame
+    // 390). So each corner that stands too high (water_drop) moves down to the sea level of its
+    // face along the face's axis. The land beside a lowered sea shows its side, which the mesher
+    // emits against water.
     //
-    // The levels that stand too low are not raised: beside a raised sea a coarse column of
-    // land whose top lies below the sea level (its surface lies above it, its last cell
-    // centre below) left the sea open from the side, and raising those tops as well opened
-    // the crests of the body's edges, whose cells reach above the neighbouring face (the
-    // Holes view found both; a recorded limit until the generator puts every level's sea at
-    // the sea level).
+    // A sea that stands too low (the point rule's other half) is not raised: beside a raised
+    // sea a coarse column of land whose top lies below the sea level (its surface lies above
+    // it, its last cell centre below) left the sea open from the side, and raising those tops
+    // as well opened the crests of the body's edges, whose cells reach above the neighbouring
+    // face (the Holes view found both).
     if frame.body.w > 0.0 && item_layer(item) == LAYER_FLUID && cell_size > 1i && item_up_mode(item) != UP_LEGACY {
         let centre = vec3<i32>(bitcast<i32>(object.reserved));
-        let from_centre = vec3<f32>(item.origin + lattice * cell_size - centre);
-        let half_cell = 0.5 * f32(cell_size);
+        let from_centre = vec3<f32>(item.origin + lattice * cell_size + mirrored - centre);
         let altitude = abs(from_centre) - vec3<f32>(frame.body.w);
         // The face is the owner of the quad's cell (the item's up mode; per cell: the dominant
         // axis of the cell's centre). Nothing moves within a cell of an edge of the body,
@@ -382,10 +399,10 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
         let own = select(select(altitude.x, altitude.y, sea_axis == 1u), altitude.z, sea_axis == 2u);
         let others = select(select(altitude.yz, altitude.zx, sea_axis == 1u), altitude.xy, sea_axis == 2u);
         let inner = max(others.x, others.y) <= -f32(cell_size);
-        let reach = own > 0.0 && own <= half_cell;
-        if inner && reach {
+        let drop = water_drop(own, cell_size, object.flags);
+        if inner && drop > 0.0 {
             let sea_sign = select(1.0, -1.0, (sea_face & 1u) == 1u);
-            moved = -vec3<f32>(axis_unit(sea_axis)) * (own * sea_sign);
+            moved = -vec3<f32>(axis_unit(sea_axis)) * (drop * sea_sign);
         }
         clip += object.local_to_clip[0] * moved.x + object.local_to_clip[1] * moved.y
             + object.local_to_clip[2] * moved.z;
@@ -411,7 +428,13 @@ fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) 
     if holes_back {
         // At most to half its size along each edge: shrunk further, a face seen edge-on
         // turned inside out and stuck out of the far side of its cells by the capped slide.
-        let half = 0.5 * vec2<f32>(f32(width), f32(height)) * f32(cell_size);
+        // Its size as drawn: far_mirror squeezes the cells between the planes it moves and those
+        // it leaves, and by half of their lattice size they turned inside out (U18, 19 December).
+        let low = item.origin + (cell + plane) * cell_size;
+        let high = low + (axis_unit(u_axis) * i32(width) + axis_unit(v_axis) * i32(height)) * cell_size;
+        let drawn = vec3<f32>(high + far_mirror(high, item_level(item), object)
+            - low - far_mirror(low, item_level(item), object));
+        let half = 0.5 * vec2<f32>(axis_component(drawn, u_axis), axis_component(drawn, v_axis));
         push = -outward * min(abs(push), half);
     }
     var out: VoxelVertex;

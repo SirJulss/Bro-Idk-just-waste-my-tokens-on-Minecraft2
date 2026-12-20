@@ -323,7 +323,7 @@ pub fn run(args: &ShotArgs) -> Result<ShotInfo, Failure> {
     // The showcase leaves Heimat's test landmarks out unless asked for: grey towers in the
     // open sea, a fin and the structure set read as rendering errors in an image (beauty
     // review E3, round 3). Every probe and benchmark keeps them.
-    let mut session = CubeSession::open_with(
+    let mut session = CubeSession::open_shot(
         &SessionOptions {
             width: args.width,
             height: args.height,

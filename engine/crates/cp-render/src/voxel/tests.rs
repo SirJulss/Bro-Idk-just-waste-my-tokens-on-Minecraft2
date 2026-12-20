@@ -1185,8 +1185,8 @@ fn check_culled_fragments(
             "{what}: item {index}"
         );
         // Items outside the frustum keep the history of an earlier frame.
-        let culled =
-            occluded != 0 && super::cull::slot_masks(item, &objects[item.object as usize], false).2;
+        let culled = occluded != 0
+            && super::cull::slot_masks(item, &objects[item.object as usize], Default::default()).2;
         seen.items += usize::from(culled);
         let chunk = probe.scene().item_chunk(index).expect("the item's chunk");
         let fade = if culled { Fade::FULL } else { Fade::HIDDEN };
@@ -1353,3 +1353,125 @@ fn hiz_culls_only_items_the_final_depth_hides() {
         push.items
     );
 }
+
+/// The plane above a negative face at which a far level draws one cell (UNIVERSUM.md L29, U12):
+/// Heimat's lattice, an eye straight above it, every draw mode of the device.
+#[test]
+fn far_levels_draw_the_planes_above_negative_faces_further_in() {
+    let test = "far_levels_draw_the_planes_above_negative_faces_further_in";
+    let Some(gpu) = context_or_skip(test) else {
+        return;
+    };
+    const CENTRE: i32 = 1365;
+    let mut renderer = renderer(&gpu, 64);
+    let grid = renderer
+        .scene_mut()
+        .add_object(ObjectDesc {
+            bounds: IAabb::new(IVec3::splat(-32_768), IVec3::splat(32_768)),
+            pose: GridPose {
+                translation: DVec3::splat(-f64::from(CENTRE)),
+                ..GridPose::IDENTITY
+            },
+        })
+        .unwrap();
+    renderer
+        .scene_mut()
+        .set_object_lattice_centre(grid, CENTRE)
+        .unwrap();
+    let target = HeadlessTarget::new(&gpu, 64, 48, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+    let mut drawn_at = |level: u8, face: Face, plane: i32, above: f64, mirror| {
+        let size = 1_i32 << level;
+        let out = face.normal().as_dvec3();
+        let mut min = IVec3::ZERO;
+        min[face.axis()] = if face.is_negative() {
+            plane
+        } else {
+            plane - size
+        };
+        let origin = min.map(|c| c.div_euclid(32 * size) * 32 * size);
+        let cell = ((min - origin) / size).to_array().map(|c| c as u8);
+        let mut counts = [0; 12];
+        counts[storage_slot(face)] = 1;
+        let mut layers = [LayerCounts::EMPTY; 3];
+        layers[MeshLayer::Opaque as usize] = LayerCounts::from_slots(counts);
+        let scene = renderer.scene_mut();
+        scene.set_object_far_mirror(grid, mirror).unwrap();
+        let chunk = scene
+            .insert_chunk(&ChunkUpload {
+                object: grid,
+                quads: &[PackedQuad::new(cell, 1, 1, face, MaterialId(0), 0, false).unwrap()],
+                origin,
+                level,
+                layers,
+            })
+            .unwrap();
+        scene.set_up_mode(chunk, UpMode::Face(face)).unwrap();
+        scene.flush_all_uploads(&gpu);
+        // The eye `above` metres above the lattice plane, over the middle of the cell.
+        let mut eye = min.as_dvec3() + 0.5 * f64::from(size) - f64::from(CENTRE);
+        eye[face.axis()] = f64::from(plane - CENTRE) + above * out[face.axis()];
+        let up = if face.axis() == 1 { DVec3::X } else { DVec3::Y };
+        let camera = Camera::look_at(eye, eye - out, up, 0.02);
+        let mut seen = Vec::new();
+        for mode in renderer.available_draw_modes().to_vec() {
+            renderer.set_draw_mode(mode).unwrap();
+            renderer.request_depth_readback();
+            renderer
+                .render(
+                    &gpu,
+                    &FrameInput {
+                        camera: &camera,
+                        lighting: &Lighting::default(),
+                        target: target.view(),
+                        target_size: target.size(),
+                        overlay: None,
+                    },
+                )
+                .unwrap();
+            let depth = f64::from(renderer.take_depth(&gpu).unwrap().unwrap().at(32, 24));
+            seen.push((depth > 0.0).then(|| {
+                let d = f64::from(cp_core::math::Z_NEAR) / depth - above;
+                (d * 100.0).round() / 100.0
+            }));
+        }
+        renderer.scene_mut().remove_chunk(chunk).unwrap();
+        assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+        seen[0]
+    };
+    // Heimat: from the plane -75 * 256 m outwards, on levels 8 and 9.
+    let mirror = Some((75, 9));
+    for face in Face::ALL {
+        let outer = |cells: i32, level: u8| {
+            let plane = cells << level;
+            if face.is_negative() { -plane } else { plane }
+        };
+        let moved = if face.is_negative() { 170.0 } else { 0.0 };
+        for (cells, level, want) in [
+            (75, 8, moved),
+            (76, 8, moved),
+            (38, 9, moved),
+            // The planes below the surface, and the levels on either side.
+            (74, 8, 0.0),
+            (37, 9, 0.0),
+            (150, 7, 0.0),
+            (19, 10, 0.0),
+        ] {
+            let plane = outer(cells, level);
+            assert_eq!(
+                drawn_at(level, face, plane, 900.0, mirror),
+                Some(want),
+                "{face:?} level {level} plane {plane}"
+            );
+            assert_eq!(drawn_at(level, face, plane, 900.0, None), Some(0.0));
+        }
+    }
+    // An eye below the lattice plane and above the drawn one still sees it.
+    assert_eq!(
+        drawn_at(8, Face::NegZ, -19_200, -100.0, mirror),
+        Some(170.0)
+    );
+    assert_eq!(drawn_at(8, Face::NegZ, -19_200, -100.0, None), None);
+}
+
+#[path = "sea_tests.rs"]
+mod sea_tests;

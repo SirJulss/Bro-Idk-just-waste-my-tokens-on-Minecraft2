@@ -14,8 +14,9 @@
             "scene": "Body(BodyId(1))",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 0.0008854166666666666,
-            "preceding_median": 0.012843605324074074,
+            "image_step": 0.0000028935185185185184,
+            "preceding_median": 0.000009162808641975309,
+            "raw_image_pass": true,
             "image_pass": true
           },
           {
@@ -25,8 +26,36 @@
             "scene": "Body(BodyId(2))",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 1.1712268518518518,
-            "preceding_median": 1.2281143904320988,
+            "image_step": 1.3065253665123457,
+            "preceding_median": 1.3837943672839508,
+            "raw_image_pass": true,
+            "held_fixed": [
+              {
+                "frame": 1764,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": null,
+                "switched_image_step": null,
+                "held_image_step": null
+              },
+              {
+                "frame": 1765,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": 90551,
+                "switched_image_step": 1.3065253665123457,
+                "held_image_step": 1.3065253665123457
+              },
+              {
+                "frame": 1766,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": 89969,
+                "switched_image_step": 1.2923929398148148,
+                "held_image_step": 1.2923929398148148
+              }
+            ],
+            "held_identical": true,
             "image_pass": true
           }
         ],
@@ -44,8 +73,9 @@
             "scene": "Body(BodyId(1))",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 0.07972993827160493,
-            "preceding_median": 0.07322193287037038,
+            "image_step": 0.0793455825617284,
+            "preceding_median": 0.0730832851080247,
+            "raw_image_pass": true,
             "image_pass": true
           },
           {
@@ -55,8 +85,36 @@
             "scene": "System",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 0.007512056327160494,
-            "preceding_median": 0.003848861882716049,
+            "image_step": 0.00045910493827160494,
+            "preceding_median": 0.00009548611111111112,
+            "raw_image_pass": false,
+            "held_fixed": [
+              {
+                "frame": 720,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": null,
+                "switched_image_step": null,
+                "held_image_step": null
+              },
+              {
+                "frame": 721,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": 178,
+                "switched_image_step": 0.00045910493827160494,
+                "held_image_step": 0.00045910493827160494
+              },
+              {
+                "frame": 722,
+                "held_scene": "Body(BodyId(1))",
+                "different_pixels": 0,
+                "held_changed_pixels": 187,
+                "switched_image_step": 0.0005246913580246914,
+                "held_image_step": 0.0005246913580246914
+              }
+            ],
+            "held_identical": true,
             "image_pass": true
           },
           {
@@ -66,8 +124,36 @@
             "scene": "Body(BodyId(5))",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 0.31318431712962963,
-            "preceding_median": 0.2799238040123457,
+            "image_step": 0.13915846836419754,
+            "preceding_median": 0.11730348186728395,
+            "raw_image_pass": true,
+            "held_fixed": [
+              {
+                "frame": 795,
+                "held_scene": "System",
+                "different_pixels": 0,
+                "held_changed_pixels": null,
+                "switched_image_step": null,
+                "held_image_step": null
+              },
+              {
+                "frame": 796,
+                "held_scene": "System",
+                "different_pixels": 0,
+                "held_changed_pixels": 13001,
+                "switched_image_step": 0.13915846836419754,
+                "held_image_step": 0.13915846836419754
+              },
+              {
+                "frame": 797,
+                "held_scene": "System",
+                "different_pixels": 0,
+                "held_changed_pixels": 13362,
+                "switched_image_step": 0.14320264274691358,
+                "held_image_step": 0.14320264274691358
+              }
+            ],
+            "held_identical": true,
             "image_pass": true
           },
           {
@@ -77,8 +163,9 @@
             "scene": "Body(BodyId(5))",
             "taa_cut": false,
             "instant_switches": 0,
-            "image_step": 0.10005353009259259,
-            "preceding_median": 0.14126615547839505,
+            "image_step": 0.07225260416666666,
+            "preceding_median": 0.07141179591049382,
+            "raw_image_pass": true,
             "image_pass": true
           }
         ],

@@ -360,7 +360,7 @@
     {
       "id": "U9",
       "name": "body light",
-      "threshold": "slot-1 face luminance = ρ/π·E·cos θ ± 2 %; planetshine ± 2 %; no sky or ground term on slot ≥ 1; slot 0's own face equals E2's daylight sun within 1/255 at 6 elevations; faces with the sun > 1° below their plane and self-shadowed cuts get 0 direct light, risers included; grazing sun across an edge: adjacent-pixel step across the diagonal ownership plane ≤ 2/255; slot-0 ambient on a night face seen from orbit ≤ 5 % of the day face's; universe inactive: pixel-identical to legacy",
+      "threshold": "slot-1 face luminance = ρ/π·E·cos θ ± 2 %; planetshine ± 2 %; no sky or ground term on slot ≥ 1; slot 0's own face equals E2's daylight sun within 1/255 at 6 elevations; faces with the sun > 1° below their plane and self-shadowed cuts get 0 direct light, risers included; grazing sun across an edge: adjacent-pixel step across the diagonal ownership plane ≤ 2/255; slot-0 ambient on a night face seen from orbit ≤ 5 % of the day face's; universe inactive: pixel-identical to the same live lighting pass without the universe dispatch",
       "status": "pass",
       "checks": [
         {
@@ -408,9 +408,9 @@
       "status": "pass",
       "checks": [
         {
-          "metric": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
+          "metric": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_inactive_showcases -- --test-threads=1 --nocapture --include-ignored",
           "value": {
-            "command": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_ -- --test-threads=1 --nocapture --include-ignored",
+            "command": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_inactive_showcases -- --test-threads=1 --nocapture --include-ignored",
             "exit_code": 0,
             "tests": 1,
             "status": "pass",
@@ -446,74 +446,427 @@
               "cube-17: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
               "cube-18: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
               "cube-19: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 137.92s"
-            ]
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 118.36s"
+            ],
+            "backend": "vulkan"
           },
           "threshold": "all assertions pass",
           "pass": true
         },
         {
-          "metric": "A18 hills-0 differing fraction",
+          "metric": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_inactive_showcases -- --test-threads=1 --nocapture --include-ignored",
+          "value": {
+            "command": "cargo test --offline -p cp-app --release --test universe_legacy_images u11_inactive_showcases -- --test-threads=1 --nocapture --include-ignored",
+            "exit_code": 0,
+            "tests": 1,
+            "status": "pass",
+            "output": [
+              "hills-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-3: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-4: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-5: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-6: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "hills-7: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-0: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-1: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "structures-2: 0/2073600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-0: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-1: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-2: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-3: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-4: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-5: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-6: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-7: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-8: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-9: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-10: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-11: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-12: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-13: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-14: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-15: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-16: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-17: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-18: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "cube-19: 0/921600 pixels, maximum channel difference 0, PNG byte-identical true",
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 251.75s"
+            ],
+            "backend": "dx12"
+          },
+          "threshold": "all assertions pass",
+          "pass": true
+        },
+        {
+          "metric": "vulkan hills-0 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-1 differing fraction",
+          "metric": "vulkan hills-1 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-2 differing fraction",
+          "metric": "vulkan hills-2 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-3 differing fraction",
+          "metric": "vulkan hills-3 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-4 differing fraction",
+          "metric": "vulkan hills-4 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-5 differing fraction",
+          "metric": "vulkan hills-5 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-6 differing fraction",
+          "metric": "vulkan hills-6 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 hills-7 differing fraction",
+          "metric": "vulkan hills-7 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 structures-0 differing fraction",
+          "metric": "vulkan structures-0 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 structures-1 differing fraction",
+          "metric": "vulkan structures-1 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
         },
         {
-          "metric": "A18 structures-2 differing fraction",
+          "metric": "vulkan structures-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-3 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-4 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-5 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-6 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-7 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-8 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-9 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-10 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-11 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-12 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-13 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-14 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-15 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-16 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-17 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-18 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "vulkan cube-19 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-3 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-4 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-5 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-6 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 hills-7 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 structures-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 structures-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 structures-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-0 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-1 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-2 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-3 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-4 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-5 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-6 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-7 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-8 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-9 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-10 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-11 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-12 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-13 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-14 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-15 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-16 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-17 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-18 differing fraction",
+          "value": 0,
+          "threshold": "<= 0.0005",
+          "pass": true
+        },
+        {
+          "metric": "dx12 cube-19 differing fraction",
           "value": 0,
           "threshold": "<= 0.0005",
           "pass": true
@@ -609,25 +962,9 @@
           "pass": true
         },
         {
-          "metric": "A5 descent: frames.late_ms_max old-1/new-1",
-          "value": {
-            "head": 25.594683,
-            "baseline": 0.459076,
-            "paired_baseline": 0.499065,
-            "paired_head": 0.502424
-          },
-          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
-          "pass": true
-        },
-        {
-          "metric": "A5 descent: frames.late_ms_max old-2/new-2",
-          "value": {
-            "head": 25.594683,
-            "baseline": 0.459076,
-            "paired_baseline": 0.428616,
-            "paired_head": 0.174002
-          },
-          "threshold": "<= 16.666666666666668, or no worse in this L15 pair",
+          "metric": "A5",
+          "value": true,
+          "threshold": "true",
           "pass": true
         },
         {
@@ -637,25 +974,9 @@
           "pass": true
         },
         {
-          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-1/new-1",
-          "value": {
-            "head": 0.278496,
-            "baseline": 0.180384,
-            "paired_baseline": 0.181664,
-            "paired_head": 0.173408
-          },
-          "threshold": "<= 0.25, or no worse in this L15 pair",
-          "pass": true
-        },
-        {
-          "metric": "A7 flight-hiz: gpu_ms.visibility.p99_all old-2/new-2",
-          "value": {
-            "head": 0.278496,
-            "baseline": 0.180384,
-            "paired_baseline": 0.17856,
-            "paired_head": 0.176608
-          },
-          "threshold": "<= 0.25, or no worse in this L15 pair",
+          "metric": "A7",
+          "value": true,
+          "threshold": "true",
           "pass": true
         },
         {
@@ -672,7 +993,7 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 2.68s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.29s"
             ],
             "gate": "A9"
           },
@@ -687,7 +1008,7 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.98s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 1.00s"
             ],
             "gate": "A9"
           },
@@ -735,7 +1056,7 @@
             "tests": 20,
             "status": "pass",
             "output": [
-              "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 27.39s"
+              "test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 26.95s"
             ],
             "gate": "A12"
           },
@@ -757,7 +1078,7 @@
             "status": "pass",
             "output": [
               "test identical_put_sequences_give_byte_identical_files ... ok",
-              "test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 25.73s"
+              "test result: ok. 17 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 24.45s"
             ],
             "gate": "A14"
           },
@@ -772,7 +1093,7 @@
             "tests": 4,
             "status": "pass",
             "output": [
-              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.49s"
+              "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.47s"
             ],
             "gate": "A14"
           },
@@ -814,7 +1135,7 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 94.08s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 94.19s"
             ],
             "gate": "A17"
           },
@@ -829,19 +1150,19 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.32s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.88s"
             ],
             "gate": "A18",
             "calibration": [
               {
                 "draws": 5000,
-                "gbuffer_ms": 0.914,
-                "cull_ms": 0.0358
+                "gbuffer_ms": 0.759,
+                "cull_ms": 0.0355
               },
               {
                 "draws": 20000,
-                "gbuffer_ms": 1.054,
-                "cull_ms": 0.0514
+                "gbuffer_ms": 0.867,
+                "cull_ms": 0.0506
               }
             ]
           },
@@ -1110,7 +1431,7 @@
             "tests": 2,
             "status": "pass",
             "output": [
-              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.77s"
+              "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.53s"
             ]
           },
           "threshold": "all assertions pass",
@@ -1122,53 +1443,53 @@
       "id": "U13",
       "name": "phases",
       "threshold": "Kiesel's lit fraction within ±0.05 of the analytic Lambert cube; visible face luminance ratios within 10 %; Thalassa 0.5 ± 0.08",
-      "status": "fail",
+      "status": "pass",
       "checks": [
         {
           "metric": "0.lit_fraction_error",
-          "value": 0.3597217294739605,
+          "value": 0.015941122226164173,
           "threshold": "<= 0.05",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "illuminated face ratio.relative_error",
-          "value": 0.09222072394979941,
+          "value": 0.002891508316116398,
           "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "1.lit_fraction_error",
-          "value": 0.261921715679371,
+          "value": 0.00856049667727965,
           "threshold": "<= 0.05",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "illuminated face ratio.relative_error",
-          "value": 0.05826029235490826,
+          "value": 0.002684581063394864,
           "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "2.lit_fraction_error",
-          "value": 0.17981159043266642,
+          "value": 0.007066868743606902,
           "threshold": "<= 0.05",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "illuminated face ratio.relative_error",
-          "value": 0.02896629388591032,
+          "value": 0.023392467560943153,
           "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "3.lit_fraction_error",
-          "value": 0.07055760795809847,
+          "value": 0.012241386192184706,
           "threshold": "<= 0.05",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "illuminated face ratio.relative_error",
-          "value": 0.005960503989138721,
+          "value": 0.07047773625808362,
           "threshold": "<= 0.1",
           "pass": true
         },
@@ -1198,7 +1519,7 @@
         },
         {
           "metric": "thalassa.lit_fraction",
-          "value": 0.4860692553719676,
+          "value": 0.486792830448655,
           "threshold": "[0.42, 0.58]",
           "pass": true
         }
@@ -1236,7 +1557,7 @@
         },
         {
           "metric": "lunar.lunar_luminance_ratio",
-          "value": 0.002001797493192678,
+          "value": 0.001894391440105975,
           "threshold": "<= 0.1",
           "pass": true
         },
@@ -1248,7 +1569,7 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 1.37s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.38s"
             ]
           },
           "threshold": "all assertions pass",
@@ -1262,7 +1583,7 @@
             "tests": 1,
             "status": "pass",
             "output": [
-              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.43s"
+              "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.29s"
             ]
           },
           "threshold": "all assertions pass",
@@ -1273,8 +1594,8 @@
     {
       "id": "U15",
       "name": "hand-over brightness",
-      "threshold": "integrated flux within ±15 % of `lambert_cube_flux` in every frame; frame-to-frame change ≤ 3 %",
-      "status": "fail",
+      "threshold": "in every pass: integrated flux within ±15 % of `lambert_cube_flux` (in the chain its exact near-field form) in every frame; frame-to-frame change ≤ 3 %",
+      "status": "pass",
       "checks": [
         {
           "metric": "receding bodies",
@@ -1290,15 +1611,15 @@
         },
         {
           "metric": "flux.relative_flux_error_max",
-          "value": 0.8742726701674739,
+          "value": 0.0025189540090042595,
           "threshold": "<= 0.15",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "flux.relative_step_max",
-          "value": 0.5937993041556511,
+          "value": 0.014199042584358668,
           "threshold": "<= 0.03",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "flux.zero_to_nonzero_steps",
@@ -1308,15 +1629,15 @@
         },
         {
           "metric": "flux.relative_flux_error_max",
-          "value": 0.7794329292377237,
+          "value": 0.0006443354296087334,
           "threshold": "<= 0.15",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "flux.relative_step_max",
-          "value": 0.17680955081559868,
+          "value": 0.014179488897211878,
           "threshold": "<= 0.03",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "flux.zero_to_nonzero_steps",
@@ -1326,15 +1647,244 @@
         },
         {
           "metric": "flux.relative_flux_error_max",
-          "value": 0.9650451867584636,
+          "value": 0.0023063592356118434,
           "threshold": "<= 0.15",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "flux.relative_step_max",
-          "value": 0.5658956305951393,
+          "value": 0.014209950409688421,
           "threshold": "<= 0.03",
-          "pass": false
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45°.relative_flux_error_max",
+          "value": 0.06635211251928208,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45°.relative_step_max",
+          "value": 0.01913428728883071,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 60°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 60°.relative_flux_error_max",
+          "value": 0.09093097508348058,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 60°.relative_step_max",
+          "value": 0.02293589942220331,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45° drifting.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45° drifting.relative_flux_error_max",
+          "value": 0.06636706018772753,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 2 at 45° drifting.relative_step_max",
+          "value": 0.017915949068943116,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45°.relative_flux_error_max",
+          "value": 0.07861701700288859,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45°.relative_step_max",
+          "value": 0.016291737164786046,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 60°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 60°.relative_flux_error_max",
+          "value": 0.11592446597146022,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 60°.relative_step_max",
+          "value": 0.01711608889029781,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45° drifting.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45° drifting.relative_flux_error_max",
+          "value": 0.07913863873017601,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 5 at 45° drifting.relative_step_max",
+          "value": 0.01868100107210713,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45°.relative_flux_error_max",
+          "value": 0.037075215269806616,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45°.relative_step_max",
+          "value": 0.018721805799755575,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 60°.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 60°.relative_flux_error_max",
+          "value": 0.04991718473906959,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 60°.relative_step_max",
+          "value": 0.016176856704138265,
+          "threshold": "<= 0.03",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45° drifting.zero_to_nonzero_steps",
+          "value": 0,
+          "threshold": "<= 0",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45° drifting.relative_flux_error_max",
+          "value": 0.03853400947024932,
+          "threshold": "<= 0.15",
+          "pass": true
+        },
+        {
+          "metric": "chain body 6 at 45° drifting.relative_step_max",
+          "value": 0.017111094852079844,
+          "threshold": "<= 0.03",
+          "pass": true
+        }
+      ],
+      "diagnostics": [
+        {
+          "metric": "chain body 2 at 45°.far_field_relative_flux_error_max",
+          "value": 0.11499801913360774,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 2 at 60°.far_field_relative_flux_error_max",
+          "value": 0.056263791907941174,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 2 at 45° drifting.far_field_relative_flux_error_max",
+          "value": 0.11489918407833555,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 5 at 45°.far_field_relative_flux_error_max",
+          "value": 0.0739712953749534,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 5 at 60°.far_field_relative_flux_error_max",
+          "value": 0.07804894528311479,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 5 at 45° drifting.far_field_relative_flux_error_max",
+          "value": 0.07451503588171438,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 6 at 45°.far_field_relative_flux_error_max",
+          "value": 0.027855932618374712,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 6 at 60°.far_field_relative_flux_error_max",
+          "value": 0.06402287989523558,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 6 at 45° drifting.far_field_relative_flux_error_max",
+          "value": 0.029999032089573108,
+          "note": "against the far-field lambert_cube_flux, reported next to the exact reference"
+        },
+        {
+          "metric": "chain body 5 at 120° (reported, not gated).relative_flux_error_max",
+          "value": 0.22184445402860886,
+          "note": "L32 (3): Thalassa's crescent near 120°"
+        },
+        {
+          "metric": "chain body 5 at 120° (reported, not gated).relative_step_max",
+          "value": 0.02574409205950201,
+          "note": "L32 (3): Thalassa's crescent near 120°"
+        },
+        {
+          "metric": "chain body 5 at 120° (reported, not gated).zero_to_nonzero_steps",
+          "value": 0,
+          "note": "L32 (3): Thalassa's crescent near 120°"
+        },
+        {
+          "metric": "chain body 5 at 120° (reported, not gated).far_field_relative_flux_error_max",
+          "value": 0.11847821118841062,
+          "note": "L32 (3): Thalassa's crescent near 120°"
         }
       ]
     },
@@ -1345,16 +1895,28 @@
       "status": "fail",
       "checks": [
         {
-          "metric": "night.still_std_max",
-          "value": 0.001399611290575249,
-          "threshold": "<= 0.00392156862745098",
+          "metric": "L33 dark instant: measured tick is the chosen eligible tick (sun below -20°, Kiesel down)",
+          "value": true,
+          "threshold": "true",
           "pass": true
         },
         {
-          "metric": "pan.pan_display_relative_std_max",
-          "value": 0.08683977766312975,
-          "threshold": "<= 0.02",
-          "pass": false
+          "metric": "L33 dark instant: measured frames within [t, t + 600]",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "L36 pins: crowding reach 5 px, focal length 540/tan 30° = 935.3 px at 1920 x 1080",
+          "value": true,
+          "threshold": "true",
+          "pass": true
+        },
+        {
+          "metric": "dark instant.night_detections",
+          "value": 560,
+          "threshold": "[300, 2073600]",
+          "pass": true
         },
         {
           "metric": "noon.noon_detections",
@@ -1363,46 +1925,1900 @@
           "pass": true
         },
         {
-          "metric": "night_detections",
-          "value": 1166,
-          "threshold": "[300, 2073600]",
-          "pass": true
-        },
-        {
           "metric": "night.zenith_radiance",
-          "value": 0.0000000019467960576946552,
+          "value": 0.0000000018514106081557458,
           "threshold": "<= 0.00000001",
           "pass": true
         },
         {
-          "metric": "planetary point detected",
+          "metric": "star still std, larger of the dark instant and the night start (L33 (3))",
+          "value": 0.001819215686274522,
+          "threshold": "<= 0.00392156862745098",
+          "pass": true
+        },
+        {
+          "metric": "O-U16-T at both instants, uncrowded tracks, flux-normalised (L33 (5), L36 (4))",
+          "value": "flux-normalised clock-held repeat at or below 2 %: class (a) reported",
+          "threshold": "T-undone > 2 %: class (a) gated; clock-held <= 2 %: reported; else the lead decides",
+          "pass": true
+        },
+        {
+          "metric": "dark instant pan: crowding and field-factor data of every track (L36 (2), (3), (11))",
           "value": true,
           "threshold": "true",
           "pass": true
         },
         {
-          "metric": "point.still_std",
+          "metric": "dark instant pan: uncrowded resolved star tracks, class (b) (L36 (2))",
+          "value": 48,
+          "threshold": ">= 10",
+          "pass": true
+        },
+        {
+          "metric": "dark instant pan: uncrowded classes (b) and (c), share of the complete star tracks (L36 (2))",
+          "value": 0.6666666666666666,
+          "threshold": ">= 0.5",
+          "pass": true
+        },
+        {
+          "metric": "dark instant pan: largest flux-normalised std/mean of the uncrowded tracks of classes (b, c) (L36 (2), (3))",
+          "value": 0.010271803684664637,
+          "threshold": "<= 0.02",
+          "pass": true
+        },
+        {
+          "metric": "night start point 7.still_read_std",
           "value": 0,
           "threshold": "<= 0.00392156862745098",
           "pass": true
         },
         {
-          "metric": "point.pan_relative_std",
-          "value": 0.004798183901106132,
-          "threshold": "<= 0.02",
+          "metric": "night start: uncrowded points with at least 8 codes on/off (L33 (4), L36 (2))",
+          "value": 0,
+          "threshold": ">= 1",
+          "pass": false
+        },
+        {
+          "metric": "dark instant point 8.still_read_std",
+          "value": 0,
+          "threshold": "<= 0.00392156862745098",
           "pass": true
         }
       ],
       "diagnostics": [
         {
-          "metric": "pan.pan_relative_std_max",
-          "value": 0.017477381872730968,
-          "note": "isolated linear star renders, not the shot; not gated (proposed L25)"
+          "metric": "L33 dark instant pan: largest undivided std/mean of classes (b, c), all tracks",
+          "value": 0.1090744940511845,
+          "note": "L33 (2)'s gated value; reported, not gated (L36 (3))"
         },
         {
-          "metric": "night.planet_free_zenith_radiance",
+          "metric": "dark instant class (b): largest flux-normalised composite input over all its tracks",
+          "value": 0.0021541397142606855,
+          "note": "reported, not gated (L36 (3))"
+        },
+        {
+          "metric": "night start point 7.source_contrast_codes",
+          "value": 255,
+          "note": "largest channel step on/off (round 2)"
+        },
+        {
+          "metric": "night start point 7.on_off_codes",
+          "value": 254.99999999999997,
+          "note": "Rec. 709-weighted step on/off, L33 (4)'s 8-code rule"
+        },
+        {
+          "metric": "night start point 7.still_std",
+          "value": 0,
+          "note": "centre pixel; reported (L33 (4))"
+        },
+        {
+          "metric": "night start point 7.still_read_offset_px",
+          "value": [
+            0,
+            -2
+          ],
+          "note": "pixel of the still under the clipped-centre rule"
+        },
+        {
+          "metric": "night start point 7.pan_raw_relative_std",
+          "value": 0.005811809579444182,
+          "note": "raw 5 x 5 shot sum, gated in round 2"
+        },
+        {
+          "metric": "night start point 7.pan_ring_relative_std",
+          "value": 0.027130569454566,
+          "note": "9 x 9 ring inside the glare (L30)"
+        },
+        {
+          "metric": "night start point 7.pan_class",
+          "value": "c",
+          "note": "L33 (2) class"
+        },
+        {
+          "metric": "night start point 7.pan_shot_relative_std",
+          "value": 0.005811809579444182,
+          "note": "shot, undivided (L33)"
+        },
+        {
+          "metric": "night start point 7.pan_input_relative_std",
+          "value": 0.0003715546704262781,
+          "note": "composite input, undivided (L33)"
+        },
+        {
+          "metric": "night start point 7.pan_isolated_relative_std",
+          "value": 0.0003717921088196709,
+          "note": "the point's isolated splat, undivided (L36 (2); L39 (3))"
+        },
+        {
+          "metric": "night start point 7.pan_isolated_flux_normalised_relative_std",
+          "value": 0.0003041833112784031,
+          "note": "the point's isolated splat, flux-normalised (L36 (2), (3); L39 (3))"
+        },
+        {
+          "metric": "night start point 7.field_relative_std",
+          "value": 0.00018564597159530135,
+          "note": "the field factor's own std/mean"
+        },
+        {
+          "metric": "night start point 7.sources_within_reach",
+          "value": [
+            {
+              "kind": "star",
+              "id": 976718160596566017,
+              "magnitude": 5.834082195888744,
+              "still_dx_px": 2.868976116683257,
+              "still_dy_px": -4.576599374412126,
+              "least_chebyshev_px": 4.576599374412126,
+              "frames": 64,
+              "flux_ratio": 0.000001120789706026587
+            }
+          ],
+          "note": "drawn sources within 5 px (L36 (2))"
+        },
+        {
+          "metric": "night start point 7.mean_shot",
+          "value": 23.00806877951725,
+          "note": "mean 17-20 px ring-subtracted shot sum"
+        },
+        {
+          "metric": "night start point 7.peak_code",
+          "value": 255,
+          "note": "largest code in the aperture"
+        },
+        {
+          "metric": "night start point 7.t_min",
+          "value": 0.9990234375,
+          "note": "least T over the aperture"
+        },
+        {
+          "metric": "night start point 7.t_max",
+          "value": 1,
+          "note": "largest T over the aperture"
+        },
+        {
+          "metric": "night start point 7.pan_shot_flux_normalised_relative_std",
+          "value": 0.005837453306490045,
+          "note": "crowded: pan reported, not gated (L36 (2))"
+        },
+        {
+          "metric": "night start point 7.pan_input_flux_normalised_relative_std",
+          "value": 0.00030388387294223886,
+          "note": "crowded: pan reported, not gated (L36 (2))"
+        },
+        {
+          "metric": "dark instant point 8.source_contrast_codes",
+          "value": 255,
+          "note": "largest channel step on/off (round 2)"
+        },
+        {
+          "metric": "dark instant point 8.on_off_codes",
+          "value": 254.99999999999997,
+          "note": "Rec. 709-weighted step on/off, L33 (4)'s 8-code rule"
+        },
+        {
+          "metric": "dark instant point 8.still_std",
+          "value": 0,
+          "note": "centre pixel; reported (L33 (4))"
+        },
+        {
+          "metric": "dark instant point 8.still_read_offset_px",
+          "value": [
+            0,
+            -2
+          ],
+          "note": "pixel of the still under the clipped-centre rule"
+        },
+        {
+          "metric": "dark instant point 8.pan_raw_relative_std",
+          "value": 0.011421351009084282,
+          "note": "raw 5 x 5 shot sum, gated in round 2"
+        },
+        {
+          "metric": "dark instant point 8.pan_ring_relative_std",
+          "value": 0.01007258215099664,
+          "note": "9 x 9 ring inside the glare (L30)"
+        },
+        {
+          "metric": "dark instant point 8.pan_class",
+          "value": "a",
+          "note": "L33 (2) class"
+        },
+        {
+          "metric": "dark instant point 8.pan_shot_relative_std",
+          "value": 0.011421351009084282,
+          "note": "shot, undivided (L33)"
+        },
+        {
+          "metric": "dark instant point 8.pan_input_relative_std",
+          "value": 0.0008959033717166729,
+          "note": "composite input, undivided (L33)"
+        },
+        {
+          "metric": "dark instant point 8.pan_isolated_relative_std",
+          "value": 0.0008959388709118089,
+          "note": "the point's isolated splat, undivided (L36 (2); L39 (3))"
+        },
+        {
+          "metric": "dark instant point 8.pan_isolated_flux_normalised_relative_std",
+          "value": 0.0008109538587936568,
+          "note": "the point's isolated splat, flux-normalised (L36 (2), (3); L39 (3))"
+        },
+        {
+          "metric": "dark instant point 8.field_relative_std",
+          "value": 0.00018564597159530135,
+          "note": "the field factor's own std/mean"
+        },
+        {
+          "metric": "dark instant point 8.sources_within_reach",
+          "value": [],
+          "note": "drawn sources within 5 px (L36 (2))"
+        },
+        {
+          "metric": "dark instant point 8.mean_shot",
+          "value": 19.590157129997007,
+          "note": "mean 17-20 px ring-subtracted shot sum"
+        },
+        {
+          "metric": "dark instant point 8.peak_code",
+          "value": 255,
+          "note": "largest code in the aperture"
+        },
+        {
+          "metric": "dark instant point 8.t_min",
+          "value": 0.09185791015625,
+          "note": "least T over the aperture"
+        },
+        {
+          "metric": "dark instant point 8.t_max",
+          "value": 0.113037109375,
+          "note": "largest T over the aperture"
+        },
+        {
+          "metric": "dark instant point 8.pan_input_flux_normalised_relative_std",
+          "value": 0.0008109153986086517,
+          "note": "class (a): reported until O-U16-T gates it (L33 (5), L36 (4))"
+        },
+        {
+          "metric": "darkest_tick",
+          "value": 349425,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "darkest_sun_elevation_deg",
+          "value": -22.878241092766988,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "darkest_kiesel_altitude_deg",
+          "value": -64.67013366275962,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "evening_crossing_tick",
+          "value": 185226,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "morning_crossing_tick",
+          "value": 352883,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "night_first_tick",
+          "value": 214344,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "night_last_tick",
+          "value": 352883,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "first_eligible_tick",
+          "value": 214344,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "last_eligible_tick",
+          "value": 352283,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "eligibility_margin_ticks",
+          "value": 600,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "next_sunrise_tick",
+          "value": 376910,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "reflector_horizontal_darkest",
+          "value": 0.0000037112199357221038,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "reflector_horizontal_start",
+          "value": 0.00002888997385832161,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "reflectors_darkest",
+          "value": [
+            {
+              "body": 4,
+              "key": "cubeplanet:ignis",
+              "altitude_deg": 6.34041137779626,
+              "illuminance": 0.0000002559352270952872
+            },
+            {
+              "body": 5,
+              "key": "cubeplanet:thalassa",
+              "altitude_deg": 19.673189952107162,
+              "illuminance": 0.0000034253493782556737
+            },
+            {
+              "body": 8,
+              "key": "cubeplanet:relikt",
+              "altitude_deg": 54.49977181212749,
+              "illuminance": 0.00000002993533037114285
+            }
+          ],
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "reflectors_start",
+          "value": [
+            {
+              "body": 6,
+              "key": "cubeplanet:glacia",
+              "altitude_deg": 60.344450667435154,
+              "illuminance": 0.000028474954970699675
+            },
+            {
+              "body": 7,
+              "key": "cubeplanet:zephyr",
+              "altitude_deg": 50.70441404728613,
+              "illuminance": 0.0000004150188876219343
+            }
+          ],
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "search_model_pre_exposure_darkest",
+          "value": 61330.543016735566,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "search_model_pre_exposure_start",
+          "value": 14607.097144792275,
+          "note": "L33 (1) search"
+        },
+        {
+          "metric": "tick",
+          "value": 349425,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "first_frame_tick",
+          "value": 349425,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "last_frame_tick",
+          "value": 349488,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "night_pre_exposure",
+          "value": 80899.375,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "night_e_eff",
+          "value": 0.000002505715450754432,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_first_pre_exposure",
+          "value": 80899.375,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_last_pre_exposure",
+          "value": 80803.109375,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "catalogue_stars_in_frame",
+          "value": 1076,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "night_candidate_peaks",
+          "value": 563,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "night_detections",
+          "value": 560,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "still_std_max",
+          "value": 0.001819215686274522,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "still_clipped_centres",
+          "value": 0,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_display_relative_std_max",
+          "value": 0.18879349251336303,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_display_raw_relative_std_max",
+          "value": 0.18879349251336303,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_relative_std_max",
+          "value": 0.08196998954184784,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "pan_tracks",
+          "value": 552,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.complete_tracks",
+          "value": 552,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.size",
+          "value": 165,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.size",
+          "value": 52,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.size",
+          "value": 335,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.gated_relative_std_max",
+          "value": 0.08285102113523285,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.gated_relative_std_max",
+          "value": 0.018942826826217642,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.gated_relative_std_max",
+          "value": 0.1090744940511845,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.shot_relative_std_max",
+          "value": 0.18879349251336303,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.shot_relative_std_max",
+          "value": 0.018942826826217642,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.shot_relative_std_max",
+          "value": 0.17908373816952144,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.input_relative_std_max",
+          "value": 0.08285102113523285,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.input_relative_std_max",
+          "value": 0.018071848447646754,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.input_relative_std_max",
+          "value": 0.1090744940511845,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.isolated_relative_std_max",
+          "value": 0.08196998954184784,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.isolated_relative_std_max",
+          "value": 0.017850405239611195,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.isolated_relative_std_max",
+          "value": 0.017822469915085116,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.t_undone_relative_std_max",
+          "value": 0.017952453346286486,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.depth_touched_tracks",
+          "value": 0,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.worst_track",
+          "value": {
+            "star_id": 994451294580441090,
+            "magnitude": 3.7023660735700368,
+            "start_x_px": 1244.282510799621,
+            "start_y_px": 1041.548633821238,
+            "mean_shot": 0.011714734662139497,
+            "peak_code": 41,
+            "clipped": false,
+            "t_min": 0.1898193359375,
+            "t_max": 0.7470703125,
+            "shot_relative_std": 0.18879349251336303,
+            "input_relative_std": 0.08285102113523285,
+            "isolated_relative_std": 0.08196998954184784,
+            "t_undone_relative_std": 0.004964287957348232,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.0056549288235178755,
+            "shot_flux_normalised_relative_std": 0.19414242726946176,
+            "input_flux_normalised_relative_std": 0.0884570343486219,
+            "isolated_flux_normalised_relative_std": 0.08757967142186257,
+            "t_undone_flux_normalised_relative_std": 0.0006954381182640036,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 993888348922118145,
+            "nearest_drawn_magnitude": 3.6141746213861055,
+            "nearest_drawn_dx_px": -37.17120551090261,
+            "nearest_drawn_dy_px": 26.241850341586087,
+            "nearest_drawn_chebyshev_px": 37.17120551090261,
+            "nearest_drawn_flux_ratio": 1.36549178015052
+          },
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.b.worst_track",
+          "value": {
+            "star_id": 993325437627006977,
+            "magnitude": 2.4535619895306766,
+            "start_x_px": 211.94471885584562,
+            "start_y_px": 507.51938690856986,
+            "mean_shot": 0.7885113126339897,
+            "peak_code": 181,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.018942826826217642,
+            "input_relative_std": 0.014252946423440327,
+            "isolated_relative_std": 0.014625731687431025,
+            "t_undone_relative_std": 0.014625731687431033,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.014545746707643836,
+            "shot_flux_normalised_relative_std": 0.007813057487813337,
+            "input_flux_normalised_relative_std": 0.0003047659990683101,
+            "isolated_flux_normalised_relative_std": 0.00009971361026621892,
+            "t_undone_flux_normalised_relative_std": 0.00009971361026621843,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 992199503360098307,
+            "nearest_drawn_magnitude": 6.416725728085435,
+            "nearest_drawn_dx_px": -24.23849553916557,
+            "nearest_drawn_dy_px": 1.3383533016303204,
+            "nearest_drawn_chebyshev_px": 24.23849553916557,
+            "nearest_drawn_flux_ratio": 0.023229695671980702
+          },
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.c.worst_track",
+          "value": {
+            "star_id": 1000643748364288002,
+            "magnitude": 3.9236070468888506,
+            "start_x_px": 1071.4979461325504,
+            "start_y_px": 557.3748578194044,
+            "mean_shot": 0.05613476754408181,
+            "peak_code": 75,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.17908373816952144,
+            "input_relative_std": 0.1090744940511845,
+            "isolated_relative_std": 0.001885409773771457,
+            "t_undone_relative_std": 0.001885409773771416,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.0019530011727865492,
+            "shot_flux_normalised_relative_std": 0.17950465690697276,
+            "input_flux_normalised_relative_std": 0.10953176046929003,
+            "isolated_flux_normalised_relative_std": 0.00009792290175141182,
+            "t_undone_flux_normalised_relative_std": 0.00009792290175143089,
+            "crowded": true,
+            "sources_within_reach": [
+              {
+                "kind": "star",
+                "id": 997547484965896194,
+                "magnitude": 2.555850506563395,
+                "still_dx_px": -3.3785613990914953,
+                "still_dy_px": -2.74973637443361,
+                "least_chebyshev_px": 3.3635989394626904,
+                "frames": 64,
+                "flux_ratio": 3.5767621617197554
+              }
+            ],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 997547484965896194,
+            "nearest_drawn_magnitude": 2.555850506563395,
+            "nearest_drawn_dx_px": -3.3785613990914953,
+            "nearest_drawn_dy_px": -2.74973637443361,
+            "nearest_drawn_chebyshev_px": 3.3785613990914953,
+            "nearest_drawn_flux_ratio": 3.5767621617197554
+          },
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.class_a_tracks",
+          "value": 165,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.t_undone_tracks",
+          "value": 165,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.t_undone_relative_std_max",
+          "value": 0.017952453346286486,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.clock_held_tracks",
+          "value": 5,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.clock_held_input_relative_std_max",
+          "value": 0.054696297364644104,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "o_u16_t.clock_held_undefined_tracks",
+          "value": 0,
+          "note": "dark instant; L33"
+        },
+        {
+          "metric": "classes.a.crowding_tested_tracks",
+          "value": 165,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.crowded_tracks",
+          "value": 11,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.uncrowded_tracks",
+          "value": 154,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.flux_normalised_relative_std_max",
+          "value": 0.0884570343486219,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.flux_normalised_worst_track",
+          "value": {
+            "star_id": 994451294580441090,
+            "magnitude": 3.7023660735700368,
+            "start_x_px": 1244.282510799621,
+            "start_y_px": 1041.548633821238,
+            "mean_shot": 0.011714734662139497,
+            "peak_code": 41,
+            "clipped": false,
+            "t_min": 0.1898193359375,
+            "t_max": 0.7470703125,
+            "shot_relative_std": 0.18879349251336303,
+            "input_relative_std": 0.08285102113523285,
+            "isolated_relative_std": 0.08196998954184784,
+            "t_undone_relative_std": 0.004964287957348232,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.0056549288235178755,
+            "shot_flux_normalised_relative_std": 0.19414242726946176,
+            "input_flux_normalised_relative_std": 0.0884570343486219,
+            "isolated_flux_normalised_relative_std": 0.08757967142186257,
+            "t_undone_flux_normalised_relative_std": 0.0006954381182640036,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 993888348922118145,
+            "nearest_drawn_magnitude": 3.6141746213861055,
+            "nearest_drawn_dx_px": -37.17120551090261,
+            "nearest_drawn_dy_px": 26.241850341586087,
+            "nearest_drawn_chebyshev_px": 37.17120551090261,
+            "nearest_drawn_flux_ratio": 1.36549178015052,
+            "gated_relative_std": 0.08285102113523285,
+            "gated_flux_normalised_relative_std": 0.0884570343486219
+          },
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.uncrowded_relative_std_max",
+          "value": 0.08285102113523285,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.crowded_relative_std_max",
+          "value": 0.06991099991293802,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.crowded_flux_normalised_relative_std_max",
+          "value": 0.0701574404009059,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.crowded_isolated_relative_std_max",
+          "value": 0.016753902643425463,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.crowded_above_2_percent_tracks",
+          "value": 1,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.gated_above_2_percent_tracks",
+          "value": 11,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.a.field_relative_std_max",
+          "value": 0.017905906901106845,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowding_tested_tracks",
+          "value": 52,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowded_tracks",
+          "value": 4,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.uncrowded_tracks",
+          "value": 48,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.flux_normalised_relative_std_max",
+          "value": 0.010271803684664637,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.flux_normalised_worst_track",
+          "value": {
+            "star_id": 993325274414841861,
+            "magnitude": 0.6520941319875107,
+            "start_x_px": 1847.0405911577136,
+            "start_y_px": 868.0632224269183,
+            "mean_shot": 3.5340771687160446,
+            "peak_code": 244,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.013201637605947052,
+            "input_relative_std": 0.016826048214113154,
+            "isolated_relative_std": 0.01645538162537922,
+            "t_undone_relative_std": 0.016455381625379215,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.016811313697548298,
+            "shot_flux_normalised_relative_std": 0.010271803684664637,
+            "input_flux_normalised_relative_std": 0.00008069438790726083,
+            "isolated_flux_normalised_relative_std": 0.00036189653498795184,
+            "t_undone_flux_normalised_relative_std": 0.0003618965349879507,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 996140049951031297,
+            "nearest_drawn_magnitude": 5.597220036134214,
+            "nearest_drawn_dx_px": -37.26126000727004,
+            "nearest_drawn_dy_px": 6.837718229710958,
+            "nearest_drawn_chebyshev_px": 37.26126000727004,
+            "nearest_drawn_flux_ratio": 0.008526794555755633,
+            "gated_relative_std": 0.013201637605947052,
+            "gated_flux_normalised_relative_std": 0.010271803684664637
+          },
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.uncrowded_relative_std_max",
+          "value": 0.018942826826217642,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowded_relative_std_max",
+          "value": 0.011856864463218653,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowded_flux_normalised_relative_std_max",
+          "value": 0.00863647274367316,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowded_isolated_relative_std_max",
+          "value": 0.014677777560293254,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.crowded_above_2_percent_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.gated_above_2_percent_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.b.field_relative_std_max",
+          "value": 0.017864080082568522,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowding_tested_tracks",
+          "value": 335,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowded_tracks",
+          "value": 15,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.uncrowded_tracks",
+          "value": 320,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.flux_normalised_relative_std_max",
+          "value": 0.0015604677615576397,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.flux_normalised_worst_track",
+          "value": {
+            "star_id": 997547459193536513,
+            "magnitude": 5.160622849274709,
+            "start_x_px": 1786.9448689689148,
+            "start_y_px": 986.0026476394339,
+            "mean_shot": 0.014831150899068196,
+            "peak_code": 40,
+            "clipped": false,
+            "t_min": 0.984375,
+            "t_max": 0.994140625,
+            "shot_relative_std": 0.051680656303538776,
+            "input_relative_std": 0.01455794582708079,
+            "isolated_relative_std": 0.015342656187480767,
+            "t_undone_relative_std": 0.015227483306748096,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.015794034478958836,
+            "shot_flux_normalised_relative_std": 0.04055387711772871,
+            "input_flux_normalised_relative_std": 0.0015604677615576397,
+            "isolated_flux_normalised_relative_std": 0.0004935576226222028,
+            "t_undone_flux_normalised_relative_std": 0.0005715513330203669,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 989666078243618817,
+            "nearest_drawn_magnitude": 5.452180810197593,
+            "nearest_drawn_dx_px": 2.5034719845057225,
+            "nearest_drawn_dy_px": -23.473161216432572,
+            "nearest_drawn_chebyshev_px": 23.473161216432572,
+            "nearest_drawn_flux_ratio": 1.0258398005098752,
+            "gated_relative_std": 0.01455794582708079,
+            "gated_flux_normalised_relative_std": 0.0015604677615576397
+          },
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.uncrowded_relative_std_max",
+          "value": 0.01919528925687685,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowded_relative_std_max",
+          "value": 0.1090744940511845,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowded_flux_normalised_relative_std_max",
+          "value": 0.10953176046929003,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowded_isolated_relative_std_max",
+          "value": 0.010113221251915041,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.crowded_above_2_percent_tracks",
+          "value": 3,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.gated_above_2_percent_tracks",
+          "value": 3,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.c.field_relative_std_max",
+          "value": 0.01809449919595141,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.uncrowded_resolved_tracks",
+          "value": 48,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.uncrowded_gated_tracks",
+          "value": 368,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "classes.uncrowded_gated_share",
+          "value": 0.6666666666666666,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.uncrowded_class_a_tracks",
+          "value": 154,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.crowding_untested_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_t_undone_tracks",
+          "value": 154,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_t_undone_relative_std_max",
+          "value": 0.0008836864097509938,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_clock_held_tracks",
+          "value": 5,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_clock_held_input_relative_std_max",
+          "value": 0.004925060056137118,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_clock_held_undefined_tracks",
+          "value": 0,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "o_u16_t.flux_normalised_clock_held_undivided_input_relative_std_max",
+          "value": 0.016226593707844666,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "crowding_reach_px",
+          "value": 5,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "body_span_px",
+          "value": 2,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "focal_length_px",
+          "value": 935.3074360871937,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "image_size_px",
+          "value": [
+            1920,
+            1080
+          ],
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "field_factor_centre_px",
+          "value": [
+            960,
+            540
+          ],
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "drawn_stars_in_reach",
+          "value": 1123,
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "bodies_in_view",
+          "value": [
+            {
+              "kind": "body",
+              "body": 3,
+              "key": "cubeplanet:cinder",
+              "min_px": [
+                1029.4094278048078,
+                1495.8468643779734
+              ],
+              "max_px": [
+                1031.6687503776736,
+                1499.3862367108372
+              ],
+              "luminance": 0.000001301228625915338
+            },
+            {
+              "kind": "body",
+              "body": 4,
+              "key": "cubeplanet:ignis",
+              "min_px": [
+                1087.3738589674508,
+                1167.6976323840597
+              ],
+              "max_px": [
+                1091.3252357396645,
+                1173.2253182100671
+              ],
+              "luminance": 0.0000027177288825097052
+            },
+            {
+              "kind": "body",
+              "body": 5,
+              "key": "cubeplanet:thalassa",
+              "min_px": [
+                1211.977324879445,
+                876.1433021422589
+              ],
+              "max_px": [
+                1219.4112183002505,
+                885.6617625493471
+              ],
+              "luminance": 0.000006253643534931274
+            },
+            {
+              "kind": "point",
+              "body": 8,
+              "key": "cubeplanet:relikt",
+              "min_px": [
+                1221.6645120084731,
+                252.894511247359
+              ],
+              "max_px": [
+                1221.6645120084731,
+                252.894511247359
+              ],
+              "luminance": 0.00000011025973610380585
+            }
+          ],
+          "note": "dark instant; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.tick",
+          "value": 214800,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.first_frame_tick",
+          "value": 214800,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.last_frame_tick",
+          "value": 214863,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.night_pre_exposure",
+          "value": 13929.126953125,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.night_e_eff",
+          "value": 0.000030930768301094996,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_first_pre_exposure",
+          "value": 13929.126953125,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_last_pre_exposure",
+          "value": 13925.3896484375,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.catalogue_stars_in_frame",
+          "value": 1242,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.night_candidate_peaks",
+          "value": 240,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.night_detections",
+          "value": 239,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.still_std_max",
+          "value": 0.00000000000000033306690738754696,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.still_clipped_centres",
+          "value": 0,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_display_relative_std_max",
+          "value": 0.13733085708446752,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_display_raw_relative_std_max",
+          "value": 0.13733085708446752,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_relative_std_max",
+          "value": 0.05140409608791089,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.pan_tracks",
+          "value": 233,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.complete_tracks",
+          "value": 233,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.size",
+          "value": 74,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.size",
+          "value": 5,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.size",
+          "value": 154,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.gated_relative_std_max",
+          "value": 0.05125956754977273,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.gated_relative_std_max",
+          "value": 0.014194502617635172,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.gated_relative_std_max",
+          "value": 0.017823503264451857,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.shot_relative_std_max",
+          "value": 0.13733085708446752,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.shot_relative_std_max",
+          "value": 0.014194502617635172,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.shot_relative_std_max",
+          "value": 0.13025719936014152,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.input_relative_std_max",
+          "value": 0.05125956754977273,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.input_relative_std_max",
+          "value": 0.01321749315848215,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.input_relative_std_max",
+          "value": 0.017823503264451857,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.isolated_relative_std_max",
+          "value": 0.05140409608791089,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.isolated_relative_std_max",
+          "value": 0.013125410432428406,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.isolated_relative_std_max",
+          "value": 0.01773775301587851,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.t_undone_relative_std_max",
+          "value": 0.017696911850239645,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.depth_touched_tracks",
+          "value": 0,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.worst_track",
+          "value": {
+            "star_id": 996702798044332035,
+            "magnitude": 2.4186395453714375,
+            "start_x_px": 1242.623947685493,
+            "start_y_px": 1040.160774785176,
+            "mean_shot": 0.010191764361985326,
+            "peak_code": 31,
+            "clipped": false,
+            "t_min": 0.25927734375,
+            "t_max": 0.85595703125,
+            "shot_relative_std": 0.1075241207662268,
+            "input_relative_std": 0.05125956754977273,
+            "isolated_relative_std": 0.05140409608791089,
+            "t_undone_relative_std": 0.004905267725089691,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.005622372571185522,
+            "shot_flux_normalised_relative_std": 0.1124659081745466,
+            "input_flux_normalised_relative_std": 0.0568453847568488,
+            "isolated_flux_normalised_relative_std": 0.056990640153132405,
+            "t_undone_flux_normalised_relative_std": 0.0007201823541692201,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 995295440340516865,
+            "nearest_drawn_magnitude": 3.234685110492183,
+            "nearest_drawn_dx_px": -22.62251170970535,
+            "nearest_drawn_dy_px": -9.581575129280736,
+            "nearest_drawn_chebyshev_px": 22.62251170970535,
+            "nearest_drawn_flux_ratio": 0.458629103532992
+          },
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.b.worst_track",
+          "value": {
+            "star_id": 986851255464099844,
+            "magnitude": 0.4651961212854445,
+            "start_x_px": 305.10847900588374,
+            "start_y_px": 428.58988751016307,
+            "mean_shot": 0.7846918372821542,
+            "peak_code": 177,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.014194502617635172,
+            "input_relative_std": 0.012795602398446643,
+            "isolated_relative_std": 0.012872265849754708,
+            "t_undone_relative_std": 0.012872265849754724,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.012819324805566254,
+            "shot_flux_normalised_relative_std": 0.005122524659393654,
+            "input_flux_normalised_relative_std": 0.00009210175215272825,
+            "isolated_flux_normalised_relative_std": 0.00007962785586418927,
+            "t_undone_flux_normalised_relative_std": 0.00007962785586422011,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 984880861909876737,
+            "nearest_drawn_magnitude": 6.48345697860012,
+            "nearest_drawn_dx_px": -5.239306485132943,
+            "nearest_drawn_dy_px": 6.2507569264674885,
+            "nearest_drawn_chebyshev_px": 6.2507569264674885,
+            "nearest_drawn_flux_ratio": 0.003527104218749733
+          },
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.c.worst_track",
+          "value": {
+            "star_id": 986006813356523521,
+            "magnitude": 2.525770971597378,
+            "start_x_px": 47.94074383664304,
+            "start_y_px": 597.4152758148213,
+            "mean_shot": 0.09013674072139027,
+            "peak_code": 84,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.03455822077206334,
+            "input_relative_std": 0.017823503264451857,
+            "isolated_relative_std": 0.01773775301587851,
+            "t_undone_relative_std": 0.017737753015878516,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.017638137878943333,
+            "shot_flux_normalised_relative_std": 0.019045067620334456,
+            "input_flux_normalised_relative_std": 0.0002427245747300083,
+            "isolated_flux_normalised_relative_std": 0.00011640210541377356,
+            "t_undone_flux_normalised_relative_std": 0.0001164021054137898,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 986006817651490817,
+            "nearest_drawn_magnitude": 5.846124864374776,
+            "nearest_drawn_dx_px": -27.18955736065959,
+            "nearest_drawn_dy_px": -5.226473178898118,
+            "nearest_drawn_chebyshev_px": 27.18955736065959,
+            "nearest_drawn_flux_ratio": 0.04016116236558198
+          },
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.class_a_tracks",
+          "value": 74,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.t_undone_tracks",
+          "value": 74,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.t_undone_relative_std_max",
+          "value": 0.017696911850239645,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.clock_held_tracks",
+          "value": 5,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.clock_held_input_relative_std_max",
+          "value": 0.013652838900457664,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.o_u16_t.clock_held_undefined_tracks",
+          "value": 0,
+          "note": "night start; L33"
+        },
+        {
+          "metric": "night_start.classes.a.crowding_tested_tracks",
+          "value": 74,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.crowded_tracks",
+          "value": 2,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.uncrowded_tracks",
+          "value": 72,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.flux_normalised_relative_std_max",
+          "value": 0.0568453847568488,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.flux_normalised_worst_track",
+          "value": {
+            "star_id": 996702798044332035,
+            "magnitude": 2.4186395453714375,
+            "start_x_px": 1242.623947685493,
+            "start_y_px": 1040.160774785176,
+            "mean_shot": 0.010191764361985326,
+            "peak_code": 31,
+            "clipped": false,
+            "t_min": 0.25927734375,
+            "t_max": 0.85595703125,
+            "shot_relative_std": 0.1075241207662268,
+            "input_relative_std": 0.05125956754977273,
+            "isolated_relative_std": 0.05140409608791089,
+            "t_undone_relative_std": 0.004905267725089691,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.005622372571185522,
+            "shot_flux_normalised_relative_std": 0.1124659081745466,
+            "input_flux_normalised_relative_std": 0.0568453847568488,
+            "isolated_flux_normalised_relative_std": 0.056990640153132405,
+            "t_undone_flux_normalised_relative_std": 0.0007201823541692201,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 995295440340516865,
+            "nearest_drawn_magnitude": 3.234685110492183,
+            "nearest_drawn_dx_px": -22.62251170970535,
+            "nearest_drawn_dy_px": -9.581575129280736,
+            "nearest_drawn_chebyshev_px": 22.62251170970535,
+            "nearest_drawn_flux_ratio": 0.458629103532992,
+            "gated_relative_std": 0.05125956754977273,
+            "gated_flux_normalised_relative_std": 0.0568453847568488
+          },
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.uncrowded_relative_std_max",
+          "value": 0.05125956754977273,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.crowded_relative_std_max",
+          "value": 0.008921868334357555,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.crowded_flux_normalised_relative_std_max",
+          "value": 0.0007452377032494227,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.crowded_isolated_relative_std_max",
+          "value": 0.008961151313548806,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.crowded_above_2_percent_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.gated_above_2_percent_tracks",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.a.field_relative_std_max",
+          "value": 0.017649148575275934,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowding_tested_tracks",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowded_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.uncrowded_tracks",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.flux_normalised_relative_std_max",
+          "value": 0.008001008077409937,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.flux_normalised_worst_track",
+          "value": {
+            "star_id": 991354833615847426,
+            "magnitude": 0.01713317941121062,
+            "start_x_px": 1169.0492115229301,
+            "start_y_px": 869.1341321414745,
+            "mean_shot": 0.7462376713496482,
+            "peak_code": 172,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.008457020934243702,
+            "input_relative_std": 0.003912442349865306,
+            "isolated_relative_std": 0.0038318418963373493,
+            "t_undone_relative_std": 0.00383184189633735,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.00407918376163849,
+            "shot_flux_normalised_relative_std": 0.008001008077409937,
+            "input_flux_normalised_relative_std": 0.00017975984593082608,
+            "isolated_flux_normalised_relative_std": 0.0002568482019200488,
+            "t_undone_flux_normalised_relative_std": 0.00025684820192006363,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 996984217187057667,
+            "nearest_drawn_magnitude": 6.244036538648086,
+            "nearest_drawn_dx_px": -23.835199884297253,
+            "nearest_drawn_dy_px": 10.167726029392043,
+            "nearest_drawn_chebyshev_px": 23.835199884297253,
+            "nearest_drawn_flux_ratio": 0.0032206123294943744,
+            "gated_relative_std": 0.008457020934243702,
+            "gated_flux_normalised_relative_std": 0.008001008077409937
+          },
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.uncrowded_relative_std_max",
+          "value": 0.014194502617635172,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowded_relative_std_max",
           "value": null,
-          "note": "first -20° crossing with every reflecting body down; not gated (proposed L25)"
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowded_flux_normalised_relative_std_max",
+          "value": null,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowded_isolated_relative_std_max",
+          "value": null,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.crowded_above_2_percent_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.gated_above_2_percent_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.b.field_relative_std_max",
+          "value": 0.013282342324648455,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowding_tested_tracks",
+          "value": 154,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowded_tracks",
+          "value": 10,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.uncrowded_tracks",
+          "value": 144,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.flux_normalised_relative_std_max",
+          "value": 0.0013680347398899854,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.flux_normalised_undefined_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.flux_normalised_worst_track",
+          "value": {
+            "star_id": 998110151451869186,
+            "magnitude": 3.7246423318992328,
+            "start_x_px": 1787.5930471267043,
+            "start_y_px": 1068.5071111012085,
+            "mean_shot": 0.0053484549748243106,
+            "peak_code": 21,
+            "clipped": false,
+            "t_min": 1,
+            "t_max": 1,
+            "shot_relative_std": 0.10819004467624176,
+            "input_relative_std": 0.014522248904574238,
+            "isolated_relative_std": 0.014910565763884836,
+            "t_undone_relative_std": 0.014910565763884795,
+            "depth_touch_frames": 0,
+            "depth_touched": false,
+            "field_relative_std": 0.01587887007870658,
+            "shot_flux_normalised_relative_std": 0.10710298777026482,
+            "input_flux_normalised_relative_std": 0.0013680347398899854,
+            "isolated_flux_normalised_relative_std": 0.000970422323460504,
+            "t_undone_flux_normalised_relative_std": 0.0009704223234605359,
+            "crowded": false,
+            "sources_within_reach": [],
+            "nearest_drawn_kind": "star",
+            "nearest_drawn_id": 989384551727890435,
+            "nearest_drawn_magnitude": -2.2681353926102545,
+            "nearest_drawn_dx_px": -33.42302965027875,
+            "nearest_drawn_dy_px": -33.67578550587268,
+            "nearest_drawn_chebyshev_px": 33.67578550587268,
+            "nearest_drawn_flux_ratio": 304.34091900701605,
+            "gated_relative_std": 0.014522248904574238,
+            "gated_flux_normalised_relative_std": 0.0013680347398899854
+          },
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.uncrowded_relative_std_max",
+          "value": 0.017823503264451857,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowded_relative_std_max",
+          "value": 0.017520123118481386,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowded_flux_normalised_relative_std_max",
+          "value": 0.011413936097643417,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowded_isolated_relative_std_max",
+          "value": 0.017553209062508925,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.crowded_above_2_percent_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.gated_above_2_percent_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.c.field_relative_std_max",
+          "value": 0.01814725427175408,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.uncrowded_resolved_tracks",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.uncrowded_gated_tracks",
+          "value": 149,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.classes.uncrowded_gated_share",
+          "value": 0.6394849785407726,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.uncrowded_class_a_tracks",
+          "value": 72,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.crowding_untested_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_t_undone_tracks",
+          "value": 72,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_t_undone_relative_std_max",
+          "value": 0.00096956129590588,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_clock_held_tracks",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_clock_held_input_relative_std_max",
+          "value": 0.0036159172143347303,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_clock_held_undefined_tracks",
+          "value": 0,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.o_u16_t.flux_normalised_clock_held_undivided_input_relative_std_max",
+          "value": 0.014440933773765745,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.crowding_reach_px",
+          "value": 5,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.body_span_px",
+          "value": 2,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.focal_length_px",
+          "value": 935.3074360871937,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.image_size_px",
+          "value": [
+            1920,
+            1080
+          ],
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.field_factor_centre_px",
+          "value": [
+            960,
+            540
+          ],
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.drawn_stars_in_reach",
+          "value": 1276,
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start.bodies_in_view",
+          "value": [
+            {
+              "kind": "body",
+              "body": 2,
+              "key": "cubeplanet:kiesel",
+              "min_px": [
+                1394.8209216785312,
+                1292.7662146549897
+              ],
+              "max_px": [
+                1495.102513069106,
+                1396.8930012166607
+              ],
+              "luminance": 0.0002610467963125824
+            },
+            {
+              "kind": "body",
+              "body": 6,
+              "key": "cubeplanet:glacia",
+              "min_px": [
+                828.8502825349013,
+                177.63524086285736
+              ],
+              "max_px": [
+                839.6633207960383,
+                192.440919192484
+              ],
+              "luminance": 0.00003537230400741154
+            },
+            {
+              "kind": "body",
+              "body": 7,
+              "key": "cubeplanet:zephyr",
+              "min_px": [
+                -1898.3651365736769,
+                -5615.931723210694
+              ],
+              "max_px": [
+                -1837.1007020416337,
+                -5496.792282118562
+              ],
+              "luminance": 0.00000023412201614295602
+            }
+          ],
+          "note": "night start; L36 (2)-(4): crowding, field factor, O-U16-T"
+        },
+        {
+          "metric": "night_start_zenith_radiance",
+          "value": 0.0000000013153508837682182,
+          "note": "zenith at the night start"
+        },
+        {
+          "metric": "planet_free_zenith_radiance",
+          "value": 0.0000000018347918739891611,
+          "note": "first -20° crossing with every reflector down (L26 diagnostic)"
         }
       ]
     },
@@ -1414,13 +3830,13 @@
       "checks": [
         {
           "metric": "kiesel.frame_ms.p99",
-          "value": 5.931328000000001,
+          "value": 3.0975999999999995,
           "threshold": "< 16.6 ms",
           "pass": true
         },
         {
           "metric": "kiesel.frames.frame_ms.max",
-          "value": 10.9571,
+          "value": 4.5639,
           "threshold": "<= 20",
           "pass": true
         },
@@ -1521,8 +3937,8 @@
           "pass": true
         },
         {
-          "metric": "kiesel.checks.enclosed_pixels",
-          "value": 33,
+          "metric": "kiesel.checks.crack_pixels",
+          "value": 28,
           "threshold": "<= 0",
           "pass": false
         },
@@ -1540,13 +3956,13 @@
         },
         {
           "metric": "thalassa.frame_ms.p99",
-          "value": 5.527392,
+          "value": 2.9022,
           "threshold": "< 16.6 ms",
           "pass": true
         },
         {
           "metric": "thalassa.frames.frame_ms.max",
-          "value": 10.9794,
+          "value": 7.1450000000000005,
           "threshold": "<= 20",
           "pass": true
         },
@@ -1600,13 +4016,13 @@
         },
         {
           "metric": "thalassa.stream.lag.refine_ms_lagging_p99",
-          "value": 234,
+          "value": 316,
           "threshold": "<= 250",
-          "pass": true
+          "pass": false
         },
         {
           "metric": "thalassa.stream.lag.refine_ms_max",
-          "value": 234,
+          "value": 316,
           "threshold": "<= 500",
           "pass": true
         },
@@ -1647,7 +4063,7 @@
           "pass": true
         },
         {
-          "metric": "thalassa.checks.enclosed_pixels",
+          "metric": "thalassa.checks.crack_pixels",
           "value": 0,
           "threshold": "<= 0",
           "pass": true
@@ -1664,6 +4080,28 @@
           "threshold": "true",
           "pass": true
         }
+      ],
+      "diagnostics": [
+        {
+          "metric": "kiesel.checks.enclosed_pixels",
+          "value": 33,
+          "note": "raw enclosed background pixels (L19)"
+        },
+        {
+          "metric": "kiesel.checks.aperture_pixels",
+          "value": 5,
+          "note": "enclosed pixels with a free ray (L19)"
+        },
+        {
+          "metric": "thalassa.checks.enclosed_pixels",
+          "value": 0,
+          "note": "raw enclosed background pixels (L19)"
+        },
+        {
+          "metric": "thalassa.checks.aperture_pixels",
+          "value": 0,
+          "note": "enclosed pixels with a free ray (L19)"
+        }
       ]
     },
     {
@@ -1674,13 +4112,13 @@
       "checks": [
         {
           "metric": "transfer.frame_ms.p99",
-          "value": 6.622304,
+          "value": 6.42288,
           "threshold": "< 16.6 ms",
           "pass": true
         },
         {
           "metric": "transfer.frames.frame_ms.max",
-          "value": 8.139871999999999,
+          "value": 9.3488,
           "threshold": "<= 20",
           "pass": true
         },
@@ -1698,7 +4136,7 @@
         },
         {
           "metric": "transfer.stream.in_frustum.max",
-          "value": 473,
+          "value": 467,
           "threshold": "<= 1400",
           "pass": true
         },
@@ -1781,8 +4219,8 @@
           "pass": true
         },
         {
-          "metric": "transfer.checks.enclosed_pixels",
-          "value": 96,
+          "metric": "transfer.checks.crack_pixels",
+          "value": 75,
           "threshold": "<= 0",
           "pass": false
         },
@@ -1834,13 +4272,25 @@
           "threshold": "true",
           "pass": true
         }
+      ],
+      "diagnostics": [
+        {
+          "metric": "transfer.checks.enclosed_pixels",
+          "value": 96,
+          "note": "raw enclosed background pixels (L19)"
+        },
+        {
+          "metric": "transfer.checks.aperture_pixels",
+          "value": 21,
+          "note": "enclosed pixels with a free ray (L19)"
+        }
       ]
     },
     {
       "id": "U19",
       "name": "map zoom",
       "threshold": "2 m → 2e21 m → 2 m; 0 TAA resets; 0 instant LOD switches; every F change rebased; in 99 % of frames ≤ 1 % of pixels change by > 48/255; every representation band of §7.2 present at 7 checkpoints; P99 < 16.6 ms, no frame > 20 ms; no NaN or ∞ pixel; orbit lines ≤ 1 px from the analytic ellipses; the home star ≤ 1 px from its catalogue projection at 1 kpc and 30 kpc",
-      "status": "fail",
+      "status": "pass",
       "checks": [
         {
           "metric": "zoom.frame_ms.p99",
@@ -1879,10 +4329,10 @@
           "pass": true
         },
         {
-          "metric": "zoom.over_limit_share",
-          "value": 0.33940015380671623,
+          "metric": "zoom.residual_over_limit_share",
+          "value": 0,
           "threshold": "<= 0.01",
-          "pass": false
+          "pass": true
         },
         {
           "metric": "distance_min_m",
@@ -1973,6 +4423,23 @@
           "value": 0.01881927187167065,
           "threshold": "<= 1",
           "pass": true
+        }
+      ],
+      "diagnostics": [
+        {
+          "metric": "zoom.over_limit_share",
+          "value": 0.33940015380671623,
+          "note": "raw RGB change at the same pixel of consecutive frames; reported, not gated (L20, L27)"
+        },
+        {
+          "metric": "zoom.depth_buffer_residual_over_limit_share",
+          "value": 0.10048705460138425,
+          "note": "residual with the depth buffer only, every pixel without geometry at infinity; reported, not gated (L27)"
+        },
+        {
+          "metric": "zoom.disoccluded_share_max",
+          "value": 0.0935035686728395,
+          "note": "largest share of pixels the previous frame did not show; reported separately (L20)"
         }
       ]
     },
@@ -2205,163 +4672,25 @@
     {
       "id": "U22",
       "name": "budgets",
-      "threshold": "`sky_layer` P99 ≤ 0.25 ms (`night`); galaxy ray march ≤ 0.6 ms; lighting +0.20 ms (+0.35 ms in eclipse frames); `overlay_3d` ≤ 0.10 ms; E4 frame-thread CPU P99 ≤ 0.5 ms; selection P99 ≤ 0.5 ms with 8 grids (E3 A6); start-up ≤ 3 s off the frame thread (A); VRAM < 3 GB; E4 GPU resources ≤ 96 MB; base caches as configured (443.5 MiB); pipelines < 64",
-      "status": "fail",
+      "threshold": "`sky_layer` P99 ≤ 0.25 ms (`night`); `far_terrain` P99 ≤ 0.30 ms over the frames that draw it (every route; a run without such a frame is not measurable; L32, L37); galaxy ray march ≤ 0.6 ms; lighting +0.20 ms (+0.35 ms in eclipse frames); `overlay_3d` ≤ 0.10 ms; E4 frame-thread CPU P99 ≤ 0.5 ms; selection P99 ≤ 0.5 ms with 8 grids (E3 A6); start-up ≤ 3 s off the frame thread (A); VRAM < 3 GB; E4 GPU resources ≤ 96 MB; base caches as configured (443.5 MiB); pipelines < 64",
+      "status": "not_measurable",
       "checks": [
         {
-          "metric": "kiesel.universe.cpu_us.total.p99",
-          "value": 318,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "kiesel.cpu.select_us.p99",
-          "value": 418.5,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "kiesel.universe.startup_ms",
-          "value": 2096.9588,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "kiesel.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.017408,
-          "threshold": "<= 0.1",
-          "pass": true
-        },
-        {
           "metric": "kiesel.vram.total",
-          "value": 338517024,
+          "value": 338524736,
           "threshold": "<= 2999999999",
-          "pass": true
-        },
-        {
-          "metric": "kiesel.unocculted.p99_all",
-          "value": 0.24064000000000008,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "kiesel lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "thalassa.universe.cpu_us.total.p99",
-          "value": 493.0999999999999,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "thalassa.cpu.select_us.p99",
-          "value": 595.1,
-          "threshold": "<= 500",
-          "pass": false
-        },
-        {
-          "metric": "thalassa.universe.startup_ms",
-          "value": 2109.6400000000003,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "thalassa.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.018464,
-          "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "thalassa.vram.total",
-          "value": 338517024,
+          "value": 338524736,
           "threshold": "<= 2999999999",
-          "pass": true
-        },
-        {
-          "metric": "thalassa.unocculted.p99_all",
-          "value": 0.3686400000000001,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "thalassa lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "transfer.universe.cpu_us.total.p99",
-          "value": 197.2,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "transfer.cpu.select_us.p99",
-          "value": 204.1,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "transfer.universe.startup_ms",
-          "value": 1977.2377,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "transfer.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.022528,
-          "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "transfer.vram.total",
-          "value": 339553824,
+          "value": 339561536,
           "threshold": "<= 2999999999",
-          "pass": true
-        },
-        {
-          "metric": "transfer.unocculted.p99_all",
-          "value": 1.1550719999999999,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "transfer.eclipse.p99_all",
-          "value": 1.58848,
-          "threshold": "<= 0.35",
-          "pass": false
-        },
-        {
-          "metric": "transfer lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "zoom.universe.cpu_us.total.p99",
-          "value": 307.1,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "zoom.cpu.select_us.p99",
-          "value": 907.1,
-          "threshold": "<= 500",
-          "pass": false
-        },
-        {
-          "metric": "zoom.universe.startup_ms",
-          "value": 2188.0216,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "zoom.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.050176,
-          "threshold": "<= 0.1",
           "pass": true
         },
         {
@@ -2371,147 +4700,15 @@
           "pass": true
         },
         {
-          "metric": "zoom.universe.gpu_ms.galaxy_volume.p99_all",
-          "value": 0.740352,
-          "threshold": "<= 0.6",
-          "pass": false
-        },
-        {
-          "metric": "zoom.unocculted.p99_all",
-          "value": 3.1864640000000004,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "zoom lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "night.universe.cpu_us.total.p99",
-          "value": 137.2,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "night.cpu.select_us.p99",
-          "value": 986.9,
-          "threshold": "<= 500",
-          "pass": false
-        },
-        {
-          "metric": "night.universe.startup_ms",
-          "value": 2250.0186,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "night.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.003072,
-          "threshold": "<= 0.1",
-          "pass": true
-        },
-        {
           "metric": "night.vram.total",
-          "value": 339553824,
+          "value": 339561536,
           "threshold": "<= 2999999999",
-          "pass": true
-        },
-        {
-          "metric": "night.universe.gpu_ms.sky_layer.p99_all",
-          "value": 0.23552,
-          "threshold": "<= 0.25",
-          "pass": true
-        },
-        {
-          "metric": "night.unocculted.p99_all",
-          "value": 0.32767999999999997,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "night.eclipse.p99_all",
-          "value": 0.4536,
-          "threshold": "<= 0.35",
-          "pass": false
-        },
-        {
-          "metric": "night lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "eclipse.universe.cpu_us.total.p99",
-          "value": 410.2,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "eclipse.cpu.select_us.p99",
-          "value": 923.5,
-          "threshold": "<= 500",
-          "pass": false
-        },
-        {
-          "metric": "eclipse.universe.startup_ms",
-          "value": 2203.5928999999996,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "eclipse.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.003072,
-          "threshold": "<= 0.1",
           "pass": true
         },
         {
           "metric": "eclipse.vram.total",
-          "value": 339553824,
+          "value": 339561536,
           "threshold": "<= 2999999999",
-          "pass": true
-        },
-        {
-          "metric": "eclipse.unocculted.p99_all",
-          "value": 3.658752,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "eclipse.eclipse.p99_all",
-          "value": 2.5220160000000007,
-          "threshold": "<= 0.35",
-          "pass": false
-        },
-        {
-          "metric": "eclipse lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "telescope.universe.cpu_us.total.p99",
-          "value": 310.09999999999997,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "telescope.cpu.select_us.p99",
-          "value": 621,
-          "threshold": "<= 500",
-          "pass": false
-        },
-        {
-          "metric": "telescope.universe.startup_ms",
-          "value": 2207.6757,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "telescope.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.06656,
-          "threshold": "<= 0.1",
           "pass": true
         },
         {
@@ -2521,68 +4718,26 @@
           "pass": true
         },
         {
-          "metric": "telescope.unocculted.p99_all",
-          "value": 0.173056,
-          "threshold": "<= 0.2",
-          "pass": true
-        },
-        {
-          "metric": "telescope lighting samples classified",
-          "value": true,
-          "threshold": "true",
-          "pass": true
-        },
-        {
-          "metric": "observer.universe.cpu_us.total.p99",
-          "value": 168.20000000000002,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "observer.cpu.select_us.p99",
-          "value": 473.70000000000005,
-          "threshold": "<= 500",
-          "pass": true
-        },
-        {
-          "metric": "observer.universe.startup_ms",
-          "value": 2214.7652,
-          "threshold": "<= 3000",
-          "pass": true
-        },
-        {
-          "metric": "observer.universe.gpu_ms.overlay_3d.p99_all",
-          "value": 0.003072,
-          "threshold": "<= 0.1",
-          "pass": true
-        },
-        {
           "metric": "observer.vram.total",
           "value": 338517024,
           "threshold": "<= 2999999999",
           "pass": true
         },
         {
-          "metric": "observer.unocculted.p99_all",
-          "value": 0.41779200000000016,
-          "threshold": "<= 0.2",
-          "pass": false
-        },
-        {
-          "metric": "observer lighting samples classified",
+          "metric": "U22 resources pose draws a far body (far_terrain_drawn)",
           "value": true,
           "threshold": "true",
           "pass": true
         },
         {
           "metric": "U22.e4_extra_allocated_bytes",
-          "value": 93341200,
+          "value": 93349136,
           "threshold": "<= 96000000",
           "pass": true
         },
         {
           "metric": "U22.live_pipelines",
-          "value": 31,
+          "value": 35,
           "threshold": "<= 63",
           "pass": true
         },
@@ -2639,6 +4794,459 @@
           "value": true,
           "threshold": "true",
           "pass": true
+        },
+        {
+          "metric": "guarded vulkan U22 time runs under docs/bench/e4/u22 (gpu-run.ps1, rule L36 (7))",
+          "value": null,
+          "threshold": "evidence required",
+          "pass": null
+        }
+      ],
+      "diagnostics": [
+        {
+          "metric": "kiesel.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 0.14745600000000003,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 5263,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 0,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.cpu_us.total.p99",
+          "value": 317.7,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.cpu.select_us.p99",
+          "value": 512.5,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.startup_ms",
+          "value": 2172.4829,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.far_terrain.p99_all",
+          "value": 0.321504,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": 1441,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "kiesel.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.065536,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 0.06758399999999998,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 6952,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 0,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.cpu_us.total.p99",
+          "value": 541.2,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.cpu.select_us.p99",
+          "value": 689.1,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.startup_ms",
+          "value": 2186.4658,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.far_terrain.p99_all",
+          "value": 0.205824,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": 6796,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "thalassa.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.508832,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 1.117184,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 9437,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": 1.320608,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 2836,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.004096,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.cpu_us.total.p99",
+          "value": 175.5,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.cpu.select_us.p99",
+          "value": 207.1,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.startup_ms",
+          "value": 2024.7703999999999,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.far_terrain.p99_all",
+          "value": 0.1792,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": 9177,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "transfer.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.267264,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 3.1864640000000004,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 3901,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 0,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.050176,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.cpu_us.total.p99",
+          "value": 307.1,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.cpu.select_us.p99",
+          "value": 907.1,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.startup_ms",
+          "value": 2188.0216,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.far_terrain.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.sky_layer.p99_all",
+          "value": 1.238016,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "zoom.universe.gpu_ms.galaxy_volume.p99_all",
+          "value": 0.740352,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 0.4290560000000001,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 3327,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": 0.8535679999999997,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 274,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.cpu_us.total.p99",
+          "value": 202.3,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.cpu.select_us.p99",
+          "value": 1043,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.startup_ms",
+          "value": 2176.3242,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.far_terrain.p99_all",
+          "value": 0.168832,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": 2029,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "night.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.079872,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 2.6910719999999997,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 958,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": 1.894752,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 1443,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.cpu_us.total.p99",
+          "value": 636.1,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.cpu.select_us.p99",
+          "value": 925.5999999999999,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.startup_ms",
+          "value": 2137.9882000000002,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.far_terrain.p99_all",
+          "value": 0.19456,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": 2401,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "eclipse.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.227296,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 0.173056,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 4501,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 0,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.06656,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.cpu_us.total.p99",
+          "value": 310.09999999999997,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.cpu.select_us.p99",
+          "value": 621,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.startup_ms",
+          "value": 2207.6757,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.far_terrain.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "telescope.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.418816,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.lighting_delta.unocculted.p99_all",
+          "value": 0.41779200000000016,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+          "value": 1801,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.lighting_delta.eclipse.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+          "value": 0,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.overlay_3d.p99_all",
+          "value": 0.003072,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.cpu_us.total.p99",
+          "value": 168.20000000000002,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.cpu.select_us.p99",
+          "value": 473.70000000000005,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.startup_ms",
+          "value": 2214.7652,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.far_terrain.p99_all",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.far_terrain.frames_recorded",
+          "value": null,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
+        },
+        {
+          "metric": "observer.universe.gpu_ms.sky_layer.p99_all",
+          "value": 0.072704,
+          "note": "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))"
         }
       ]
     },

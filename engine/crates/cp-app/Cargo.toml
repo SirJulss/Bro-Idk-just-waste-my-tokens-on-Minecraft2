@@ -11,6 +11,10 @@ workspace = true
 name = "cpe"
 path = "src/main.rs"
 
+[features]
+default = []
+ray-query = ["cp-render/ray-query"]
+
 [dependencies]
 cp-content = { workspace = true }
 cp-core = { workspace = true }

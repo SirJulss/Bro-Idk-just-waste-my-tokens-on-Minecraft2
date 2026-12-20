@@ -534,7 +534,8 @@ fn look_renderer(gpu: &GpuContext, temporal_aa: bool) -> VoxelRenderer {
         temporal_aa,
     };
     let materials = MaterialTable::new(gpu, &look_materials()).expect("the material table");
-    VoxelRenderer::new(
+    // Gate A18 certifies the renderer the E2/E3 commands build (UNIVERSUM §14 L23).
+    VoxelRenderer::new_legacy(
         gpu,
         &config,
         materials,
@@ -657,8 +658,28 @@ fn legacy_items_keep_the_e2_look() {
 // Small scenes and helpers of the tests below
 // ---------------------------------------------------------------------------------------------
 
+/// `VoxelRenderer::new` (the E4 renderer, every hook present and inactive) or
+/// `VoxelRenderer::new_legacy` (the renderer of the E2/E3 commands, UNIVERSUM §14 L23).
+type Constructor = fn(
+    &GpuContext,
+    &VoxelRendererConfig,
+    MaterialTable,
+    TextureArray,
+) -> Result<VoxelRenderer, cp_render::RenderError>;
+
 /// A renderer of the tests below whose materials are `materials` on `layers`.
 fn small_renderer(
+    gpu: &GpuContext,
+    temporal_aa: bool,
+    materials: &[GpuMaterial],
+    layers: &[Vec<u8>],
+) -> VoxelRenderer {
+    small_renderer_with(VoxelRenderer::new, gpu, temporal_aa, materials, layers)
+}
+
+/// [`small_renderer`] from the constructor `build`.
+fn small_renderer_with(
+    build: Constructor,
     gpu: &GpuContext,
     temporal_aa: bool,
     materials: &[GpuMaterial],
@@ -674,17 +695,28 @@ fn small_renderer(
         temporal_aa,
     };
     let table = MaterialTable::new(gpu, materials).expect("the material table");
-    VoxelRenderer::new(gpu, &config, table, texture_array(gpu, layers)).expect("the renderer")
+    build(gpu, &config, table, texture_array(gpu, layers)).expect("the renderer")
 }
 
 /// One grey material on one solid grey layer.
 fn grey(gpu: &GpuContext, temporal_aa: bool) -> VoxelRenderer {
+    grey_with(VoxelRenderer::new, gpu, temporal_aa)
+}
+
+/// [`grey`] as the E2/E3 commands build it: the fade suite of gate A9 certifies that renderer
+/// (UNIVERSUM §14 L23).
+fn legacy_grey(gpu: &GpuContext, temporal_aa: bool) -> VoxelRenderer {
+    grey_with(VoxelRenderer::new_legacy, gpu, temporal_aa)
+}
+
+fn grey_with(build: Constructor, gpu: &GpuContext, temporal_aa: bool) -> VoxelRenderer {
     let material = GpuMaterial {
         average_color: [0.5, 0.5, 0.5],
         roughness: 0.9,
         ..GpuMaterial::default()
     };
-    small_renderer(
+    small_renderer_with(
+        build,
         gpu,
         temporal_aa,
         &[material],
@@ -771,7 +803,7 @@ fn a_parent_and_a_child_cover_every_pixel_once_at_every_level_and_rotation() {
     };
     // Temporal anti-aliasing on: the dither pattern rotates with the frame index; the overdraw
     // view shows each frame's own fragment count.
-    let mut renderer = grey(&gpu, true);
+    let mut renderer = legacy_grey(&gpu, true);
     renderer
         .debug_view_mut()
         .select(DebugView::Overdraw)
@@ -863,7 +895,7 @@ fn the_members_of_a_fade_do_not_shade_each_other() {
     // sun's screen-space march from a parent pixel then passed behind the child's pixels
     // beside it and found them as occluders (acceptance round 2, gate A9: a level-6 sea
     // darkened for the length of its split and jumped back at the end).
-    let mut renderer = grey(&gpu, false);
+    let mut renderer = legacy_grey(&gpu, false);
     let grid = object(&mut renderer, 512);
     let floor = floor_mesh();
     let mut raised = floor_mesh();
@@ -919,7 +951,7 @@ fn hidden_items_draw_nothing_on_any_path() {
     let Some(gpu) = context_or_skip(test) else {
         return;
     };
-    let mut renderer = grey(&gpu, false);
+    let mut renderer = legacy_grey(&gpu, false);
     renderer.debug_view_mut().select(DebugView::Albedo).unwrap();
     let grid = object(&mut renderer, 512);
     let floor = floor_mesh();

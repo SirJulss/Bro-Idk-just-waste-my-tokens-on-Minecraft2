@@ -1,13 +1,27 @@
 # Cubeplanet
 
-Cubeplanet will be a voxel factory and automation game set on cube-shaped planets, built on its own engine written in Rust on top of wgpu. The engine is built to render and simulate a hand-made system of eight cube-shaped bodies with 1 m blocks and six walkable faces each, with a view that stays continuous from a single block up to the galaxy; today it renders the bodies and moves them on analytic orbits. This repository contains the engine (`engine/`), the game design document and the measured results of milestones E2 to E4. The engine is at milestone E4 of E10: voxel core, renderer and planet-scale streaming are accepted, the universe (orbits, sky, eclipses, map, telescope) is in progress, and there is no gameplay yet. E4 is merged into `main` but not accepted yet; work packages reach it through the integration branch `e4`.
+Fly from a valley of one-metre blocks to orbit, track a moon through the telescope, then zoom out to the galaxy. Cubeplanet is a voxel factory game in development. Its Rust and wgpu engine renders eight cube-shaped worlds on analytic orbits. Factory building and survival are still on the roadmap.
 
-![Blocky voxel mountain peaks above a green valley, dark spruce forest in the foreground, blue sky with white clouds](docs/img/readme/heimat-mountains.jpg)
+![The blue and green cube planet Heimat, standing on one corner, above the grey craters of its moon Kiesel](docs/img/readme/heimat-over-kiesel.jpg)
 
-*Eye-height view across a valley on the cube planet Heimat. Source: planet tour tool on an unmerged work branch, 5 Dec 2026.*
+*Heimat rises over the craters of its moon Kiesel. In-engine capture of the E5 preview, 1920 × 1080, 20 December 2026.*
+
+## Fly the E5 preview
+
+On Windows 11 with Rust 1.99 or newer and a Vulkan GPU, open PowerShell at the repository root and run
+
+```powershell
+cd engine
+cargo run --release --locked -p cp-app -- universe run --e5
+```
+
+Click inside the window to look around. Fly with **WASD**, rise with **Space** and descend with **C**. Press **M** for the map, **T** for the telescope or **F10** for graphics settings. The first launch can take a minute while the driver prepares shaders.
+
+The preview uses English labels, including **Home** and its moon **Pebble**. It keeps its own graphics profile and mesh cache. Omit `--e5` to run the E4 comparison mode. See [all controls](#controls) and the [current test results](#status).
 
 ## Contents
 
+- [Fly the E5 preview](#fly-the-e5-preview)
 - [The game](#the-game)
 - [Status](#status)
 - [Design principles](#design-principles)
@@ -18,10 +32,12 @@ Cubeplanet will be a voxel factory and automation game set on cube-shaped planet
 - [World generation](#world-generation)
 - [Content packs and procedural textures](#content-packs-and-procedural-textures)
 - [The universe (E4, in progress)](#the-universe-e4-in-progress)
+- [E5 lighting preview](#e5-lighting-preview)
 - [Determinism](#determinism)
 - [Testing and measurement](#testing-and-measurement)
 - [Roadmap](#roadmap)
 - [Building and running](#building-and-running)
+- [Controls](#controls)
 - [Repository layout](#repository-layout)
 - [Assets](#assets)
 
@@ -39,8 +55,8 @@ The home system is deliberately compact. The moon Kiesel orbits 120 km from Heim
 | E1 | Voxel core: chunks, sparse edits, LOD pyramid, snapshots, greedy mesher | Accepted 28 Nov 2026 |
 | E2 | Renderer core: GPU-driven voxel pipeline, G-buffer, interim lighting, TAA, debug views, timings | Accepted 28 Nov 2026 (the interim lighting pass exceeds the E5 budget) |
 | E3 | Streaming and LOD on a 41 km cube planet | Accepted 29 Nov 2026 with open points; 15 of 20 gates green |
-| E4 | Universe: orbits, gravity, sky, cube sun, eclipses, map, telescope | In progress (in `main` since 5 Dec 2026, not accepted); 18 of 26 gates pass in the last evaluation (2 Dec 2026, provisional timings) |
-| E5 | Light and atmosphere | Planned |
+| E4 | Universe, orbits, gravity, sky, eclipses, map and telescope | [22 of 26 gates passed](#e4-gates), evaluated on 20 Dec 2026. A guarded performance night and the final acceptance remain open. |
+| E5 | Lighting, atmosphere and graphics settings | [Opt-in preview](#e5-lighting-preview) as of 20 Dec 2026. The look is well advanced; the lighting is still far over its time budget. |
 | E6 | Terrain 2.0 | Planned |
 | E7 | Clouds, water, volumetrics | Planned |
 | E8 | Simulation core, player character, saves | Planned |
@@ -49,7 +65,7 @@ The home system is deliberately compact. The moon Kiesel orbits 120 km from Heim
 
 The E3 count of 15 of 20 comes from acceptance decision K6 in [`engine/docs/STREAMING.md`](engine/docs/STREAMING.md). The checked-in `engine/docs/bench/e3/acceptance.json` records 13 gates as passed, 6 as not run and 1 as failed.
 
-All measurements in this document were taken on one machine: Ryzen 5 9600X (6 cores, 12 threads), 32 GB RAM, GeForce GTX 1080, Windows 11, Vulkan (driver 582.53), 1920×1080, release build. Measured values are marked or come from the tables; other numbers are design values. The reports are in [`engine/docs/bench`](engine/docs/bench).
+The reference system runs Windows 11 on a Ryzen 5 9600X with 32 GB RAM and a GeForce GTX 1080. The baseline uses Vulkan at 1920 × 1080 in a release build. [Benchmark reports](engine/docs/bench) cover several milestones. The older tables below describe their respective builds.
 
 ## Design principles
 
@@ -62,13 +78,13 @@ The architecture specification is [`engine/docs/ARCHITEKTUR.md`](engine/docs/ARC
 - **Everything is measurable from the first day.** Every milestone ends with numbered gates that are measured, not judged by eye alone.
 - **One voxel path for all cube-shaped cells.** Terrain, buildings and moving constructs share storage, mesh format and draw path; non-cube blocks such as machines will use an instanced model path.
 
-The performance target is 60 fps with all effects on a GTX 1080 at 1080p. That card has no mesh shaders and no hardware ray tracing, so the baseline uses neither. Vulkan is the default backend and the reference for performance targets and golden images; DirectX 12 with the FXC shader compiler is a working fallback.
+The performance target is 60 fps on a GTX 1080 at 1080p. The baseline requires neither mesh shaders nor hardware ray tracing. Vulkan is the default backend and the reference for performance targets and golden images. DirectX 12 with the FXC shader compiler is an E4 fallback. E5 still needs verification on DirectX 12.
 
 The engine uses no engine framework, ECS or UI crate. It uses `wgpu` 30.0.1 and `winit` 0.30 directly. External dependencies are a small pinned set (19 crates), so the engine brings its own job system, noise functions and bitmap-font overlay.
 
 ## Architecture
 
-The engine is a Cargo workspace (edition 2024) of 13 crates; `cp-app` builds the binary `cpe`. It holds about 194,000 lines of Rust and 6,300 lines of WGSL, tests included.
+The engine is a Rust 2024 Cargo workspace with 13 crates. The `cp-app` crate builds the `cpe` executable.
 
 ```mermaid
 graph TD
@@ -124,7 +140,7 @@ graph TD
 
 Three dependency rules keep the layers apart. `cp-core` and `cp-jobs` depend on no other engine crate. `cp-render` knows only `cp-core` wire types; `cp-app` connects content, textures and renderer. `cp-voxel`, `cp-mesh` and `cp-worldgen` take plain tables rather than the content registry, so the mesher knows nothing about block definitions or orientation.
 
-Unsafe code is denied in every crate and forbidden outright in `cp-save`. The workspace treats clippy's default lints as errors and allows no `unwrap` outside tests.
+The workspace denies unsafe code by default and forbids it in `cp-save`. The optional `ray-query` build has one scoped exception in [GPU initialization](engine/crates/cp-render/src/gpu/context.rs) to enable experimental wgpu features. The default build leaves this feature off. Clippy warnings are errors and `unwrap` is restricted to tests.
 
 **Job system.** `cp-jobs` is a single mutex-protected priority queue for jobs of 100 µs and more, with four priority classes, a cancel token per job and no pre-emption. To keep capacity for the frame thread it runs (logical cores − 3) workers with at most (physical cores − 1) streaming or background jobs at once: 9 workers and a bulk limit of 5 on the baseline CPU.
 
@@ -165,7 +181,7 @@ Measured: meshing takes 0.048 to 0.052 ms per chunk on average (target 0.2 ms), 
 
 Where two neighbouring chunks are drawn at different levels, their surfaces do not line up and the gap would show sky. Every mesh therefore carries extra "wall" quads on all six chunk faces: boundary faces that are hidden by the real neighbour but would exist next to air. The renderer switches them on per face with a 6-bit mask, only where the neighbour is drawn at another level, and changing the mask needs no re-upload.
 
-Measured: walls are 10.6 to 16.5% of the uploaded quads on Heimat. A probe that paints visible back faces finds 0 crack pixels with walls and 2,860 with walls switched off. A stricter probe still finds 13 one-pixel cracks; see [Open points](#open-points).
+On the E3 build, walls made up 10.6 to 16.5% of the uploaded quads on Heimat. A probe that painted visible back faces found 0 crack pixels with walls and 2,860 with walls switched off. A stricter probe found 13 one-pixel cracks. See [Open points](#open-points).
 
 ## Renderer
 
@@ -213,9 +229,9 @@ The G-buffer has three colour targets and depth: albedo (sRGB, alpha holds the L
 
 Textures are 16-texel pixel art, one tile per metre. UVs snap to texel centres with an analytic one-pixel edge ramp, and sampling uses the unsnapped gradients, so texels stay sharp up close without aliasing at a distance. Levels 0 and 1 sample textures; coarser levels draw each material's average colour.
 
-### Lighting, TAA and tone mapping (interim until E5)
+### E2 lighting, TAA and tone mapping
 
-The current lighting pass is a stand-in: sun with a screen-space shadow march, hemispheric sky ambient with screen-space obscurance, light through leaves, height fog and a gradient sky with a cloud layer. Shadow maps, a light clipmap, GTAO, volumetrics and a physically based atmosphere are planned for E5.
+The original renderer used screen-space shadows, hemispheric sky ambient with screen-space obscurance, light through leaves, height fog and a gradient sky with a cloud layer. The [E5 preview](#e5-lighting-preview) adds a separate lighting path.
 
 TAA uses a 16-phase Halton jitter. Static geometry is reprojected from depth and the two camera poses, so it needs no velocity buffer. History is clipped in YCoCg. Tone mapping is AgX in a polynomial fit with a custom look.
 
@@ -223,15 +239,15 @@ TAA uses a 16-phase Halton jitter. Static geometry is reprojected from depth and
 
 In the E2 calibration scene on path A, the G-buffer pass takes 1.25 ms on average at 1.0 M visible triangles and the cull 0.033 ms; the gates were 2.0 ms and 0.1 ms. An indirect draw costs 14 to 30 ns.
 
-The plan for the finished renderer is 12.0 ms of GPU passes in the worst frame plus reserve, with 1.6 ms for lighting. The interim lighting pass currently takes 3.6 to 4.5 ms on average on the streamed planet (P99 up to 4.9 ms) and is the largest pass. Bringing every pass within budget is part of the E5 acceptance.
+The GPU budget is 12.0 ms of passes in the worst frame plus reserve, with 1.6 ms for lighting. The interim lighting pass measured 3.6 to 4.5 ms on average on the E3 streamed planet (P99 up to 4.9 ms). E5 still needs a full performance evaluation.
 
 ## Streaming and level of detail
 
 The specification is [`engine/docs/STREAMING.md`](engine/docs/STREAMING.md). The goal of E3 was a flight without loading screens that starts standing on 1 m blocks at eye height, climbs to a 40 km orbit around Heimat and descends again.
 
-![The whole cube planet Heimat seen from 60 km from its centre with three faces in view](docs/img/readme/heimat-from-orbit.jpg)
+![The whole cube planet Heimat in space with three sunlit faces, clouds and a blue rim of air](docs/img/readme/heimat-space-e5.jpg)
 
-*The whole cube planet Heimat (40.96 km edge) seen from 60 km from its centre. The glow is interim orbit lighting until E5 adds a physically based atmosphere. The thin land strip along each cube edge is the generator's land bridge (see [World generation](#world-generation)). Source: E3 showcase camera 12, 29 Nov 2026.*
+*The whole cube planet Heimat (40.96 km edge) with its clouds and its air. E5 preview, 20 December 2026.*
 
 ```mermaid
 graph TD
@@ -299,7 +315,7 @@ Frames are paced at 60 Hz; frame time is the larger of CPU wall time and GPU tot
 
 E3 was accepted with these known defects:
 
-- **Cracks.** The back-face probe finds 0 pixels, but a stricter flood-fill probe still finds enclosed sky pixels. Ray tracing them shows 13 one-pixel cracks, all at the level-5/6 border 8.6 to 10.7 km away.
+- **Cracks in E3.** A flood-fill probe found 13 one-pixel cracks at the level-5/6 border 8.6 to 10.7 km away. The back-face probe missed them.
 - **Fade brightness.** The pixel partition is exact, but after TAA the brightness step at the end of a fade stays within its limit for only 72.5% of measured fades (target 99%). The fix belongs to the TAA rework in E5.
 - **Skyline popping.** During a fade the skyline moves 0.56 coarse cells at P95 (target 0.5) and 1.42 at most (target 1.0). Moved to E6.
 - **Cache check.** 200 of 200 sampled cache entries are byte-identical to fresh builds, but the comparison uses a copy of the build path; a public build API for it is still open.
@@ -308,7 +324,7 @@ E3 was accepted with these known defects:
 
 ## World generation
 
-The current generator, `cubeplanet:cube_hills`, is a test generator. It was tuned by eye; it has no erosion, no caves and no biome system (each face has one fixed stand-in climate). All eight cube bodies use it with different palettes until Terrain 2.0 arrives in E6.
+The current generator, `cubeplanet:cube_hills`, is a test generator. It was tuned by eye; it has no erosion, no caves and no biome system (each face has one fixed stand-in climate). All eight cube bodies use it with different palettes until Terrain 2.0 arrives in E6. Kiesel also has impact craters and ground blocks of its own.
 
 **Cube frame.** A cell belongs to the face whose axis dominates its position. Heights are measured from an integer reference plane per face. Columns beyond an edge are clamped to the edge point, so two neighbouring faces evaluate the identical point: surfaces are bit-identical across edges and corners, and the edges are exact 90° crests. A raised "land bridge" near each edge keeps water from crossing it.
 
@@ -325,9 +341,9 @@ The current generator, `cubeplanet:cube_hills`, is a test generator. It was tune
 
 **Surface.** Each of Heimat's six faces has a stand-in climate (boreal, lush, cold, dry steppe, temperate, mild). There are beaches, gravel sea floors, a snow line near 520 m and rock strata on steep slopes. Oak, birch and spruce grow on a jittered 8 m grid: full trees on levels 0 and 1, crowns on levels 2 and 3, and a "far canopy" layer from level 4 up so forests still read as forest from orbit.
 
-![View from 30 m above a coast on Heimat with the sea running to the horizon](docs/img/readme/heimat-coast.jpg)
+![Evening over a calm sea on Heimat, orange clouds above a dark, stepped mountain range](docs/img/readme/heimat-evening.jpg)
 
-*30 m above a coast on Heimat. The bright patches on the water are reflections of clouds in the interim water shading; a dedicated water pass is planned for E7. Source: E3 showcase camera 2, 29 Nov 2026.*
+*Evening on Heimat: the sun has just set behind the sea, and it still lights the clouds from below. Cropped capture of the E5 preview, 20 December 2026.*
 
 **Identity.** A generator's identity is key, version, seed and a hash over the body shape, every parameter and the palettes. Golden hashes at 14 places on Heimat for all 11 levels pin the output. Further tests check that the surface is bit-identical from both owning faces at 10,000 random edge points per level and that one family fill equals eight single fills.
 
@@ -343,7 +359,7 @@ Every texture is computed from rules rather than painted. `cp-proctex` has 22 re
 
 ## The universe (E4, in progress)
 
-E4 is not accepted yet. The specification is [`engine/docs/UNIVERSUM.md`](engine/docs/UNIVERSUM.md). The last full evaluation (2 Dec 2026) shows 18 of 26 gates green with provisional timings; the [gate table](#e4-gates) below lists what is red and why. Images in this section are work in progress and show known defects.
+The [E4 specification](engine/docs/UNIVERSUM.md) defines 26 acceptance gates. The [latest evaluation](#e4-gates) leaves four open. Historical images below use the original E4 names and show the build at the date of capture.
 
 ```mermaid
 graph LR
@@ -380,13 +396,17 @@ Transfers use patched conics. At a sphere-of-influence boundary the hand-over wa
 
 Each of the eight cube bodies is one grid in the same streamer that E3 built, under the same global caps. Changing the render frame from one body to another never cuts TAA history; the renderer re-expresses the previous camera and object poses in the new frame. Far bodies quantise the eye position they are given, so a rotating planet thousands of kilometres away does not cause LOD churn.
 
-![The blue-and-green cube planet Heimat above the flat grey plain of the moon Kiesel against a black sky](docs/img/readme/heimat-over-kiesel.jpg)
+![The cube planet Heimat rising behind the grey plain and the boulders of its moon Kiesel](docs/img/readme/kiesel-ground.jpg)
 
-*Heimat on the horizon of its airless 5.5 km moon Kiesel. The pale band on the horizon is the raised strip along a face edge, 275 m from the camera. Known defects: the nested darker rectangles on Heimat's face are seams, and the lunar surface is almost flat because the test generator scales relief with body size. Source: E4 showcase, 1 Dec 2026.*
+*On the ground of the airless 5.5 km moon Kiesel, with Heimat on the horizon. E5 preview, 20 December 2026.*
 
 ### Light and the cube sun
 
 Each body is lit from its own sun direction with inverse-square irradiance, plus planetshine from its brightest neighbour. The light slot of a pixel is packed into spare bits of an existing G-buffer byte, so multi-body lighting needs no extra render target.
+
+![The cube sun with grain, dark spots and small arcs of glowing gas at its edges](docs/img/readme/cube-sun.jpg)
+
+*The cube sun from 302 km through a solar filter. E5 preview, 20 December 2026.*
 
 The sun is an emissive cube that spins once every 43,200 s. Its outline is the convex hull of its eight projected corners: a square face-on, a hexagon corner-on. The shader clips each pixel against the projected face edges and integrates the surface profile, which gives analytic one-pixel edges. The profile is normalised over the full silhouette, so the sun's total flux stays constant while it rotates (measured within 1% over 64 orientations).
 
@@ -394,15 +414,15 @@ The sun is an emissive cube that spins once every 43,200 s. Its outline is the c
 
 Shadows between bodies are computed analytically rather than with shadow maps. For a point on a surface, the engine projects the occluding cubes onto the visible faces of the cube sun, clips the polygons and takes the uncovered share of the sun's silhouette. The result is exactly 1 with no cover and exactly 0 in the umbra. The CPU version matches a ray integration with at least a million samples within 0.001 on 2,000 poses. The GPU version evaluates the same construction per pixel after a tile pre-pass and matches the CPU within gate U10's limit of 0.02 mean error.
 
-![Solar eclipse seen from orbit: a square shadow on the face of the cube planet](docs/img/readme/eclipse-from-orbit.jpg)
+![Solar eclipse seen from space: a small square shadow on one face of the cube planet](docs/img/readme/eclipse-from-orbit.jpg)
 
-*Solar eclipse seen from 60 km above Heimat: the cube moon Kiesel casts a square umbra, softened by the penumbra of the extended cube sun. Gate U14 (2 Dec 2026): umbra area error 4.05% (limit 15%). The lighter rectangular seams along the face border are a known defect. Source: E4 showcase, 1 Dec 2026.*
+*Solar eclipse from 60 km above Heimat: the cube moon casts a square umbra, softened by the penumbra of the extended cube sun. Gate U14 limits the error of the umbra's area to 15%. E5 preview, 20 December 2026.*
 
 ### Stars and the galaxy
 
 The galaxy is procedural: about 6·10<sup>10</sup> stars in cells of 2<sup>56</sup> m, where each cell's stars are a pure function of seed and cell. Density follows an exponential disc with two spiral arms and a bulge, and star masses follow the Kroupa initial mass function. The home system sits 8.2 kpc from the galactic centre.
 
-Stars near home are drawn from a catalogue of 10,788 naked-eye stars (measured) as energy-conserving Gaussian splats in a separate sky layer after TAA, so they are evaluated analytically every frame and never pass through TAA history. The Milky Way is a 1024² panorama baked by a line integral through the density model with reddening by dust. The night sky is not finished: its background is still too bright and gate U16 is red.
+Stars near home are drawn from a catalogue of 10,788 naked-eye stars (measured) as energy-conserving Gaussian splats in a separate sky layer after TAA, so they are evaluated analytically every frame and never pass through TAA history. The Milky Way is a 1024² panorama baked by a line integral through the density model with reddening by dust. The night-sky check remains open under U16.
 
 ### Map and telescope
 
@@ -410,36 +430,71 @@ The map is a camera, not a separate screen. It opens at the eye pose and moves o
 
 ![System map with the orbits of seven planets around the sun](docs/img/readme/map-system.jpg)
 
-*System map at a camera distance of 5·10<sup>7</sup> m: orbits and spheres of influence of the seven planets around the cube sun. In-engine labels are still German ("Sonne" means "sun"). The label for Ignis on the second orbit is missing in this frame. Source: E4 showcase, 1 Dec 2026.*
+*System map with the orbits and the spheres of influence around the cube sun. E5 preview, 20 December 2026.*
 
 ![Galaxy map showing the galactic disc edge-on with a marker for the home system](docs/img/readme/map-galaxy.jpg)
 
-*Galaxy map at 60 kpc with the home system marked ("Du bist hier" means "you are here"). Source: E4 showcase shot `map-galaxy`, 1 Dec 2026.*
+*Galaxy map, the disc seen edge-on with the home system marked. E5 preview, 20 December 2026.*
 
 The telescope is a second camera with its own focal length and eyepieces from 20° down to 0.25°. Because detail is selected by projected pixel size, a narrow field of view makes the streamer refine the distant body by itself: the telescope shows streamed terrain, not an impostor.
 
-![A distant cube planet seen through a round telescope eyepiece](docs/img/readme/telescope-thalassa.jpg)
-
-*Thalassa through the 1° eyepiece from Heimat's surface. Thalassa still uses Heimat's terrain generator, and the phase gate U13 is red, so the lit shape is not yet verified. Source: E4 showcase, 1 Dec 2026.*
-
 ### E4 gates
 
-Results of the evaluation of 2 Dec 2026 (`engine/docs/bench/e4/acceptance.json`). Timings are provisional because they were taken on a busy machine, and some measuring rules were revised afterwards, so a full re-run is pending.
+The evaluation of 20 December 2026 passes 22 of 26 gates. These four prevent acceptance:
 
-18 gates pass: U1 to U12 (orbit and gravity mathematics, reference frames, photometry, bodies as data, sky layer, lighting, GPU eclipse factor, unchanged E2/E3 images, body positions on screen), U14 (eclipses), U20 (telescope), U21 (frame switches), U23 (determinism), U24 (streaming forecast) and U26 (format, lints and 1,614 tests). 8 gates fail:
+| Gate | What remains open |
+|---|---|
+| U11 · Regression | One more enclosed sky pixel than the reference (382 instead of 381) on one frame of the edge route. It lies in open sky and comes from a correction of the streaming. |
+| U16 · Night sky | The measured shimmer is 0.98% (limit 2%). One clause about the start of a night on Zephyr still reports red. |
+| U22 · Performance | A guarded overnight run is still required for the GPU, CPU and memory budgets. |
+| U25 · Visual review | Follows from the others. |
 
-| Gate | Measures | Result |
-|---|---|---|
-| U13 | Phases | Lit-fraction error up to 0.36 on Kiesel (limit 0.05) |
-| U15 | Brightness when a body shrinks from geometry to a point | Flux error up to 96.5% (limit 15%) |
-| U16 | Stars without shimmer; day and night sky | 8.7% scatter while panning (limit 2%) |
-| U17 | Flights to Kiesel and Thalassa without loading | 33 enclosed background pixels on the Kiesel flight |
-| U18 | Patched-conic transfer | 96 enclosed pixels; the orbital mechanics are exact |
-| U19 | Map zoom 2 m to 2·10<sup>21</sup> m and back | 34% of frames exceed the image-change limit (limit 1%); raw metric, revised 5 Dec; 0 cuts, all checkpoints present |
-| U22 | GPU, CPU and memory budgets | 16 of 72 checks fail, mainly lighting and streaming selection time |
-| U25 | Visual review | Not run yet; runs after U1 to U24 pass |
+All 31 comparison images of the E3 and E4 renderers are identical on Vulkan and on DirectX 12.
 
-On unmerged work branches U19 passes with the revised metric and a terrain fix for U17 and U18 is built; U16 is still red and work on U13 and U15 is paused. None of it is merged or re-measured in a full run. The enclosed pixels in U17 and U18 are traced to the shared test generator's coarse-cell rule, which fills coarse cells by their centre point.
+## E5 lighting preview
+
+The preview adds cascaded shadows, atmospheric scattering, one weather field per planet and an in-game graphics menu. Press **F2** to inspect the lighting layers or **F10** to change settings. The default build uses rasterization. The [lighting design](engine/docs/LICHT.md) is a draft and describes features at different stages of development.
+
+What the preview shows today:
+
+- **One weather from every distance.** The clouds seen from orbit are the ones that hang over the ground. You can fly up through them.
+- **Air around every planet that has it.** A sunlit world carries a blue rim, also as seen from its moon. Along the edges between day and night the light turns orange, and the night side keeps its continents.
+- **Light that follows the cube.** Sky, shadow and exposure pass smoothly from one face to the next when you cross an edge.
+- **Eclipses with a corona,** stars that fade behind lit air and clouds, and a telescope that adapts to the cloud in front of its target.
+- **A moon of its own.** Kiesel has craters with terraced walls and central peaks, boulders and grey dust.
+- **A sea that mirrors** the sun and the moon in one broken path of light.
+
+![Coasts, forests and clouds of Heimat from 8 km up, with the corner of the cube and black space behind it](docs/img/readme/heimat-from-8km.jpg)
+
+*Heimat from 8 km up, towards a corner of the cube. E5 preview, 20 December 2026.*
+
+![A cube planet seen from space, one face in the night with a thin orange line of dusk along its edge](docs/img/readme/day-and-night.jpg)
+
+*Heimat from space: two faces in the sun, one in the night. Dusk follows the edges of the cube. E5 preview, 20 December 2026.*
+
+![A black square moon with a white corona above a forest in the orange light of a total solar eclipse](docs/img/readme/eclipse-corona.jpg)
+
+*Total solar eclipse on Heimat. The cube moon covers the cube sun. E5 preview, 20 December 2026.*
+
+![A valley with lakes and distant mountains in rose haze on Thalassa](docs/img/readme/thalassa-valley.jpg)
+
+*Morning haze over a valley on Thalassa. E5 preview, 20 December 2026.*
+
+![A wide plain of pale blue ice under a turquoise sky with low clouds on Glacia](docs/img/readme/glacia-ice.jpg)
+
+*The ice plain of Glacia. E5 preview, 20 December 2026.*
+
+![Craters with terraced walls on the grey moon Kiesel, with Heimat at the top edge](docs/img/readme/kiesel-craters.jpg)
+
+*Craters on Kiesel from 300 m up. E5 preview, 20 December 2026.*
+
+| Check on 20 Dec 2026 | Result |
+|---|---|
+| Workspace checks | Formatting and Clippy passed. 2,242 tests passed and 26 were ignored. |
+| Look | Three rounds with three reviewers on 21 views of Heimat and Kiesel rose from about 5.5 to 6.2 out of 10. |
+| Performance | Over budget. Earlier provisional measurements put the lighting on Thalassa at about 13 ms per frame on a GTX 1080; the target is 1.6 ms. |
+
+Other open items are shadow stability, the night sky, DirectX 12 and the ground of the other planets. The clouds are a stand-in until E7 builds volumetric ones. See the [diagnostic guide](engine/docs/bench/e5/README.md) for reproduction steps.
 
 ## Determinism
 
@@ -469,9 +524,9 @@ The cross-machine guarantee is a requirement of the specification; so far it has
 
 ## Testing and measurement
 
-**Gates.** Each milestone has a numbered list of acceptance gates with thresholds: A1 to A20 for E3, U1 to U26 for E4. An acceptance runner executes the test suites, routes and probes and writes one row per gate with threshold, measurement and verdict. Missing evidence cannot pass. The reports are checked in under `engine/docs/bench`.
+**Gates.** Each milestone has numbered acceptance criteria with thresholds. E3 uses A1–A20, E4 uses U1–U26 and E5 uses G1–G8. The [benchmark directory](engine/docs/bench) contains historical measurements and test tools. Missing evidence leaves a gate open.
 
-**Tests.** `check.ps1` runs the format check, clippy with warnings as errors and all tests, about 1,600 of them. Tests never need a window, and GPU tests skip cleanly when no adapter is present.
+**Tests.** Run `check.ps1` to check formatting, run Clippy with warnings as errors, build the test binaries and execute the workspace tests. Close the preview first so the test phase can acquire the GPU lock.
 
 **Deterministic screenshots.** `cpe shot` renders headless to PNG. Shots take worker results in a fixed order and capture only when the stream has settled: nothing queued or building, no fade running, no uploads pending. Before this rule, two runs of the same binary under load differed in 23,037 pixels on one camera. With it, 40 of 40 shot pairs were byte-identical while a parallel release build loaded the machine.
 
@@ -485,7 +540,7 @@ The cross-machine guarantee is a requirement of the specification; so far it has
 
 | Milestone | Content |
 |---|---|
-| E5 Light and atmosphere | Cascaded shadow maps, light clipmap, GTAO, atmosphere computed from each body's air data, TAA rework, bloom and auto exposure, quality tiers up to ray tracing where the hardware reports it, a first graphics menu |
+| E5 Light and atmosphere | Preview available. Remaining work: the time budget, stable shadows, DirectX 12, the graphics tiers and the other planets. |
 | E6 Terrain 2.0 | Baked macro maps per face, erosion and hydrology, landscapes, biomes, landmarks, strata, ores and caves; a distinct landscape and theme for each planet |
 | E7 Clouds and water | World-anchored volumetric clouds, ground fog, a water pass with an ocean surface, reflections |
 | E8 Simulation core | Commands and ticks, the player character with collision, digging and building on all six faces, physics, the save format |
@@ -505,19 +560,19 @@ Planned planet themes, ordered by distance from the sun (from the game design; t
 | Zephyr | 14,500 km | Floating islands | Tornadoes, lightning |
 | Relikt | 19,500 km | Outer world of ruins | Radiation, meteorites |
 
-![Contact sheet of the cube sun and eight cube bodies](docs/img/readme/planet-tour-wip.jpg)
+![Contact sheet of the cube sun and the eight cube worlds of the home system](docs/img/readme/planet-tour.jpg)
 
-*The cube sun and the eight cube bodies as they render today. Until E6 all bodies share Heimat's terrain generator with their own palettes. Only Heimat, Kiesel and Glacia match their planned themes: Thalassa and Zephyr still look like Heimat, and Cinder is chalk-white instead of charred. The labels in the image are German. Source: planet tour tool on an unmerged work branch, 5 Dec 2026.*
+*The cube sun and its eight worlds from space. They share a terrain generator; the skies and cloud decks are their own, and Kiesel has its own craters and ground. E5 preview, 20 December 2026.*
 
 The planned player character is a kinematic controller designed around climbing rather than high jumps: a 0.5 m jump, ledges climbed by hand, and movement that adapts to each body's gravity and to the 90° cube edges. The planned rigid-body physics uses one scene per body in its rotating frame. Both are specified in [`engine/docs/PHYSIK.md`](engine/docs/PHYSIK.md).
 
 ## Building and running
 
-Requirements: Windows 11 (the only tested system), a GPU with Vulkan or DirectX 12, and Rust 1.99 or newer (tested with 1.99.1). All commands are for PowerShell and start in the repository root.
+These commands target Windows 11 with Rust 1.99 or newer. The reference build used Rust 1.99.1. Use Vulkan for the E5 preview. E4 also supports DirectX 12. Open PowerShell in the repository root and keep the same session for the examples below.
 
 ```powershell
 cd engine
-cargo build --release
+cargo build --release --locked
 
 # Format check, lints and all tests
 powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1
@@ -542,34 +597,41 @@ cargo run --release --bin cpe -- shot --scene cube --camera 2 --out coast.png
 
 Controls in `cpe run`: the mouse looks around (a click captures the mouse, Esc releases it, Esc again quits); W/A/S/D move, Space and C go up and down, Shift moves faster; F1 toggles the HUD, F2 selects the next debug view, F3 the draw path, F4 the next camera and F5 the route.
 
-The universe (E4, in progress):
+Run one of these commands from `engine/` to explore the universe.
 
 ```powershell
-cargo run --release --bin cpe -- universe run
-cargo run --release --bin cpe -- universe run --route transfer
-cargo run --release --bin cpe -- universe run --view map
+# English E5 preview
+cargo run --release --locked -p cp-app -- universe run --e5
+
+# E4 comparison mode, transfer route and map
+cargo run --release --locked -p cp-app -- universe run
+cargo run --release --locked -p cp-app -- universe run --route transfer
+cargo run --release --locked -p cp-app -- universe run --view map
 ```
 
-Controls in `cpe universe run`:
+### Controls
 
-| Input | Action |
+| Input | Action in the E5 preview |
 |---|---|
-| Mouse | Look; a click captures the mouse, Esc releases it, Esc again quits |
-| W/A/S/D, Space, C | Fly (eye view) |
-| Shift | Fly 5× faster |
-| Mouse wheel | Slower flight in eye view, zoom in the map, next eyepiece in the telescope |
-| M | Open or close the map |
-| Tab (in the map) | Next body |
-| F (in the map) | Return to the camera |
-| Click (in the map) | Pick a star |
-| T | Telescope |
-| 1 to 4 | Time warp ×1, ×10, ×100, ×1000 |
-| 5 | Pause |
-| F1 | HUD |
+| Left-click, mouse | Capture the pointer and look around |
+| W, A, S, D | Fly forward, left, back and right |
+| Space / C | Rise / descend |
+| Shift | Fly faster while held |
+| Mouse wheel | Adjust flight speed, zoom the map or switch telescope eyepieces |
+| M | Open the map or return to flight. Click again to resume looking around. |
+| Left drag / click on the map | Rotate the map / select a nearby star |
+| Tab / F on the map | Cycle through worlds / restore the initial focus |
+| T | Track the world nearest the centre of the view. Press again to leave the telescope. |
+| 1, 2, 3, 4 | Set time to 1×, 10×, 100× or 1000× |
+| 5 | Freeze time while continuing to fly. Press 1 to resume. |
+| F1 / F2 | Toggle flight information / cycle through five lighting views and back |
+| F10 | Open or close graphics settings. The menu pauses flight and time. |
+| Arrow keys / Enter | Select a setting with Up or Down. Adjust it with Left or Right. Enter acts like Right. |
+| Esc | Close settings, release the pointer or exit if the pointer is free. Esc on the map exits the preview. |
 
-Routes: `kiesel`, `thalassa`, `transfer`, `telescope`, `zoom`, `night`, `eclipse`, `observer`. The planet tour tool that produced two images in this document is on an unmerged work branch and not in `main` yet.
+The E4 routes are `kiesel`, `thalassa`, `transfer`, `telescope`, `zoom`, `night`, `eclipse` and `observer`. The E5 preview also includes `forest` and `orbit`.
 
-Environment variables:
+### Environment variables
 
 - `CP_BACKEND` restricts the graphics backend to `vulkan` or `dx12`, for example `$env:CP_BACKEND = "dx12"`.
 - `CP_DXC` takes the path to `dxcompiler.dll` and selects DXC instead of FXC on DirectX 12.
@@ -590,8 +652,9 @@ engine/
     ARCHITEKTUR.md          architecture (English)
     STREAMING.md            E3 streaming and LOD (English)
     UNIVERSUM.md            E4 universe (English)
+    LICHT.md                draft E5 lighting design (English)
     PHYSIK.md               physics and character design (English)
-    bench/                  measured reports for E2 to E4
+    bench/                  E2–E4 reports and E5 diagnostics
     gpu/                    GPU capability report
 docs/
   SPIELPLAN.md              game design and roadmap (German)

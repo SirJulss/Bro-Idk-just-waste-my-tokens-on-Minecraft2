@@ -22,15 +22,36 @@ fn read(image: &[[f32; 4]], at: DVec2) -> f64 {
     row(y) * (1. - d.y) + row(y + 1) * d.y
 }
 
+/// The sunspots of `sky/solar_face.wgsl` (beauty round 1): three per face, (u, v, umbra radius,
+/// penumbra radius) in face UV.
+const SPOTS: [[f64; 4]; 18] = [
+    [-0.21, 0.04, 0.045, 0.085],
+    [0.45, 0.52, 0.06, 0.11],
+    [-0.55, -0.47, 0.035, 0.07],
+    [-0.09, -0.015, 0.045, 0.085],
+    [0.31, -0.58, 0.06, 0.11],
+    [-0.42, 0.55, 0.035, 0.07],
+    [0.03, -0.07, 0.045, 0.085],
+    [-0.62, 0.21, 0.06, 0.11],
+    [0.48, 0.61, 0.035, 0.07],
+    [0.15, -0.125, 0.045, 0.085],
+    [-0.38, -0.55, 0.06, 0.11],
+    [0.6, 0.33, 0.035, 0.07],
+    [0.27, -0.18, 0.045, 0.085],
+    [-0.4, 0.46, 0.06, 0.11],
+    [-0.52, -0.35, 0.035, 0.07],
+    [0.39, -0.235, 0.045, 0.085],
+    [-0.25, 0.58, 0.06, 0.11],
+    [0.58, 0.47, 0.035, 0.07],
+];
+
+// The face pattern a mirror ray sees (texture share 0): §6.4's profile with each face's first spot
+// soft, without the spots' umbrae, the granulation and the edge darkening, which only the sky
+// draws once the sun is large.
 fn profile(mu: f64, uv: DVec2, face: usize) -> f64 {
-    let seed = face as f64;
-    let grain = 0.009
-        * (det::sin(97. * uv.x + seed) * det::cos(107. * uv.y - seed)
-            + det::sin(153. * uv.x + 87. * uv.y + seed));
-    let spot = uv - DVec2::new(0.27, -0.18) - (seed - 4.) * DVec2::new(0.12, -0.055);
-    (0.4 + 0.6 * mu)
-        * (1. - 0.2 * det::powi(uv.abs().max_element(), 2))
-        * (1. + grain - 0.32 * det::exp(-180. * spot.length_squared()))
+    let [u, v, ..] = SPOTS[3 * face];
+    let spot = 1. - 0.32 * det::exp(-180. * uv.distance_squared(DVec2::new(u, v)));
+    (0.4 + 0.6 * mu) * (1. - 0.2 * det::powi(uv.abs().max_element(), 2)) * spot
 }
 
 // Independent first hit and midpoint quadrature on the visible face surfaces
@@ -96,8 +117,8 @@ fn cube_sun_on_an_ideal_mirror_and_zero_core_in_the_active_background() {
     u.lights[0].centre_radius = [0., 0., 14., 8.];
     u.lights[0].solar_rgb = [FLUX, FLUX, FLUX, 0.];
     u.lights[0].sun_angle = [0., 0., -1., 0.01];
-    let centre = DVec3::new(0., 0., -40.);
-    for fov in [60_f32, 2.] {
+    for (distance, fov) in [(40., 60_f32), (40., 2.), (40_000., 60.), (40_000., 2.)] {
+        let centre = DVec3::new(0., 0., -distance);
         cube.camera.fov_y = fov.to_radians();
         let focal = 32. / det::tan(f64::from(cube.camera.fov_y) * 0.5);
         let radius = (2. * DEPTH - centre.z) * 13.25 / (focal + 13.25);
@@ -180,7 +201,7 @@ fn cube_sun_on_an_ideal_mirror_and_zero_core_in_the_active_background() {
             }
         }
         assert!(checked > 200);
-        eprintln!("mirror at {fov}°: {checked} contour samples, max {worst:.3} px");
+        eprintln!("mirror at {distance} m, {fov}°: {checked} contour samples, max {worst:.3} px");
     }
 
     // Aim the empty view directly at an emitting star, with nonzero legacy

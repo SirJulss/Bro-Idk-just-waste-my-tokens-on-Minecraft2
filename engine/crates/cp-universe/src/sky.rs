@@ -55,9 +55,12 @@ impl StarCatalogue {
         magnitude_limit: f64,
         lut: &ColorLut,
     ) -> Vec<SkyStar> {
-        use crate::catalogue::{CELL_SECTOR_BITS, CELL_SIZE, MAX_QUERY_RADIUS, PARSEC, cell_of};
+        use crate::catalogue::{
+            CELL_SECTOR_BITS, CELL_SIZE, MAX_QUERY_RADIUS, NAKED_EYE_LIMIT, OBSERVED_RADIUS,
+            cell_of,
+        };
         let mut sky = self.sky_stars(observer, MAX_QUERY_RADIUS, magnitude_limit, lut);
-        let outer = 150.0 * PARSEC;
+        let outer = OBSERVED_RADIUS;
         let low = cell_of(&observer.offset(DVec3::splat(-outer)));
         let high = cell_of(&observer.offset(DVec3::splat(outer)));
         let inner2 = MAX_QUERY_RADIUS * MAX_QUERY_RADIUS;
@@ -85,7 +88,7 @@ impl StarCatalogue {
                         }
                         let distance = d2.sqrt();
                         let magnitude = star_magnitude_v(&star, distance);
-                        if magnitude <= det::min(magnitude_limit, 6.5) {
+                        if magnitude <= det::min(magnitude_limit, NAKED_EYE_LIMIT) {
                             sky.push(SkyStar {
                                 id: star.id,
                                 direction: delta / distance,

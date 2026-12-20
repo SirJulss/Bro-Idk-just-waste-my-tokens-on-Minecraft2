@@ -68,5 +68,17 @@ key = "cubeplanet:slate"
 texture = "cubeplanet:slate"
 
 [[material]]
+key = "cubeplanet:moon_dust"
+texture = "cubeplanet:moon_dust"
+
+[[material]]
+key = "cubeplanet:moon_rock"
+texture = "cubeplanet:moon_rock"
+
+[[material]]
+key = "cubeplanet:mare"
+texture = "cubeplanet:mare"
+
+[[material]]
 key = "cubeplanet:core"
 texture = "cubeplanet:core"

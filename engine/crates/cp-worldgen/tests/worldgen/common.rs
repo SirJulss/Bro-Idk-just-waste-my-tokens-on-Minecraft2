@@ -5,7 +5,7 @@
 use cp_core::block::{BlockFlags, LodClass, LodInfo};
 use cp_core::coords::{CHUNK_VOLUME, LodKey};
 use cp_core::face::Face;
-use cp_core::hash::hash_bytes;
+use cp_core::hash::{hash_bytes, hash_str};
 use cp_core::ids::BlockStateId;
 use cp_voxel::{BaseSource, ChunkData, VoxelChunk, chunk_cells, downsample_chunk};
 use cp_worldgen::{
@@ -382,6 +382,91 @@ pub fn cube_hills_bare(seed: u64) -> CubeHillsSource {
     };
     CubeHillsSource::new(seed, HEIMAT, config, cube_palettes(), &cube_flags())
         .expect("valid bare cube hills")
+}
+
+/// The original Kiesel fixture, before impacts.
+pub fn kiesel_hills() -> CubeHillsSource {
+    moon(0.0, 0.0)
+}
+
+/// Kiesel with impacts. The first version filled depressions with solid mare to sea level.
+pub fn kiesel_impacts(dry: bool) -> CubeHillsSource {
+    moon(1.0, if dry { -256.0 } else { 0.0 })
+}
+
+fn moon(craters: f64, sea_level: f64) -> CubeHillsSource {
+    let shape = CubeShape {
+        edge: 5_500,
+        grid_offset: 0,
+        sea_level,
+    };
+    let config = CubeHillsConfig {
+        craters,
+        relief_scale: 0.5,
+        tree_density: 0.0,
+        ..CubeHillsConfig::default()
+    };
+    let mut keys = PALETTE_KEYS;
+    for role in [
+        PaletteRole::Grass,
+        PaletteRole::Dirt,
+        PaletteRole::Sand,
+        PaletteRole::Snow,
+    ] {
+        keys = keys.with(role, "test:gravel");
+    }
+    // The cube registry's dark rock stands for basalt.
+    for role in [PaletteRole::Stone, PaletteRole::Water] {
+        keys = keys.with(role, "test:slate");
+    }
+    if craters > 0.0 {
+        // Distinct opaque states for dust (gravel), rock and mare (slate).
+        for role in [PaletteRole::Stone, PaletteRole::Gravel, PaletteRole::Slate] {
+            keys = keys.with(role, "test:stone");
+        }
+    }
+    let palette = TerrainPalette::resolve(&keys, |key| {
+        CUBE_KEYS
+            .iter()
+            .position(|&k| k == key)
+            .map(|index| BlockStateId(index as u32))
+    })
+    .expect("the cube registry has every palette key");
+    let palettes = CubePalettes {
+        faces: [palette; 6],
+    };
+    CubeHillsSource::new(
+        hash_str("cubeplanet:kiesel"),
+        shape,
+        config,
+        palettes,
+        &cube_flags(),
+    )
+    .expect("Kiesel's cube hills are valid")
+}
+
+/// The cube hills of Thalassa as `content/base/systems/home.toml` configures them: an ocean
+/// world with islands.
+pub fn thalassa_hills() -> CubeHillsSource {
+    let shape = CubeShape {
+        edge: 38_000,
+        grid_offset: 149,
+        sea_level: 0.0,
+    };
+    let config = CubeHillsConfig {
+        // The relief follows the body's size (cp-app `relief_scale`).
+        relief_scale: 38_000.0 / 40_960.0,
+        continent_offset_m: 38.0,
+        ..CubeHillsConfig::default()
+    };
+    CubeHillsSource::new(
+        hash_str("cubeplanet:thalassa"),
+        shape,
+        config,
+        cube_palettes(),
+        &cube_flags(),
+    )
+    .expect("Thalassa's cube hills are valid")
 }
 
 /// The flat cube of Heimat's shape.

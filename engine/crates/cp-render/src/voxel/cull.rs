@@ -13,7 +13,7 @@ use wgpu::util::DrawIndexedIndirectArgs;
 
 use super::layout::{
     CULL_MARGIN, CellBounds, DRAW_CLASSES, GpuDrawItem, GpuObject, LOD_LEVELS, MeshLayer,
-    RANGES_PER_LAYER, SEGMENTS,
+    RANGES_PER_LAYER, SEGMENTS, UpMode,
 };
 
 /// An axis-aligned box in local space (grid axes, anchor-relative), metres.
@@ -23,17 +23,19 @@ pub(crate) struct LocalBounds {
     pub(crate) hi: Vec3,
 }
 
-/// The lattice box of the item's cells relative to `anchor` (WGSL `item_bounds`). Exact while
-/// every coordinate stays below 2^24 m.
-pub(crate) fn item_bounds(item: &GpuDrawItem, anchor: [i32; 3]) -> LocalBounds {
+/// The box of the item's cells relative to the object's anchor, as they are drawn (WGSL
+/// `item_bounds`). Exact while every coordinate stays below 2^24 m.
+pub(crate) fn item_bounds(item: &GpuDrawItem, object: &GpuObject) -> LocalBounds {
     let cells = CellBounds::unpack(item.cell_bounds);
     let size = IVec3::splat(item.cell_size());
-    let base = IVec3::from_array(item.origin).wrapping_sub(IVec3::from_array(anchor));
+    let origin = IVec3::from_array(item.origin);
+    let base = origin.wrapping_sub(IVec3::from_array(object.anchor));
     let lo = IVec3::from_array(cells.min.map(i32::from));
-    let hi = IVec3::from_array(cells.max.map(i32::from)) + IVec3::ONE;
+    let hi = (IVec3::from_array(cells.max.map(i32::from)) + IVec3::ONE).wrapping_mul(size);
+    let moved = super::layout::far_mirror(origin.wrapping_add(hi), item.level(), object);
     LocalBounds {
         lo: base.wrapping_add(lo.wrapping_mul(size)).as_vec3(),
-        hi: base.wrapping_add(hi.wrapping_mul(size)).as_vec3(),
+        hi: base.wrapping_add(hi).wrapping_add(moved).as_vec3(),
     }
 }
 
@@ -61,24 +63,25 @@ pub(crate) fn bounds_in_frustum(local_to_clip: &Mat4, bounds: &LocalBounds) -> b
 }
 
 /// WGSL `faces_camera`: whether a face of storage slot `face_slot` (`0..6`) in `bounds` can
-/// face a camera at `eye`.
-fn faces_camera(face_slot: usize, bounds: &LocalBounds, cell_size: f32, eye: Vec3) -> bool {
+/// face a camera at `eye`; `inset` is the cell size, or 0 for faces that the vertex shader may
+/// move by up to a cell.
+fn faces_camera(face_slot: usize, bounds: &LocalBounds, inset: f32, eye: Vec3) -> bool {
     let axis = face_slot % 3;
     if face_slot < 3 {
-        eye[axis] > bounds.lo[axis] + cell_size
+        eye[axis] > bounds.lo[axis] + inset
     } else {
-        eye[axis] < bounds.hi[axis] - cell_size
+        eye[axis] < bounds.hi[axis] - inset
     }
 }
 
 /// WGSL `slot_masks`: `(visible, nonempty)` bit masks over the twelve range slots and whether
 /// the item's box meets the frustum. Items of the cutout layer are drawn from both sides, so
-/// every slot of theirs counts as facing the camera; with `two_sided_all` (the Holes view)
-/// every item's slots do.
+/// every slot of theirs counts as facing the camera; with [`CullParams::two_sided_all`] every
+/// item's slots do.
 pub(crate) fn slot_masks(
     item: &GpuDrawItem,
     object: &GpuObject,
-    two_sided_all: bool,
+    params: CullParams,
 ) -> (u32, u32, bool) {
     let mut nonempty = 0;
     for slot in 0..RANGES_PER_LAYER {
@@ -86,21 +89,31 @@ pub(crate) fn slot_masks(
             nonempty |= 1 << slot;
         }
     }
-    let bounds = item_bounds(item, object.anchor);
+    let bounds = item_bounds(item, object);
     let local_to_clip = Mat4::from_cols_array_2d(&object.local_to_clip);
     if !bounds_in_frustum(&local_to_clip, &bounds) {
         return (0, nonempty, false);
     }
-    let cell_size = item.cell_size() as f32;
+    // See the WGSL: lowered water and planes drawn further in can face a camera that their
+    // lattice place does not.
+    let lowered = super::layout::covered_sea(object.flags)
+        && item.layer_index() == MeshLayer::Fluid as u32
+        && item.level() > 0
+        && item.up_mode() != UpMode::Legacy;
+    let inset = if lowered || super::layout::far_mirrored(item.level(), object.flags) {
+        0.0
+    } else {
+        item.cell_size() as f32
+    };
     let walls = u32::from(item.walls().bits());
     let eye = Vec3::from_array(object.camera_local);
-    let two_sided = item.layer_index() == MeshLayer::Cutout as u32 || two_sided_all;
+    let two_sided = item.layer_index() == MeshLayer::Cutout as u32 || params.two_sided_all;
     let mut visible = 0;
     for slot in 0..RANGES_PER_LAYER {
         let face_slot = slot % 6;
         let enabled = slot < 6 || (walls >> face_slot) & 1 == 1;
         let filled = (nonempty >> slot) & 1 == 1;
-        let facing = two_sided || faces_camera(face_slot, &bounds, cell_size, eye);
+        let facing = two_sided || faces_camera(face_slot, &bounds, inset, eye);
         if filled && enabled && facing {
             visible |= 1 << slot;
         }
@@ -224,8 +237,7 @@ impl DrawList {
             });
             let state = match object {
                 Some(object) => {
-                    let (visible, nonempty, in_frustum) =
-                        slot_masks(item, object, params.two_sided_all);
+                    let (visible, nonempty, in_frustum) = slot_masks(item, object, params);
                     let draws = count_runs(visible, nonempty);
                     self.in_frustum_items += u32::from(in_frustum);
                     if draws > 0 {
@@ -446,8 +458,8 @@ mod tests {
             let object = test_object(eye, target);
             for _ in 0..200 {
                 let item = random_item(&mut random, 0);
-                let (visible, nonempty, _) = slot_masks(&item, &object, false);
-                let bounds = item_bounds(&item, object.anchor);
+                let (visible, nonempty, _) = slot_masks(&item, &object, CullParams::default());
+                let bounds = item_bounds(&item, &object);
                 // Nonempty: exactly the slots with quads.
                 for slot in 0..RANGES_PER_LAYER {
                     assert_eq!((nonempty >> slot) & 1 == 1, item.slot_count(slot) > 0);
@@ -541,6 +553,38 @@ mod tests {
         assert_eq!(runs, [(0, 7)]);
     }
 
+    /// The far levels draw the planes above the negative faces further in: Heimat's top water
+    /// cell there lies 170 m outside its lattice place on level 8 (UNIVERSUM.md L29).
+    #[test]
+    fn the_box_of_a_mirrored_far_cell_holds_it_where_it_is_drawn() {
+        let object = GpuObject {
+            flags: 75 << 20 | 9 << 28,
+            reserved: 1365,
+            ..GpuObject::default()
+        };
+        let mut item = random_item(&mut Random(7), 0);
+        let mut bounds = |level: u8, cell: i32, object: &GpuObject| {
+            let size = 1_i32 << level;
+            let chunk = cell.div_euclid(32 * size) * 32 * size;
+            item.origin = [chunk; 3];
+            item.lod_flags = GpuDrawItem::pack_lod_flags(level, MeshLayer::Fluid, WallMask::NONE);
+            item.cell_bounds = CellBounds::cell([((cell - chunk) / size) as u8; 3]).pack();
+            let bounds = item_bounds(&item, object);
+            [bounds.lo, bounds.hi].map(|corner| {
+                assert_eq!(corner, Vec3::splat(corner.x));
+                corner.x as i32
+            })
+        };
+        // Both planes of the cell move (levels 8 and 9), then only its lower one, then none.
+        assert_eq!(bounds(8, -19_456, &object), [-19_456, -19_030]);
+        assert_eq!(bounds(9, -19_968, &object), [-19_968, -19_286]);
+        assert_eq!(bounds(9, -19_456, &object), [-19_456, -18_944]);
+        assert_eq!(bounds(8, 19_456, &object), [19_456, 19_712]);
+        assert_eq!(bounds(7, -19_456, &object), [-19_456, -19_328]);
+        let plain = GpuObject::default();
+        assert_eq!(bounds(8, -19_456, &plain), [-19_456, -19_200]);
+    }
+
     #[test]
     fn draws_are_ordered_by_class_level_item_and_slot() {
         let mut random = Random(4242);
@@ -553,7 +597,7 @@ mod tests {
         let mut expected: Vec<(u32, u32, usize, u32, u32)> = Vec::new();
         let mut quads = 0_u64;
         for (index, item) in items.iter().enumerate() {
-            let (visible, _, _) = slot_masks(item, &object, false);
+            let (visible, _, _) = slot_masks(item, &object, CullParams::default());
             for_each_run(item, visible, |first, count| {
                 expected.push((
                     item.draw_class(),
@@ -632,7 +676,7 @@ mod tests {
             for (clock, expected) in [(1000, 0), (1009, 0), (1010, draws), (5000, draws)] {
                 let params = CullParams {
                     clock_ms: clock,
-                    two_sided_all: false,
+                    ..CullParams::default()
                 };
                 list.build_with(&items, &[object], capacity, params);
                 assert_eq!(
@@ -651,8 +695,8 @@ mod tests {
             (item.fade, item.reserved[0]) = (Fade::FULL.pack()[0], 0);
         }
         let holes = CullParams {
-            clock_ms: 0,
             two_sided_all: true,
+            ..CullParams::default()
         };
         list.build_with(&items, &[object], capacity, holes);
         assert!(list.visible_quads > quads);

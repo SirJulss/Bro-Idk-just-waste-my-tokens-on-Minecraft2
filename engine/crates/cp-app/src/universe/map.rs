@@ -95,6 +95,8 @@ impl MapState {
             ..eye
         }
     }
+    /// Orbits and body markers; `tints` gives each body's marker its measured colour (by body
+    /// index), the neutral marker colour where it has none.
     pub(super) fn overlay(
         &self,
         sys: &SystemDef,
@@ -102,6 +104,7 @@ impl MapState {
         f: &[BodyFrame],
         cam: UniverseCamera,
         height: u32,
+        tints: &[[f32; 3]],
     ) -> MapFrame {
         let mut out = MapFrame::default();
         let frame = sys.ref_frame(cam.frame, f);
@@ -128,15 +131,16 @@ impl MapState {
                     .collect();
                 out.lines.push(MapLine {
                     points,
-                    rgba: [0.4, 0.6, 0.8, 0.55],
+                    rgba: [0.45, 0.6, 0.78, 0.55],
                     dashed: false,
                 });
             }
             if self.distance_m > 20.0 * sys.body(id).reference_radius() {
+                let [r, g, b] = tints.get(id.index()).copied().unwrap_or([0.85, 0.8, 0.7]);
                 out.markers.push(MapMarker {
                     centre: relative(f[id.index()].position),
                     radius_px: 3.0,
-                    rgba: [0.85, 0.8, 0.7, 0.85],
+                    rgba: [r, g, b, 0.9],
                 });
             }
         }
@@ -153,6 +157,23 @@ pub(super) fn orbit_paths(sys: &SystemDef) -> Vec<Vec<DVec3>> {
                     .map(|i| orbit.state(orbit.period() * f64::from(i) / 256.0).position)
                     .collect()
             })
+        })
+        .collect()
+}
+
+/// The colour of each body's map marker (by body index): the mean of its six face albedos (the
+/// measured D19 faces, `light::albedos`) raised to a marker's brightness, its brightest channel at
+/// 0.9. The star keeps the neutral marker colour.
+pub(super) fn marker_tints(albedos: &[[DVec3; 6]]) -> Vec<[f32; 3]> {
+    albedos
+        .iter()
+        .map(|faces| {
+            let mean = faces.iter().copied().sum::<DVec3>() / 6.0;
+            if mean.max_element() <= 0.0 {
+                [0.85, 0.8, 0.7]
+            } else {
+                (mean * (0.9 / mean.max_element())).as_vec3().to_array()
+            }
         })
         .collect()
 }

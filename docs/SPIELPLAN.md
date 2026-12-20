@@ -419,6 +419,16 @@ Zielbudget auf der GTX 1080 bei 1080p: **13,4 ms** (74 Bilder/s); dynamische Auf
 
 Dazu in späteren Grundsteinen: Nässe und Schneedecke je nach Himmelssicht, GPU-Partikel (Regen, Schnee), Gras und Blätter als Detail-Instanzen mit Wind. **Texturen:** eigener prozeduraler 16-Pixel-Satz als Standard (frei von fremden Rechten); die vorhandenen Platzhalter-Texturen sind zuschaltbar und als solche markiert.
 
+### Weicher Distanz-Übergang (Owner-Idee, 5.12.)
+
+Owner: „was auch ne Idee wäre: nen leichten Blur für den Distance-Fade.“ Der Übergang zwischen Detailstufen arbeitet mit einem Dithermuster, das TAA glättet; in Bewegung bleibt manchmal ein feines Rauschen.
+
+- **Pflicht in E5:** Ein kleiner Nachbearbeitungsschritt zeichnet nur die Pixel im Übergangsband weich. Welche das sind, steht schon im G-Buffer (der Fade-Code aus E3). Der Rest des Bildes bleibt scharf; Ziel unter 0,2 ms.
+- **Einstellung in E5:** Eine leichte Unschärfe weit entfernter Landschaft, gekoppelt an den Dunst der Atmosphäre. Sie ist abschaltbar, damit Panoramen auf Wunsch knackscharf bleiben.
+  - Sie trifft nur das Gelände des Körpers, auf dem man steht, und wächst mit dem Dunstweg durch dessen eigene Luft.
+  - Andere Planeten und Monde, die Sonne, Sterne, der Himmel und das Teleskopbild bleiben immer scharf (Owner: „die anderen Planeten dürfen dann nicht unscharf werden“). Pixel anderer Körper erkennt der Schritt am Körper-Index im G-Buffer.
+- Der Übergangs-Weichzeichner darf schon in den E4-Schönheitsrunden kommen, wenn die Prüfer das Übergangsrauschen bemängeln. Die E2/E3-Bilder bleiben unberührt (eigener Renderer).
+
 ### Qualitätsstufen bis zur Spitzenklasse (Owner, 5.12.)
 
 Owner: „bei E5 ist es mir besonders wichtig, dass wenn Leute ne RTX 500000 haben, dass die eben dann auch eine unglaubliche Grafik bekommen können.“
@@ -430,7 +440,23 @@ Owner: „bei E5 ist es mir besonders wichtig, dass wenn Leute ne RTX 500000 hab
   - Ein **Pfadverfolgungs-Modus** für Standbilder und Vergleichsbilder.
   - Volle Auflösung für Wolken, Nebel und Volumetrik, mehr Schattenkaskaden, größere Sichtweite und feinere Detailstufen, mehr Partikel und dichteres Gras.
 - Die Stufen bleiben gleichwertig im Spiel: Wer weniger Grafik hat, sieht dieselbe Welt und hat keinen Nachteil.
+- **Erstes Grafikmenü in E5** (Owner fragte am 5.12. danach):
+  - im Spiel aufrufbar und mit Maus und Tastatur bedienbar, mit der eigenen Bitmap-Schrift der Engine;
+  - Einträge: Stufe (Niedrig bis Maximum, Vorschlag aus dem Fähigkeiten-Bericht), Auflösungsskala und dynamische Auflösung, Bildrate und VSync, Sichtfeld, einzelne Schalter (Schatten, Umgebungsverdeckung, Volumetrik, Wolken, Dunst-Unschärfe, Raytracing, wenn vorhanden);
+  - Änderungen greifen sofort, wo es geht, und werden in einer Einstellungsdatei gespeichert;
+  - Hauptmenü, Tastenbelegung und Ton folgen später (E8, E10).
+  - **Zweck vor Schmuck** (Owner: „wichtig, dass das nicht aussieht wie AI-Slop, sondern dass es seinen Sinn und Zweck erstmal erfüllt“). Das gilt für jede Oberfläche des Spiels:
+    - eine schlichte Liste aus Labels, keine Erklärsätze (Owner: „nur als Label“): Name der Einstellung und aktueller Wert, die Kosten höchstens als knappes Kürzel (zum Beispiel „Schatten · Hoch · 2,5 ms“);
+    - die Wirkung ist sofort im Bild hinter dem Menü zu sehen;
+    - klare Schrift im eigenen Stil der Engine, ruhige Farben, gut lesbare Kontraste;
+    - keine Zierverläufe, kein Glas- oder Glüheffekt, keine Emoji, keine verspielten Animationen, keine Werbesätze;
+    - vollständig mit Tastatur bedienbar.
 - **E5-Abnahme:** Vergleichsbilder je Stufe (Hoch, Ultra, Maximum) an denselben Kameras. Die oberste Stufe muss sichtbar deutlich besser aussehen. Ein Test zeigt, dass Raytracing nur gewählt wird, wenn die Karte es meldet.
+- **Raytracing schon in E5, aber einstellbar (Owner, 6.12.):** Die GTX 1080 kann mit der jetzigen Grafikbibliothek keine Ray Queries, weder unter Vulkan noch unter DX12; auf ihr läuft also kein Raytracing unseres Renderers.
+  - E5 darf die Raytracing-Stufe trotzdem schon bauen. Sie schaltet sich nur ein, wenn die Karte Ray Queries meldet; auf der GTX 1080 läuft der Rasterweg.
+  - Alle Regler der Stufe (Strahlen je Pixel, Abprallungen, Entrauschen, Auflösung, Reichweite, Aktualisierung der Beschleunigungsstrukturen) stehen als Daten in der Einstellungsdatei und lassen sich ohne Programmieren anpassen.
+  - Bis zur RTX-Karte wird geprüft, was ohne Raytracing-Karte prüfbar ist: der Aufbau der Beschleunigungsstrukturen auf der CPU und die Shader-Prüfung ohne GPU. Bildtests mit Raytracing gelten bis dahin als nicht messbar, nicht als bestanden.
+  - Mit der RTX-Karte, voraussichtlich während E6, folgen Feinabstimmung und Abnahme der Stufe. Bis dahin skalieren die oberen Stufen zusätzlich mit klassischer Technik (mehr Schattenkaskaden, Spiegelungen im Bildraum, Volumennebel).
 
 ### Wolken und Nebel (Owner, 5.12.)
 
@@ -493,8 +519,8 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 | **E2** | Renderer-Kern: Bildschritt-Graph, GPU-getriebene Voxel-Pipeline, G-Buffer, Debug-Ansichten, Zeitmessung | Testwelt mit mehreren tausend Chunks; Bild ohne Fenster als PNG |
 | **E3** | Nachladen und Detailstufen: Octree, Aufgaben, Cache, Überblendung | nahtloser Flug vom Block in den Orbit eines 41-km-Würfels; Benchmark-Strecke |
 | **E4** | Universum: mehrere Körper, Bahnen, Rotation, Sternkatalog, Karten-Kamera | auf der Heimat stehen, Mond und Planeten sehen; ohne Ladebild hinfliegen; Zoom bis zur Galaxie |
-| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping; Qualitätsstufen bis zur Spitzenklasse (Raytracing, wenn vorhanden); Wolkenschicht in fester Höhe | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit), dazu je Qualitätsstufe; Budget gemessen |
-| **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
+| **E5** | Licht und Atmosphäre: Schatten, Lichtvolumen, GTAO, Atmosphäre, HDR, TAA, Tonemapping; Qualitätsstufen bis zur Spitzenklasse (Raytracing, wenn vorhanden); erstes Grafikmenü; Wolkenschicht in fester Höhe | Vergleichsbilder (Mittag, Dämmerung, Nacht, Höhle, Orbit), dazu je Qualitätsstufe; Budget gemessen |
+| **E6** | Terrain 2.0: Makro-Karten, Erosion, Landschaften, Wahrzeichen, Bäume und Höhlen; eigene Landschaft und eigenes Thema je Planet, Klimamodell mit Reglern und bewohnbarer Zone, ferne Sterne nach denselben Regeln (Entwurf in `docs/PLANETEN.md`) | Wiederholungstest besteht; Wahrzeichen-Abstandsregel als Test |
 | **E7** | Wolken (in der Welt verankert, ersetzen die alte Schicht), Bodennebel und Morgennebel, Wasser, Volumetrik, Spiegelungen | Vergleichsbilder (Küste, Wasserfall, Gewitterhimmel, Planet aus dem Orbit, Morgennebel über einem Sumpf, Flug durch eine Wolkendecke) |
 | **E8** | Simulationskern: Befehle, Takt, Spielerkörper, Kollision, Bauen/Abbauen, Speichern | laufen, graben, bauen auf allen sechs Seiten; Spielstand übersteht Neustart |
 | **E9** | Wetter, Effekte und Detail: Effekt-System (Partikel, Rauch, Feuer, Lichtstrahlen, Hitzeflimmern, Bildschirm-Effekte), Nässe, Schnee, Gras mit Wind | Vergleichsbilder im Budget: Schneesturm, Regen, Lagerfeuer bei Nacht mit Rauch und Funken, Dampfmaschine, Lichtstrahl im Nebel, Wasserspritzer, Eintrittsplasma einer Testkapsel |
@@ -513,4 +539,52 @@ Jeder Grundstein endet mit einem lauffähigen Programm und einer messbaren Abnah
 Die Create-Mechaniken des Prototyps kehren dabei als **eigene** Maschinen zurück, nicht als Kopie.
 
 **Ehrliche Einordnung:** Phase I ist ein großes Stück Arbeit über viele Arbeitsgänge; Phase II dauert Jahre. Die Fehler des Prototyps behebe ich nicht mehr – sie werden zu Anforderungen und Tests der neuen Engine.
+
+## Vorgemerkt aus dem Abgleich vom 6.12.2026
+
+Ein Architektur- und Roadmap-Vorschlag vom 6.12. wurde Punkt für Punkt mit den Verträgen und dem Code abgeglichen.
+Die Reihenfolge E0–E10 und P1–P4 bleibt. Vorgemerkt wird:
+
+- **E6:** Klima, Wind, Temperatur, Atmosphäre, Wasser und Rohstoffe sind gemeinsame Körperdaten, die Welterzeugung,
+  Bild, Physik und Maschinen gleich lesen (Regler aus `docs/PLANETEN.md`). Jeder Körper stellt eine eigene
+  technische Aufgabe. Das Gelände lässt Platz für Wasser unter der Erde und Strömung über Würfelkanten.
+- **E7, Wasser:** Vor dem Vertrag drei Entwürfe mit gemeinsamen Testszenarien und kleinen Prototypen (Kopplung der
+  Wassermodelle, Thalassas Ereigniswellen, Leistung). Der Vertrag legt fest, welches Modell in jedem Bereich den
+  Zustand besitzt, wie Wasser und Impuls über Grenzflüsse wandern und wie die Wasserbilanz geführt wird; was mit
+  einem Block geschieht, der in eingeschlossenes Wasser gesetzt wird; Budgets für Rechenzeit, Speicher und Netz. Die
+  gemeinsame Wasserabfrage erweitert den `FluidSampler` der Physik (`engine/docs/PHYSIK.md`) um Tiefe, Tick und
+  mehrere Wasserflächen übereinander, statt eine zweite Schnittstelle einzuführen. Der Wasserlöser fällt unter die
+  Determinismusregeln (`engine/docs/ARCHITEKTUR.md` §2.5). Thalassas Wellen folgen dem Takt aus `docs/PLANETEN.md`
+  (je Seite alle 47 min, 150–400 m, jede sechste etwa 1 km, Nachbarseiten im Gegentakt); die genauen Werte legen
+  Spieltests fest (Owner, 6.12.). Abnahmeszenarien: ruhender See, Flussumleitung, Damm und
+  Öffnung, Blocksetzen im Wasser, Tunnel über mehrere Ebenen, Würfelkante, Boot, Wasserrad, Thalassa-Welle,
+  Modellwechsel beim Nachladen, ferne Wasserkraft, Speichern und Laden, Wiederholung mit gleichen Eingaben,
+  Leistung auf der GTX 1080.
+- **P1:** zuerst Schritt 0, die sieben Ergänzungen an `cp-voxel` (noch nicht gebaut; vier ändern Signaturen).
+  Das Physik-Labor (`cpe physics-lab`) bekommt ein Szenario-Format, eine Physik-Blase ohne Spielfigur und
+  Messberichte für Regressionstests und Devlogs. Fahrzeuge an Würfelkanten werden in P1 gemessen, bevor eine Regel
+  entschieden wird.
+- **E8:** Die Fernsimulation bleibt ein exaktes Modell: Ferne Orte springen zum nächsten Ereignis, statt mit
+  vereinfachten Bilanzen zu rechnen (`engine/docs/ARCHITEKTUR.md` §6). Tests prüfen, dass dabei nichts entsteht oder
+  verschwindet, dass blockierte Anlagen stoppen und dass eine Anlage bei zwei Beobachtern genau einmal läuft. Stabile
+  IDs auch für Maschinen, Verbindungen und Welten; ein Spielstand-Format mit Schema-Migrationen.
+- **Phase II, vor Schritt 1 (Baukasten):** ein Vertrag für Energie und Stoffe: Einheiten und Vorzeichen; die Rollen
+  Erzeuger, Verbraucher, Speicher und Umwandler; Wirkungsgrade, Verluste und Grenzen der Entnahme, die auf die
+  Quelle zurückwirken (ein Wasserrad unter Last dreht langsamer); keine Energie aus Kreisläufen ohne äußere Quelle;
+  Abnahme mit Mühle, Generator, Motor, Pumpe mit Höhenunterschied, blockiertem Ausgang, leerem Eingang, Überlast,
+  Netztrennung und Speicherentladung. Wellen, Zahnräder und Getriebe arbeiten als Netz-Graph, nicht als
+  kollidierende Zähne. Optik bekommt ein eigenes, reproduzierbares Signalmodell (Reichweite, Spiegelung,
+  Unterbrechung, Verzögerung), bevor der erste Optik-Block kommt. Dünne Bauteile (Wellen, Lager, Rohre, Stoffe)
+  bekommen Darstellung, Kollision, Detailstufen und Speicherform, bevor das Speicherformat für Konstruktionen
+  feststeht.
+- **Phase II, Schritt 2 (erste Spielschleife):** Abnahme ist ein spielbarer Ausschnitt auf Heimat: Holz und Stein
+  sammeln, Werkzeuge bauen, einen Fluss umleiten, ein Wasserrad treibt über eine Welle die erste automatische
+  Produktion; Ein- und Ausgänge sind sichtbar, Stillstände haben einen erkennbaren Grund, der Spielstand übersteht
+  einen Neustart. Der Owner spielt ihn ohne Debug-Befehle. Vorbereitet wird er in einer abgetrennten Testwelt,
+  sobald E8, P1, P2 und der Energievertrag stehen, also parallel zu E9 und E10 statt erst danach (Owner, 6.12.).
+- **Wann die Verträge entstehen** (Owner, 6.12.): Simulationsstufen, Energie und Stoffe sowie das Spielstand-Format
+  bekommen ihren Vertrag jeweils zum Start ihres Meilensteins, nicht während E4.
+- **Später in Phase II:** Baupläne nach stabilen Konstruktionen (Auswahl, Drehen und Spiegeln mit festen Regeln,
+  Vorschau mit Materialbedarf, keine kostenlose Vervielfältigung); Forschungsbaum und Zeitalter als Daten;
+  Modding erst, wenn das Kernspiel steht.
 

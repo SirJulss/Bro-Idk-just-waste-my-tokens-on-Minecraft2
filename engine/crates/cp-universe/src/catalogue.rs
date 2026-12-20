@@ -76,6 +76,9 @@ pub const HOME_EXCLUSION_RADIUS: f64 = PARSEC;
 /// Largest radius [`StarCatalogue::stars_within`] accepts, in metres (50 pc; the cost grows
 /// with the cube of the radius).
 pub const MAX_QUERY_RADIUS: f64 = 50.0 * PARSEC;
+/// Outer edge of the individually resolved naked-eye population, in metres (L7).
+pub(crate) const OBSERVED_RADIUS: f64 = 150.0 * PARSEC;
+pub(crate) const NAKED_EYE_LIMIT: f64 = 6.5;
 
 /// Most stars one cell can hold (indices `1..=MAX_STARS_PER_CELL`; 0 is reserved for
 /// hand-made systems).
@@ -166,13 +169,13 @@ const ARM_PITCH: f64 = 13.0 * PI / 180.0;
 /// Number of spiral arms.
 const ARM_COUNT: f64 = 2.0;
 /// Stars per cubic parsec at the centre of the bulge.
-const BULGE_DENSITY: f64 = 40.0;
+pub(crate) const BULGE_DENSITY: f64 = 40.0;
 /// Scale radius of the exponential bulge in parsecs.
-const BULGE_SCALE: f64 = 500.0;
+pub(crate) const BULGE_SCALE: f64 = 500.0;
 /// No stars beyond this galactocentric radius in the plane, parsecs.
 const GALAXY_RADIUS: f64 = 20_000.0;
 /// No stars farther than this from the plane, parsecs.
-const GALAXY_HALF_THICKNESS: f64 = 2_500.0;
+pub(crate) const GALAXY_HALF_THICKNESS: f64 = 2_500.0;
 
 /// Expected number of stars per cubic metre at `offset` metres from the galactic centre
 /// (the galaxy model of the catalogue).
@@ -310,7 +313,7 @@ pub(crate) fn sample_star(rng: &mut Rng) -> (f64, f64) {
 
 /// A Poisson-distributed count with mean `mean`: by multiplication of uniforms for small means,
 /// by the rounded normal approximation for large ones.
-fn poisson(rng: &mut Rng, mean: f64) -> u32 {
+pub(crate) fn poisson(rng: &mut Rng, mean: f64) -> u32 {
     if mean <= 0.0 {
         return 0;
     }

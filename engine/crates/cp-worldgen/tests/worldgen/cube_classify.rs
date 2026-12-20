@@ -13,7 +13,8 @@ use cp_worldgen::{CubeFlatSource, CubeHillsSource};
 
 use crate::common::{
     HEIMAT, HEIMAT_SEED, chunk, cube_cells, cube_column, cube_flat, cube_height, cube_hills,
-    cube_hills_bare, cube_is_ground, cube_is_opaque, cube_key, cube_owner,
+    cube_hills_bare, cube_is_ground, cube_is_opaque, cube_key, cube_owner, kiesel_hills,
+    thalassa_hills,
 };
 
 fn r() -> f64 {
@@ -37,62 +38,63 @@ enum Place {
 /// A random key of `place`: around the surface (up to a few chunks above and below it) of a face,
 /// an edge or a corner, deep in the core, or outside the hull.
 fn random_key(source: &CubeHillsSource, rng: &mut Rng, place: Place) -> LodKey {
+    let cube = source.cube();
+    let (r, o) = (f64::from(cube.edge / 2), f64::from(cube.grid_offset));
     let level = match rng.range_u32(0, 10) {
         0..=6 => rng.range_u32(0, 6) as u8,
         7 | 8 => rng.range_u32(6, 9) as u8,
         _ => rng.range_u32(9, 11) as u8,
-    };
+    }
+    .min(cube.root_level());
     let extent = f64::from(32_u32 << level);
     let sign = |rng: &mut Rng| if rng.range_u32(0, 2) == 0 { -1.0 } else { 1.0 };
     let axis = rng.range_u32(0, 3) as usize;
     let mut q = [0.0; 3];
     match place {
         Place::Face | Place::Edge | Place::Corner => {
-            q[axis] = sign(rng) * r();
+            q[axis] = sign(rng) * r;
             for i in 1..3 {
-                q[(axis + i) % 3] = rng.range_f64(-r(), r());
+                q[(axis + i) % 3] = rng.range_f64(-r, r);
             }
             if matches!(place, Place::Edge | Place::Corner) {
-                q[(axis + 1) % 3] = sign(rng) * r();
+                q[(axis + 1) % 3] = sign(rng) * r;
             }
             if matches!(place, Place::Corner) {
-                q[(axis + 2) % 3] = sign(rng) * r();
+                q[(axis + 2) % 3] = sign(rng) * r;
             }
             let face = Face::from_dominant_axis(DVec3::from_array(q));
             let height = source.surface_height_at(level, face, q[face.u_axis()], q[face.v_axis()]);
             // Push the surface coordinates out to the surface, then up to ±2 chunks further.
             let shift = rng.range_f64(-2.0, 2.0) * extent;
             for c in &mut q {
-                if c.abs() >= r() {
-                    *c = c.signum() * (r() + height + shift);
+                if c.abs() >= r {
+                    *c = c.signum() * (r + height + shift);
                 }
             }
         }
         Place::Core => {
             for c in &mut q {
-                *c = rng.range_f64(-0.6, 0.6) * r();
+                *c = rng.range_f64(-0.6, 0.6) * r;
             }
         }
         Place::Outside => {
             for c in &mut q {
-                *c = rng.range_f64(-1.0, 1.0) * r();
+                *c = rng.range_f64(-1.0, 1.0) * r;
             }
-            q[axis] = sign(rng) * (r() + rng.range_f64(1000.0, 11_000.0));
+            q[axis] = sign(rng) * (r + rng.range_f64(1000.0, 11_000.0));
         }
     }
-    let voxel = (DVec3::from_array(q) + DVec3::splat(o()))
-        .floor()
-        .as_ivec3();
+    let voxel = (DVec3::from_array(q) + DVec3::splat(o)).floor().as_ivec3();
     LodKey::containing(level, voxel)
 }
 
-/// Every key that `subtree_empty` calls empty: the key itself and three descendant chains down
-/// to level 0 are all air.
-fn check_subtree(source: &dyn BaseSource, key: LodKey) {
-    assert!(
-        chunk(source, key).iter().all(|s| s.is_air()),
-        "{key:?} is subtree-empty but holds a cell"
-    );
+/// The first node with a cell among `key` and three chains of its descendants down to level 0: a
+/// key that `subtree_empty` calls empty has none.
+fn filled_descendant(source: &dyn BaseSource, key: LodKey) -> Option<LodKey> {
+    let filled = |node: LodKey| chunk(source, node).iter().any(|s| !s.is_air());
+    if filled(key) {
+        return Some(key);
+    }
     for chain in 0..3_u64 {
         let mut node = key;
         while node.level > 0 {
@@ -102,12 +104,12 @@ fn check_subtree(source: &dyn BaseSource, key: LodKey) {
                 (hash_combine(chain, u64::from(node.level)) % 8) as usize
             };
             node = node.children()[octant];
-            assert!(
-                chunk(source, node).iter().all(|s| s.is_air()),
-                "{key:?} -> {node:?} holds a cell"
-            );
+            if filled(node) {
+                return Some(node);
+            }
         }
     }
+    None
 }
 
 #[derive(Debug, Default)]
@@ -120,38 +122,70 @@ struct Counts {
     subtree: usize,
 }
 
+impl Counts {
+    fn add(&mut self, other: &Self) {
+        self.empty += other.empty;
+        self.opaque += other.opaque;
+        self.mixed += other.mixed;
+        self.shape_empty += other.shape_empty;
+        self.shape_opaque += other.shape_opaque;
+        self.subtree += other.subtree;
+    }
+}
+
 fn check_class(source: &dyn BaseSource, key: LodKey, counts: &mut Counts) {
+    let mut errors = Vec::new();
+    contradictions(source, key, counts, &mut errors);
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// Adds every answer of `source` on `key` that its cells contradict to `errors`.
+fn contradictions(
+    source: &dyn BaseSource,
+    key: LodKey,
+    counts: &mut Counts,
+    errors: &mut Vec<String>,
+) {
     let cells = chunk(source, key);
     let all_air = cells.iter().all(|s| s.is_air());
     let all_opaque = cells.iter().all(|&s| cube_is_opaque(s));
     match source.classify(key) {
         NodeClass::Empty => {
             counts.empty += 1;
-            assert!(all_air, "{key:?} classified Empty holds a cell");
+            if !all_air {
+                errors.push(format!("{key:?} classified Empty holds a cell"));
+            }
         }
         NodeClass::Opaque => {
             counts.opaque += 1;
-            assert!(
-                all_opaque,
-                "{key:?} classified Opaque holds a non-opaque cell"
-            );
+            if !all_opaque {
+                errors.push(format!("{key:?} classified Opaque holds a non-opaque cell"));
+            }
         }
         NodeClass::Mixed => counts.mixed += 1,
     }
     match source.shape().and_then(|shape| shape.class_of(key)) {
         Some(NodeClass::Empty) => {
             counts.shape_empty += 1;
-            assert!(all_air, "{key:?}: the hull calls it empty");
+            if !all_air {
+                errors.push(format!("{key:?}: the hull calls it empty"));
+            }
         }
         Some(NodeClass::Opaque) => {
             counts.shape_opaque += 1;
-            assert!(all_opaque, "{key:?}: the core calls it opaque");
+            if !all_opaque {
+                errors.push(format!("{key:?}: the core calls it opaque"));
+            }
         }
         _ => {}
     }
     if source.subtree_empty(key) {
         counts.subtree += 1;
-        check_subtree(source, key);
+        if let Some(node) = filled_descendant(source, key) {
+            errors.push(format!(
+                "{key:?} is subtree-empty but {node:?} holds a cell"
+            ));
+        }
     }
 }
 
@@ -219,6 +253,100 @@ fn cube_planning_never_contradicts_the_fill() {
         counts.shape_empty > 200 && counts.shape_opaque > 200 && counts.subtree > 400,
         "{counts:?}"
     );
+}
+
+/// The keys of the distant columns' planning test on `source`'s body: the planning keys, and for
+/// 80 random places at a face, an edge and a corner on each level from 4 (the first one
+/// `render_cover` changes) to the root the first chunk outwards that `cover` calls Empty and the
+/// first one inwards that it calls Opaque. A margin that is half a cell short shows only there,
+/// and only where the ground ends within a cell of the chunk's border.
+fn cover_keys(source: &CubeHillsSource, cover: &dyn BaseSource) -> Vec<LodKey> {
+    let mut keys = planning_keys(source);
+    let cube = source.cube();
+    let mut rng = Rng::new(51, 2);
+    let mut left = vec![[80_u32; 3]; usize::from(cube.root_level()) + 1];
+    while left[4..].iter().flatten().any(|&n| n > 0) {
+        for (i, place) in [Place::Face, Place::Edge, Place::Corner]
+            .into_iter()
+            .enumerate()
+        {
+            let key = random_key(source, &mut rng, place);
+            let n = &mut left[usize::from(key.level)][i];
+            if key.level < 4 || *n == 0 {
+                continue;
+            }
+            *n -= 1;
+            let b = key.aabb_voxels().as_daabb();
+            let out = Face::from_dominant_axis(b.center() - DVec3::splat(cube.grid_offset.into()));
+            for (wanted, step) in [
+                (NodeClass::Empty, out.normal()),
+                (NodeClass::Opaque, -out.normal()),
+            ] {
+                let reached = (0..6)
+                    .map(|i| LodKey::new(key.level, key.pos + step * i))
+                    .find(|&key| cover.classify(key) == wanted);
+                keys.extend(reached);
+            }
+        }
+    }
+    keys
+}
+
+#[test]
+fn cover_planning_never_contradicts_the_fill() {
+    // The distant columns (`render_cover`, UNIVERSUM L29) change `fill` from level 4 on: the
+    // streamer plans with their classes, their shell and `subtree_empty` (STREAMING.md §4.6),
+    // which therefore must hold for their cells, on every body whose surface the routes meet.
+    for (name, source) in [
+        ("Heimat", cube_hills(HEIMAT_SEED)),
+        ("Kiesel", kiesel_hills()),
+        (
+            "Kiesel with dry impacts",
+            crate::common::kiesel_impacts(true),
+        ),
+        ("Thalassa", thalassa_hills()),
+    ] {
+        let cover = source.render_cover();
+        let keys = cover_keys(&source, &cover);
+        let workers = 6;
+        // Every contradiction, not only the first one.
+        let (counts, errors) = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|w| {
+                    let (keys, cover) = (&keys, &cover);
+                    scope.spawn(move || {
+                        let (mut counts, mut errors) = (Counts::default(), Vec::new());
+                        for &key in keys.iter().skip(w).step_by(workers) {
+                            contradictions(cover, key, &mut counts, &mut errors);
+                        }
+                        (counts, errors)
+                    })
+                })
+                .collect();
+            let (mut total, mut all) = (Counts::default(), Vec::new());
+            for handle in handles {
+                let (c, errors) = handle.join().expect("a worker panicked");
+                total.add(&c);
+                all.extend(errors);
+            }
+            (total, all)
+        });
+        assert!(
+            errors.is_empty(),
+            "{name}: {} contradictions:\n{}",
+            errors.len(),
+            errors.join("\n")
+        );
+        // Every answer occurs often.
+        assert!(
+            counts.empty > 200 && counts.opaque > 200 && counts.mixed > 200,
+            "{name}: {counts:?}"
+        );
+        assert!(
+            counts.shape_empty > 100 && counts.shape_opaque > 100 && counts.subtree > 200,
+            "{name}: {counts:?}"
+        );
+    }
 }
 
 #[test]
@@ -414,7 +542,11 @@ fn the_flat_cube_is_exact() {
             assert_eq!(class, expected, "{key:?}: shape");
         }
         if flat.subtree_empty(key) {
-            check_subtree(&flat, key);
+            assert_eq!(
+                filled_descendant(&flat, key),
+                None,
+                "{key:?} is subtree-empty"
+            );
         } else if key.level <= 2 {
             // Exact: some level-0 descendant holds a cell.
             let any = |key: LodKey| -> bool {

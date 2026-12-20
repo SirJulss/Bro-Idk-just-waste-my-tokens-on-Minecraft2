@@ -104,6 +104,22 @@ pub(crate) fn make_legacy_renderer(
     make_renderer_for(gpu, assets, config, false)
 }
 
+/// Only the E2/E3 shot commands opt in to I14. The legacy benchmarks, the
+/// U22 inactive replay and the renderer used by U11 keep their frozen path.
+pub(crate) fn make_shot_renderer(
+    gpu: &GpuContext,
+    assets: &Assets,
+    config: &VoxelRendererConfig,
+) -> Result<VoxelRenderer, Failure> {
+    if std::env::var_os("CP_E4_I14_SHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let renderer = make_renderer(gpu, assets, config)?;
+        log::info!("I14: live renderer, universe inactive");
+        Ok(renderer)
+    } else {
+        make_legacy_renderer(gpu, assets, config)
+    }
+}
+
 fn make_renderer_for(
     gpu: &GpuContext,
     assets: &Assets,

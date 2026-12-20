@@ -5,9 +5,9 @@
     "tests": 6,
     "status": "pass",
     "output": [
-      "e=0.8, 102.5 ns/state",
-      "e=1.2, 600.9 ns/state",
-      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s"
+      "e=0.8, 102.7 ns/state",
+      "e=1.2, 604.9 ns/state",
+      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s"
     ]
   },
   {
@@ -16,7 +16,7 @@
     "tests": 6,
     "status": "pass",
     "output": [
-      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s"
+      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s"
     ]
   },
   {

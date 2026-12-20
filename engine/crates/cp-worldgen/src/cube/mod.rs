@@ -19,6 +19,7 @@
 //! | [`tint`] | ground-map channels |
 
 pub(crate) mod bounds;
+pub(crate) mod craters;
 pub(crate) mod field;
 pub(crate) mod flat;
 pub(crate) mod landmarks;
@@ -33,4 +34,4 @@ pub use field::{CubeChannel, CubeHillsConfig, CubeMask};
 pub use flat::CubeFlatSource;
 pub use landmarks::{Landmark, LandmarkKind};
 pub use shape::CubeShape;
-pub use source::{CubeHillsSource, CubePalettes};
+pub use source::{CubeHillsSource, CubePalettes, FarMirror};

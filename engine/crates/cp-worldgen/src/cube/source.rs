@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use cp_core::block::BlockFlags;
-use cp_core::coords::{LodKey, MAX_LOD_LEVEL};
+use cp_core::coords::{CHUNK_SIZE, LodKey, MAX_LOD_LEVEL};
 use cp_core::det;
 use cp_core::face::Face;
 use cp_core::ids::BlockStateId;
@@ -11,10 +11,10 @@ use cp_core::math::{DVec3, IAabb};
 use cp_voxel::{BaseSource, Cancelled, GeneratorIdentity, NodeClass, SourceShape, chunk_cells};
 
 use super::bounds::{LevelBounds, surface_interval};
-use super::field::{CubeChannel, CubeField, CubeHillsConfig, slope};
+use super::field::{CubeChannel, CubeField, CubeHillsConfig, Ground, MIN_LOW_BOUND, slope};
 use super::landmarks::{Landmark, Landmarks};
 use super::shape::{CubeFrame, CubeShape};
-use super::surface::{ColumnSpec, CubeColumn, CubeSurface, DEEPEST_LAYER};
+use super::surface::{ColumnSpec, CubeColumn, CubeSurface, DEEPEST_LAYER, last_row_below};
 use super::tint;
 use super::trees::{
     FAR_CANOPY_RISE, FaceTrees, Placement, TREE_TOP, draws_small, far_canopy, trees_allowed,
@@ -78,8 +78,6 @@ const HULL_FEATURES: f64 = 26.0;
 const OPAQUE_MARGIN: f64 = 8.0;
 /// Classification scans the columns of a chunk exactly up to this level (STREAMING.md §4.6).
 const SCAN_MAX_LEVEL: u8 = 5;
-/// The land bridge lifts the ground below this height at most (`H_lo` must not lie below it).
-const MIN_LOW_BOUND: f64 = -128.0;
 /// The start point: the column centres searched lie on a grid of this many metres ...
 const START_GRID: i64 = 8;
 /// ... within this distance (m) of the face centre along both chart axes (the whole face on
@@ -95,7 +93,9 @@ const START_SLOPE: f64 = 0.25;
 /// Every face carries one height field `H'_L(P)` of 3D noise channels at the column's point `P`
 /// on the reference cube (continents, warped hills, warped ridged mountains under a mask,
 /// detail; [`CubeHillsConfig`]), band-limited per level, lifted to the sea level within 128 m
-/// of an edge (the land bridge). Ownership, charts and clamped columns follow the cube frame of
+/// of an edge (the land bridge). Dry crater terrain instead supports just the diagonal and
+/// its inward neighbours and keeps the material of the underlying plains.
+/// Ownership, charts and clamped columns follow the cube frame of
 /// STREAMING.md §4.2 ([`CubeShape`]): a cell belongs to the face of the dominant axis of its
 /// body position, and two faces evaluate the same `P` beyond their edge, so the ground is
 /// watertight and bit-continuous across edges and corners by construction, with edges and
@@ -157,11 +157,102 @@ pub struct CubeHillsSource {
     shape: SourceShape,
     /// The body's octree root level: the far canopy's coarsest level.
     root_level: u8,
+    /// E4 render snapshots only (L29). The original generator stays point sampled.
+    cover_through: u8,
+    /// Render snapshots of a body with an uneven far lattice only (UNIVERSUM L29).
+    mirror: Option<FarMirror>,
 }
 
 /// The far canopy stands in for the trees from this level on (the level above the trees'
 /// canopy stand-in) up to the root level.
 const FAR_CANOPY_MIN_LEVEL: u8 = TREE_CANOPY_MAX_LEVEL + 1;
+
+/// The far levels on which a body's six faces stand on the same planes (UNIVERSUM L29).
+///
+/// A body whose lattice centre `o` is not a multiple of the cell size has its first plane above
+/// a positive face at another height than above a negative one: on Heimat +171 m against +85 m
+/// on level 8 and +341 m on level 9. Since L29 a coarse cell covers everything it touches, so
+/// the planes show as they are and the far body hangs over to one side. On the levels from
+/// [`Self::MIN_LEVEL`] to [`Self::through`] the renderer therefore draws every plane above a
+/// negative face [`Self::shift`] metres further in, at the height of a plane of the positive
+/// faces, and the render source fills the cells for the planes as drawn. Only planes outside
+/// the reference cube move, all of them by the same distance, so the cells stay boxes that meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FarMirror {
+    offset: i64,
+    limit: i64,
+    through: u8,
+}
+
+impl FarMirror {
+    /// The finest mirrored level (256 m cells). Below it the planes differ by at most 42 m.
+    pub const MIN_LEVEL: u8 = 8;
+
+    /// The mirror of the body `frame` whose levels up to `through` are covered and whose covered
+    /// hull reaches `half` m from its centre; `None` where the planes agree anyway or where
+    /// the move could leave the root set or pull a chunk border along.
+    fn new(frame: &CubeFrame, through: u8, half: i64) -> Option<Self> {
+        let cell = 1_i64 << Self::MIN_LEVEL;
+        let offset = frame.offset();
+        // The first plane at or above a negative face, as a distance from the lattice origin.
+        let limit = (frame.half_edge_i() - offset).div_euclid(cell) * cell;
+        let limit = if limit < frame.half_edge_i() - offset {
+            limit + cell
+        } else {
+            limit
+        };
+        let mirror = Self {
+            offset,
+            limit,
+            through,
+        };
+        let shift = mirror.largest_shift(through);
+        let border = i64::from(CHUNK_SIZE) * cell;
+        let fits = half + shift <= frame.root_extent() - offset.abs()
+            && (1..=255).contains(&(limit / cell))
+            && (limit + border - 1).div_euclid(border) * border > half + shift - offset;
+        (shift > 0 && fits).then_some(mirror)
+    }
+
+    /// The coarsest mirrored level.
+    #[must_use]
+    pub fn through(&self) -> u8 {
+        self.through
+    }
+
+    /// The planes at or below minus this many cells of [`Self::MIN_LEVEL`] move.
+    #[must_use]
+    pub fn limit_cells(&self) -> u8 {
+        (self.limit >> Self::MIN_LEVEL) as u8
+    }
+
+    /// How far (m) `level` draws its planes above a negative face further in.
+    #[must_use]
+    pub fn shift(&self, level: u8) -> i32 {
+        if (Self::MIN_LEVEL..=self.through).contains(&level) {
+            (2 * self.offset).rem_euclid(1 << level) as i32
+        } else {
+            0
+        }
+    }
+
+    /// The lattice coordinate (m) at which `level` draws its plane at `plane`.
+    #[must_use]
+    pub fn place(&self, level: u8, plane: i32) -> i32 {
+        if i64::from(plane) <= -self.limit {
+            plane + self.shift(level)
+        } else {
+            plane
+        }
+    }
+
+    fn largest_shift(&self, max_level: u8) -> i64 {
+        (Self::MIN_LEVEL..=max_level)
+            .map(|level| i64::from(self.shift(level)))
+            .max()
+            .unwrap_or(0)
+    }
+}
 
 impl CubeHillsSource {
     /// Identity key of this generator.
@@ -247,7 +338,8 @@ impl CubeHillsSource {
             (OnceLock::new(), Landmarks::none())
         };
         let hull_half = hull_fits(det::max(terrain_top, landmarks.top()))?;
-        let ground_opaque = palettes.ground_opaque(flags);
+        let ground_opaque = palettes.ground_opaque(flags)
+            && (!field.dry_impacts || palettes.faces.iter().all(|p| is_opaque(flags, p.water)));
         let trees = (config.tree_density > 0.0)
             .then(|| FaceTrees::new(seed, config.tree_density, config.tree_edge_margin_m));
         let root_level = shape.root_level();
@@ -289,7 +381,96 @@ impl CubeHillsSource {
             start,
             shape: SourceShape { core, hull },
             root_level,
+            cover_through: 0,
+            mirror: None,
         })
+    }
+
+    /// Make a presentation-only source for distant columns (UNIVERSUM L29).
+    /// The original source, its queries, all tree levels and the D19 roots stay unchanged.
+    /// The separate cache identity prevents either mesh population reaching the other.
+    #[must_use]
+    pub fn render_cover(&self) -> impl BaseSource + use<> {
+        self.covered()
+    }
+
+    fn covered(&self) -> Self {
+        let mut view = self.clone();
+        if let Some((last, half)) = self.cover_extent() {
+            view.cover_through = last;
+            view.identity.macro_hash = cp_core::hash::hash_combine(
+                self.identity.macro_hash,
+                cp_core::hash::hash_str("cubeplanet:render-cover-4"),
+            );
+            view.mirror = FarMirror::new(&self.frame, last, half);
+            let mut lift = 0;
+            if let Some(mirror) = view.mirror {
+                lift = mirror.largest_shift(last);
+                view.identity.macro_hash = cp_core::hash::hash_combine(
+                    view.identity.macro_hash,
+                    cp_core::hash::hash_str("cubeplanet:far-mirror-1"),
+                );
+            }
+            // A covered column can reach half a cell higher than the fine field's highest
+            // centre. Never expand past the octree's root box.
+            view.shape.hull = self.frame.centred_box(half + lift);
+        }
+        view
+    }
+
+    /// The planes that [`Self::render_cover`]'s cells on the far levels are drawn at, if they are
+    /// not the lattice's own. The renderer must draw that source with them.
+    #[must_use]
+    pub fn far_mirror(&self) -> Option<FarMirror> {
+        let (last, half) = self.cover_extent()?;
+        FarMirror::new(&self.frame, last, half)
+    }
+
+    /// The coarsest covered level and the half size (m) of the hull with its cover.
+    fn cover_extent(&self) -> Option<(u8, i64)> {
+        let half = i64::from(self.shape.hull.max.x) - self.frame.offset();
+        let limit = self.frame.root_extent() - self.frame.offset().abs();
+        // Keep the original representation on any level for which the
+        // enlarged support would cross the root set.
+        (FAR_CANOPY_MIN_LEVEL..self.root_level)
+            .rev()
+            .map(|level| (level, half + (1_i64 << (level - 1))))
+            .find(|&(_, reach)| reach <= limit)
+    }
+
+    fn covers(&self, level: u8) -> bool {
+        (FAR_CANOPY_MIN_LEVEL..=self.cover_through).contains(&level)
+    }
+
+    /// How far (m) the rows of `face` on `level` are drawn below their lattice planes.
+    fn lift(&self, level: u8, face: Face) -> f64 {
+        match self.mirror {
+            Some(mirror) if face.is_negative() => f64::from(mirror.shift(level)),
+            _ => 0.0,
+        }
+    }
+
+    /// The chart coordinates (m) between which `level` draws the lattice cell `k` of one axis.
+    fn drawn_span(&self, level: u8, k: i64) -> (f64, f64) {
+        let at = |k: i64| {
+            let plane = k << level;
+            let drawn = match (self.mirror, i32::try_from(plane)) {
+                (Some(mirror), Ok(plane)) => i64::from(mirror.place(level, plane)),
+                _ => plane,
+            };
+            (drawn - self.frame.offset()) as f64
+        };
+        (at(k), at(k + 1))
+    }
+
+    /// The largest displacement of the row threshold for the covered levels of a subtree.
+    fn cover_margin(&self, max_level: u8) -> f64 {
+        let level = max_level.min(self.cover_through);
+        if self.covers(level) {
+            0.5 * cell_size(level)
+        } else {
+            0.0
+        }
     }
 
     /// `macro_hash`: the body shape, every parameter in declaration order and the six palette
@@ -325,6 +506,14 @@ impl CubeHillsSource {
             .f64(config.tree_edge_margin_m)
             .u32(u32::from(config.far_canopy))
             .u32(u32::from(config.landmarks));
+        // Bodies without craters keep the identity of their stored worlds.
+        if config.craters > 0.0 {
+            hasher.f64(config.craters);
+            if shape.sea_level <= MIN_LOW_BOUND {
+                // Dry impacts have their own output revision. Keep all older identities.
+                hasher.u32(1);
+            }
+        }
         palettes.hash_into(&mut hasher);
         hasher.finish()
     }
@@ -450,6 +639,19 @@ impl CubeHillsSource {
             self.frame.body(level, local.min[2]),
             self.frame.body(level, local.max[2] - 1),
         ];
+        if self.covers(level) {
+            // Include the corner probes even on a request for just one column.
+            // A mirrored cell is drawn further in, never further out.
+            let d = cell_size(level) * 0.5;
+            return surface_interval(
+                &self.field,
+                &self.frame,
+                face,
+                (0, level),
+                [a[0] - d, self.drawn_span(level, local.max[0] - 1).1],
+                [b[0] - d, self.drawn_span(level, local.max[2] - 1).1],
+            );
+        }
         surface_interval(&self.field, &self.frame, face, levels, a, b)
     }
 
@@ -485,7 +687,12 @@ impl CubeHillsSource {
         let trees = self
             .tree_top(face, level, local)
             .unwrap_or(f64::NEG_INFINITY);
-        det::max(det::max(canopy, trees), self.frame.sea_level())
+        let pad = if self.covers(level) {
+            self.cover_margin(level) + self.lift(level, face)
+        } else {
+            0.0
+        };
+        det::max(det::max(canopy, trees), self.frame.sea_level()) + pad
     }
 
     /// Whether `level` draws the far canopy: forests of a source with trees, from the level
@@ -525,40 +732,167 @@ impl CubeHillsSource {
         lo
     }
 
-    /// The column of `face` at `(x, z)` of `level` with the surface `height` and the neighbour
-    /// heights `[−u, +u, −v, +v]`.
+    /// A fine probe for a distant column. Sub-cell ejecta fade out before the cover levels.
+    fn crest_height(&self, face: Face, a: f64, b: f64) -> f64 {
+        let (p, delta) = self.frame.column_point(face, a, b);
+        self.field.sample(0, p, delta, false).height
+    }
+
+    // Only the occupied row matters. The search order and the early
+    // exit are shared by the filling and classification paths.
+    fn refine_crest(
+        &self,
+        level: u8,
+        face: Face,
+        (x, z): (i64, i64),
+        (low, mut top): (f64, f64),
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<f64, Cancelled> {
+        let frame = &self.frame;
+        let steps = if level >= 7 { 2_usize } else { 1 };
+        // A ridge between probes matters only if it crosses a
+        // row plane. Refine near that plane, in local coordinates
+        // independent of the requested rectangle. Stop as soon
+        // as the extra row is supported by an actual sample.
+        let size = cell_size(level);
+        let reference = frame.reference(face) as f64 + self.lift(level, face);
+        let plane =
+            ((reference + det::max(top, frame.sea_level())) / size).ceil() * size - reference;
+        // Include steep slopes whose corners can sit well below
+        // the crest, even when the remaining distance is large.
+        let uncertainty = det::max(size / (8 * steps) as f64, (top - low) * 0.5);
+        if plane - top <= uncertainty {
+            let (a, b) = (self.drawn_span(level, x), self.drawn_span(level, z));
+            let sub = |(from, to): (f64, f64)| (to - from) / (steps * 2) as f64;
+            'refine: for dz in 0..=steps * 2 {
+                if cancel() {
+                    return Err(Cancelled);
+                }
+                for dx in 0..=steps * 2 {
+                    if (dx | dz) & 1 == 0 {
+                        continue;
+                    }
+                    top = det::max(
+                        top,
+                        self.crest_height(face, a.0 + dx as f64 * sub(a), b.0 + dz as f64 * sub(b)),
+                    );
+                    if top > plane {
+                        break 'refine;
+                    }
+                }
+            }
+        }
+        // The rim of a small crater can stand between all of these probes. The cell takes the row
+        // that it may reach, or a distant crater's edge would show a hole.
+        if top <= plane {
+            let (a, b) = (self.drawn_span(level, x), self.drawn_span(level, z));
+            let (centre, _) = frame.column_point(face, 0.5 * (a.0 + a.1), 0.5 * (b.0 + b.1));
+            let hidden =
+                self.field
+                    .craters
+                    .hidden_rim(centre, 0.75 * size, size / (2 * steps) as f64);
+            if hidden > 0.0 && plane - top < hidden {
+                top = plane + 1.0e-3;
+            }
+        }
+        Ok(top)
+    }
+
+    /// Whether ground up to `crest` (m above the reference plane) in a covered column of `level`
+    /// rises above the cell that holds the sea level.
+    fn rises_over_sea(&self, level: u8, face: Face, crest: f64, pad: f64) -> bool {
+        let reference = self.frame.reference(face);
+        last_row_below(level, reference, crest + pad)
+            > last_row_below(level, reference, self.frame.sea_level() + pad)
+    }
+
+    /// The column of `face` at `(x, z)` of `level` with the neighbour heights `[−u, +u, −v, +v]`.
+    ///
+    /// `sample` is the level's own surface at the column's centre, `crest` the highest ground
+    /// that the column has to cover (`height` itself where the level is not covered). The crest
+    /// only says how high the column stands. What it is made of, and whether it is land or sea,
+    /// follows `height` as on the point sampled levels: a cell is sea where the ground at its
+    /// highest point reaches out of the water, but its middle does not. Taking the crest for both
+    /// turned every cell that a shore touches into land (13 to 25 % of Heimat's faces on levels 8
+    /// and 9), frayed the coasts and lifted the beaches into grass.
     fn column(
         &self,
         level: u8,
         face: Face,
         (x, z): (i64, i64),
-        height: f64,
-        around: [f64; 4],
+        (sample, crest): (Ground, f64),
+        around: [Ground; 4],
     ) -> CubeColumn {
         let frame = &self.frame;
         let palette = &self.palettes.faces[face.index()];
         let (a, b) = frame.column_coords(level, x, z);
         let (p, delta) = frame.column_point(face, a, b);
         let sea = frame.sea_level();
-        let gradient = slope(around, cell_size(level));
-        let surface = CubeSurface::of(&self.field, p, delta, height, gradient, sea);
-        let (layers, base) = surface.layers(palette);
+        let height = sample.height;
+        let gradient = slope(around.map(|s| s.height), cell_size(level));
+        // The lowest point of a distant cell, rather than its centre, decides
+        // coverage. Offset every row threshold equally so that layers stay ordered.
+        let pad = if self.covers(level) {
+            self.cover_margin(level) + self.lift(level, face)
+        } else {
+            0.0
+        };
+        // The water cell that holds the sea level covers the ground that rises out of it by less
+        // than the rest of the cell. Only ground above that cell still needs one of its own.
+        let (height, crest) = if height >= sea {
+            (height, crest)
+        } else if self.covers(level) && self.rises_over_sea(level, face, crest, pad) {
+            (crest, crest)
+        } else {
+            (height, height)
+        };
+        let (surface, layers, base) = if self.field.dry_impacts {
+            let plain_slope = slope(around.map(|s| s.plain), cell_size(level));
+            let state = super::surface::dry_material(
+                self.identity.seed,
+                p,
+                delta,
+                sample,
+                (plain_slope, gradient),
+                palette,
+            );
+            (
+                CubeSurface::Stone,
+                [(state, DEEPEST_LAYER); 2],
+                palette.stone,
+            )
+        } else {
+            let surface = CubeSurface::of(&self.field, p, delta, height, gradient, sea);
+            let (layers, base) = surface.layers(palette);
+            (surface, layers, base)
+        };
         let canopy = if self.far_canopy(level) {
             let margin = self.config.tree_edge_margin_m;
             let allowed = trees_allowed(margin, sea, delta, height, gradient, surface);
-            far_canopy(&self.field, palette, p, height, allowed)
+            far_canopy(&self.field, palette, p, height, allowed).map(|(top, state)| {
+                // The canopy stands on the ground that the column covers.
+                let top = top + (crest - height);
+                // At the hand-over from tree meshes keep at least half the last
+                // canopy cell of height wherever a far crown already exists.
+                let top = if self.covers(level) && level == FAR_CANOPY_MIN_LEVEL {
+                    det::max(top, crest + 0.5 * cell_size(TREE_CANOPY_MAX_LEVEL))
+                } else {
+                    top
+                };
+                (top, state)
+            })
         } else {
             None
         };
         CubeColumn::new(&ColumnSpec {
             level,
             reference: frame.reference(face),
-            surface: height,
+            surface: crest + pad,
             layers,
             base,
-            sea,
+            sea: sea + pad,
             water: palette.water,
-            canopy,
+            canopy: canopy.map(|(top, state)| (top + pad, state)),
         })
     }
 
@@ -573,7 +907,20 @@ impl CubeHillsSource {
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), Cancelled> {
         let frame = &self.frame;
-        let local = CubeFrame::local_box(face, region);
+        // A far Kiesel chunk can extend kilometres beyond a corner. There the clamped
+        // surface is often near a row plane, triggering five extra crater probes per
+        // column. Clip to the declared hull before probing, retaining the original
+        // request's strides and the full neighbour ring for slopes.
+        let mut local = CubeFrame::local_box(face, region);
+        if self.field.dry_impacts && self.covers(level) {
+            let hull = Region::from_aabb(self.shape.hull);
+            let (lo, hi) = crate::region::cells_overlapping(level, hull.min[0], hull.max[0]);
+            let clip = CubeFrame::local_box(face, &Region::new([lo; 3], [hi; 3]));
+            let Some(inside) = local.intersection(&clip) else {
+                return Ok(());
+            };
+            local = inside;
+        }
         let [x0, h0, z0] = local.min;
         let [x1, h1, z1] = local.max;
         let (nx, nz) = (local.extent(0), local.extent(2));
@@ -624,7 +971,11 @@ impl CubeHillsSource {
         // that are not needed keep a NaN height that is never read.
         let r = frame.half_edge();
         let clamped = |k: i64| det::clamp(frame.body(level, k), -r, r).to_bits();
-        let mut heights = vec![f64::NAN; width * (nz + 2)];
+        let missing = Ground {
+            height: f64::NAN,
+            ..Ground::default()
+        };
+        let mut heights = vec![missing; width * (nz + 2)];
         for (k, z) in (z0 - 1..z1 + 1).enumerate() {
             let same_b = k > 0 && clamped(z) == clamped(z - 1);
             for (i, x) in (x0 - 1..x1 + 1).enumerate() {
@@ -632,11 +983,11 @@ impl CubeHillsSource {
                 if !needed[index] {
                     continue;
                 }
-                if i > 0 && !heights[index - 1].is_nan() && clamped(x) == clamped(x - 1) {
+                if i > 0 && !heights[index - 1].height.is_nan() && clamped(x) == clamped(x - 1) {
                     heights[index] = heights[index - 1];
                     continue;
                 }
-                if same_b && !heights[index - width].is_nan() {
+                if same_b && !heights[index - width].height.is_nan() {
                     heights[index] = heights[index - width];
                     continue;
                 }
@@ -645,7 +996,7 @@ impl CubeHillsSource {
                 }
                 let (a, b) = frame.column_coords(level, x, z);
                 let (p, delta) = frame.column_point(face, a, b);
-                heights[index] = self.field.surface(level, p, delta);
+                heights[index] = self.field.sample(level, p, delta, true);
             }
         }
         // The column of a footprint column without an owned row: a placeholder never read.
@@ -659,6 +1010,27 @@ impl CubeHillsSource {
             water: palette.water,
             canopy: None,
         });
+        // A far column represents a footprint, not just its middle. Share fine
+        // corner samples across columns. Including the same lattice boundaries on
+        // both sides of a chunk makes a slice agree with the whole chunk.
+        let steps = if level >= 7 { 2 } else { 1 };
+        let stride = nx * steps + 1;
+        let mut samples = Vec::new();
+        if self.covers(level) {
+            let probe = |start: i64, i: usize| {
+                let (from, to) = self.drawn_span(level, start + (i / steps) as i64);
+                from + (to - from) * (i % steps) as f64 / steps as f64
+            };
+            samples.reserve(stride * (nz * steps + 1));
+            for j in 0..=nz * steps {
+                for i in 0..stride {
+                    if cancel() {
+                        return Err(Cancelled);
+                    }
+                    samples.push(self.crest_height(face, probe(x0, i), probe(z0, j)));
+                }
+            }
+        }
         let mut columns = Vec::with_capacity(nx * nz);
         for (j, z) in (z0..z1).enumerate() {
             for (i, x) in (x0..x1).enumerate() {
@@ -667,11 +1039,24 @@ impl CubeHillsSource {
                     continue;
                 }
                 let at = |di: usize, dj: usize| heights[(j + dj) * width + i + di];
+                let mut top = at(1, 1).height;
+                if !samples.is_empty() {
+                    let mut low = top;
+                    let k = (j * stride + i) * steps;
+                    for row in 0..=steps {
+                        let start = k + row * stride;
+                        for &height in &samples[start..=start + steps] {
+                            low = det::min(low, height);
+                            top = det::max(top, height);
+                        }
+                    }
+                    top = self.refine_crest(level, face, (x, z), (low, top), cancel)?;
+                }
                 columns.push(self.column(
                     level,
                     face,
                     (x, z),
-                    at(1, 1),
+                    (at(1, 1), top),
                     [at(0, 1), at(2, 1), at(1, 0), at(1, 2)],
                 ));
             }
@@ -783,7 +1168,15 @@ impl CubeHillsSource {
     /// stone, given the footprint's lower bound `lo`: below every layer, and the cell above each
     /// of them ground too.
     fn ground_opaque_rows(&self, level: u8, t_high: f64, lo: f64) -> bool {
-        t_high < lo - det::max(det::max(OPAQUE_MARGIN, DEEPEST_LAYER), cell_size(level))
+        let size = cell_size(level);
+        let sea = self.frame.sea_level();
+        // A covered sea column reserves its last row for water. The material of
+        // the seabed can thus move down to the row immediately below it. Only
+        // skip the whole column when that row is outside the request too.
+        t_high < lo - det::max(det::max(OPAQUE_MARGIN, DEEPEST_LAYER), size)
+            && (!self.covers(level)
+                || lo >= sea
+                || t_high + 2.0 * size < sea + self.cover_margin(level))
     }
 
     /// The class of the cells `face` owns in the face-local box `local` (cells of `level`):
@@ -810,6 +1203,12 @@ impl CubeHillsSource {
         if level > SCAN_MAX_LEVEL {
             return None;
         }
+        let covered = self.covers(level);
+        let pad = if covered {
+            self.cover_margin(level)
+        } else {
+            0.
+        };
         // The exact scan: per column the lowest and highest owned row.
         let [x0, h0, z0] = local.min;
         let [x1, h1, z1] = local.max;
@@ -835,10 +1234,29 @@ impl CubeHillsSource {
                 let (p, delta) = frame.column_point(face, a, b);
                 let height = self.field.surface(level, p, delta);
                 let low = frame.height_of(level, face, from);
-                may_be_empty &= low >= det::max(height + canopy, sea);
-                // Under the sea the last cell below the sea level is water.
-                may_be_opaque &= t_high + top_cell < height
-                    && (height >= sea || t_high + cell_size(level) < sea);
+                // Coverage only raises the ground. Its original sample is a
+                // lower bound, sufficient to prove an opaque interior.
+                may_be_empty &= low >= det::max(height + canopy, sea) + pad;
+                may_be_opaque &= t_high + top_cell < height + pad
+                    && (height >= sea || t_high + cell_size(level) < sea + pad);
+                if may_be_empty && covered {
+                    // The scanned levels use one interval per axis. All four
+                    // corners and any refinement have to clear the lowest row.
+                    debug_assert!(level < 7);
+                    let mut bottom = height;
+                    let mut crest = height;
+                    for dz in [-pad, pad] {
+                        for dx in [-pad, pad] {
+                            let sample = self.crest_height(face, a + dx, b + dz);
+                            bottom = det::min(bottom, sample);
+                            crest = det::max(crest, sample);
+                        }
+                    }
+                    let top = self
+                        .refine_crest(level, face, (x, z), (bottom, crest), &|| false)
+                        .ok()?;
+                    may_be_empty &= low >= top + canopy + pad;
+                }
                 if !may_be_empty && !may_be_opaque {
                     return Some(NodeClass::Mixed);
                 }
@@ -1134,10 +1552,33 @@ impl BaseSource for CubeHillsSource {
             return false;
         }
         let frame = &self.frame;
+        // The mirrored levels of the subtree draw up to this much further in.
+        let inward = self
+            .mirror
+            .map_or(0.0, |mirror| mirror.largest_shift(key.level) as f64);
         for face in frame.owners(0, &voxels).iter() {
             let local = CubeFrame::local_box(face, &voxels);
-            let (_, hi) = self.footprint_interval(face, &local, 0, (0, key.level));
-            let mut top = det::max(hi + FAR_CANOPY_RISE, frame.sea_level());
+            let (_, hi) = if self.cover_margin(key.level) > 0.0 {
+                // A subtree includes the outside corners, half a metre past
+                // the first and last level-0 cell centres.
+                let edge = |i| frame.body(0, i) - 0.5;
+                surface_interval(
+                    &self.field,
+                    frame,
+                    face,
+                    (0, key.level),
+                    [edge(local.min[0]), edge(local.max[0]) + inward],
+                    [edge(local.min[2]), edge(local.max[2]) + inward],
+                )
+            } else {
+                self.footprint_interval(face, &local, 0, (0, key.level))
+            };
+            let mut top = det::max(hi + FAR_CANOPY_RISE, frame.sea_level())
+                    // The comparison below is against the first *fine* centre.
+                    // A covered coarse cell can reach down to its lower plane,
+                    // exactly half a metre below that fine centre.
+                    + if self.cover_margin(key.level) > 0.0 {0.5} else {0.}
+                    + if face.is_negative() {inward} else {0.};
             // Trees reach furthest from their trunk on the coarsest level that draws them.
             let reach = i64::from(TREE_MAX_RADIUS) + (1_i64 << TREE_CANOPY_MAX_LEVEL) + 1;
             let window = (
@@ -1158,6 +1599,9 @@ impl BaseSource for CubeHillsSource {
         Some(self.shape)
     }
 }
+
+#[cfg(test)]
+mod coast_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1183,7 +1627,7 @@ mod tests {
         flags
     }
 
-    fn heimat(landmarks: bool) -> CubeHillsSource {
+    pub(super) fn heimat(landmarks: bool) -> CubeHillsSource {
         let config = CubeHillsConfig {
             landmarks,
             ..CubeHillsConfig::default()
@@ -1206,6 +1650,144 @@ mod tests {
         let mut out = vec![BlockStateId::UNCHANGED; region_volume(region)];
         source.fill(level, region, &mut out, &|| false).unwrap();
         out
+    }
+
+    #[test]
+    fn covered_columns_agree_across_request_boundaries() {
+        let base = heimat(false);
+        let covered = base.render_cover();
+        assert_ne!(base.identity(), covered.identity());
+        // Cross a face, an edge and a three-face corner, with both signs of height.
+        for point in [
+            IVec3::new(1365, 1365, 21845),
+            IVec3::new(-19115, 1365, 21845),
+            IVec3::new(21845, -19115, -19115),
+        ] {
+            for level in 0..=base.root_level {
+                let centre = point >> u32::from(level);
+                let region = IAabb::from_min_size(centre - IVec3::splat(2), IVec3::splat(5));
+                let mut whole = vec![BlockStateId::UNCHANGED; region_volume(region)];
+                covered.fill(level, region, &mut whole, &|| false).unwrap();
+                if level < FAR_CANOPY_MIN_LEVEL || level == base.root_level {
+                    assert_eq!(whole, fill(&base, level, region));
+                    continue;
+                }
+                let r = checked_request(level, region, &whole);
+                for x in r.min[0]..r.max[0] {
+                    for y in r.min[1]..r.max[1] {
+                        for z in r.min[2]..r.max[2] {
+                            let p = IVec3::new(x as i32, y as i32, z as i32);
+                            let mut one = [BlockStateId::UNCHANGED];
+                            covered
+                                .fill(
+                                    level,
+                                    IAabb::from_min_size(p, IVec3::ONE),
+                                    &mut one,
+                                    &|| false,
+                                )
+                                .unwrap();
+                            assert_eq!(one[0], whole[r.index(x, y, z)], "level {level}, {p:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// UNIVERSUM.md L29, U12: seen as a whole, the far body may not hang over to one side.
+    #[test]
+    fn the_far_levels_stand_equally_high_on_opposite_faces() {
+        let base = heimat(false);
+        let mirror = base.far_mirror().expect("Heimat's lattice is uneven");
+        assert_eq!((mirror.limit_cells(), mirror.through()), (75, 9));
+        let (o, r) = (base.frame.offset() as i32, base.frame.half_edge_i() as i32);
+        for level in 0..=base.root_level {
+            let size = 1 << level;
+            let planes = |sign: i32| {
+                let mut above: Vec<i32> = (-32_768 / size..=32_768 / size)
+                    .map(|k| sign * (mirror.place(level, k * size) - o) - r)
+                    .filter(|&t| (1..=4 * size).contains(&t))
+                    .collect();
+                above.sort_unstable();
+                above
+            };
+            let mirrored = (FarMirror::MIN_LEVEL..=mirror.through()).contains(&level);
+            assert_eq!(planes(1) == planes(-1), mirrored || 2 * o % size == 0);
+            // Cells keep a positive size.
+            let drawn: Vec<i32> = (-32_768 / size..=32_768 / size)
+                .map(|k| mirror.place(level, k * size))
+                .collect();
+            assert!(drawn.windows(2).all(|w| w[0] < w[1]), "level {level}");
+        }
+        assert_ne!(
+            base.render_cover().identity().macro_hash,
+            base.identity().macro_hash
+        );
+    }
+
+    /// Every level-0 voxel of the ground lies in a filled cell as that cell is drawn, next to
+    /// the edges of the negative faces too, where the cells move sideways.
+    #[test]
+    fn mirrored_cells_cover_the_ground_they_are_drawn_over() {
+        let base = heimat(false);
+        let mirror = base.far_mirror().unwrap();
+        let covered = base.render_cover();
+        let (o, r) = (base.frame.offset() as i32, base.frame.half_edge_i() as i32);
+        let cell_at = |level: u8, v: i32| {
+            let k = v >> level;
+            if v < mirror.place(level, k << level) {
+                k - 1
+            } else {
+                k
+            }
+        };
+        let mut sideways = 0;
+        for level in 8..=9 {
+            for face in Face::ALL {
+                for along in (-r + 40..r).step_by(1777) {
+                    for inner in [0, 30, 60, 84, 90, 169, 171, 340, 2000] {
+                        for (a, b) in [(inner - r, along), (along, inner - r)] {
+                            let top =
+                                base.surface_height(face, f64::from(a) + 0.5, f64::from(b) + 0.5);
+                            // The centre of the highest ground voxel of the column.
+                            let t = (top - 0.5).ceil() as i32 - 1;
+                            let mut v = IVec3::ZERO;
+                            v[face.u_axis()] = a + o;
+                            v[face.v_axis()] = b + o;
+                            v[face.axis()] = if face.is_negative() {
+                                o - r - t - 1
+                            } else {
+                                o + r + t
+                            };
+                            let mut out = [BlockStateId::UNCHANGED];
+                            base.fill(0, IAabb::from_min_size(v, IVec3::ONE), &mut out, &|| false)
+                                .unwrap();
+                            if out[0].is_air() {
+                                continue;
+                            }
+                            let cell = v.map(|v| cell_at(level, v));
+                            sideways += i32::from(cell != v >> i32::from(level));
+                            covered
+                                .fill(
+                                    level,
+                                    IAabb::from_min_size(cell, IVec3::ONE),
+                                    &mut out,
+                                    &|| false,
+                                )
+                                .unwrap();
+                            assert!(
+                                !out[0].is_air(),
+                                "{face:?} level {level}: {v:?} in {cell:?}"
+                            );
+                            let key = LodKey::containing(level, cell << u32::from(level));
+                            assert_ne!(covered.classify(key), NodeClass::Empty);
+                            assert!(!covered.subtree_empty(key));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sideways > 1000, "{sideways}");
     }
 
     #[test]

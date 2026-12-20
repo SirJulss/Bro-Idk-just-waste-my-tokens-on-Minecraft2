@@ -8,6 +8,7 @@
 use bytemuck::{Pod, Zeroable};
 use cp_core::coords::{CHUNK_SIZE, CHUNK_VOLUME, MAX_LOD_LEVEL};
 use cp_core::face::Face;
+use cp_core::math::IVec3;
 use cp_core::quad::PackedQuad;
 
 /// Quads per allocation unit of the quad pool; a chunk gets whole units (contract §5.3: size
@@ -833,6 +834,30 @@ const _: () = assert!(size_of::<GpuObject>() == 224);
 /// Object coverage on the sixteen Bayer thresholds (§6.7). The E3 zero word is full.
 pub(crate) const fn object_fade_level(flags: u32) -> u8 {
     16 - ((flags >> 8) & 31) as u8
+}
+
+/// WGSL `covered_sea`: whether the object's distant water is covered
+/// ([`super::VoxelScene::set_object_covered_sea`]).
+pub(crate) const fn covered_sea(flags: u32) -> bool {
+    flags & (1 << 5) != 0
+}
+
+/// WGSL `far_mirrored`: whether the object draws planes of `level` further in
+/// ([`super::VoxelScene::set_object_far_mirror`]: bits 20-27 the first plane that moves, bits
+/// 28-31 the coarsest level).
+pub(crate) const fn far_mirrored(level: u8, flags: u32) -> bool {
+    (flags >> 20) & 255 != 0 && level >= 8 && level as u32 <= flags >> 28
+}
+
+/// WGSL `far_mirror`: how far (m, grid axes) the far levels of `object` draw the lattice point
+/// `point` further in.
+pub(crate) fn far_mirror(point: IVec3, level: u8, object: &GpuObject) -> IVec3 {
+    if !far_mirrored(level, object.flags) {
+        return IVec3::ZERO;
+    }
+    let limit = ((object.flags >> 20) & 255) as i32 * 256;
+    let shift = (object.reserved as i32).wrapping_mul(2) & ((1 << level) - 1);
+    point.map(|c| if c <= -limit { shift } else { 0 })
 }
 
 /// The per-frame uniform of every voxel pass, WGSL `Frame`.

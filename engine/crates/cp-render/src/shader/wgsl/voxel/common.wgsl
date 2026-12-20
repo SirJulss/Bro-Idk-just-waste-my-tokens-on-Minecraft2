@@ -263,18 +263,44 @@ struct LocalBounds {
     hi: vec3<f32>,
 }
 
-// The lattice box of the item's cells relative to `anchor`. Exact while every coordinate stays
-// below 2^24 m.
-fn item_bounds(item: DrawItem, anchor: vec3<i32>) -> LocalBounds {
+// Whether the object's distant water is covered (VoxelScene::set_object_covered_sea).
+fn covered_sea(object_flags: u32) -> bool {
+    return (object_flags & 32u) != 0u;
+}
+
+// Whether the object draws planes of `level` further in (far_mirror).
+fn far_mirrored(level: u32, object_flags: u32) -> bool {
+    return ((object_flags >> 20u) & 255u) != 0u && level >= 8u && level <= (object_flags >> 28u);
+}
+
+// How far (m, grid axes) the far levels draw the lattice point `point` of a body further in
+// (UNIVERSUM.md L29; cp_worldgen::FarMirror). A lattice whose centre is no multiple of the cell
+// has its first plane above a negative face at another height than above a positive one, and a
+// body seen as a whole hangs over to one side. Bits 20-27 of the object's flags give the first
+// plane above its negative faces in cells of 256 m (0: no move), bits 28-31 the coarsest level
+// that moves. Every plane from there outwards moves by the same distance, so cells stay boxes.
+fn far_mirror(point: vec3<i32>, level: u32, object: Object) -> vec3<i32> {
+    if !far_mirrored(level, object.flags) {
+        return vec3<i32>(0i);
+    }
+    let limit = i32((object.flags >> 20u) & 255u) * 256i;
+    // Two's complement: the mask is the remainder of a negative centre as well.
+    let shift = (2i * bitcast<i32>(object.reserved)) & ((1i << level) - 1i);
+    return select(vec3<i32>(0i), vec3<i32>(shift), point <= vec3<i32>(-limit));
+}
+
+// The box of the item's cells relative to the object's anchor, as they are drawn: where the far
+// levels draw planes further in, the upper corner moves with its planes. The lower one stays, so
+// the box holds the lattice cells as well. Exact while every coordinate stays below 2^24 m.
+fn item_bounds(item: DrawItem, object: Object) -> LocalBounds {
     let b = item.cell_bounds;
     let lo_cells = vec3<i32>(vec3<u32>(b & 31u, (b >> 5u) & 31u, (b >> 10u) & 31u));
     let hi_cells = vec3<i32>(vec3<u32>((b >> 15u) & 31u, (b >> 20u) & 31u, (b >> 25u) & 31u));
     let size = item_cell_size(item);
-    let base = item.origin - anchor;
-    return LocalBounds(
-        vec3<f32>(base + lo_cells * size),
-        vec3<f32>(base + (hi_cells + vec3<i32>(1i)) * size),
-    );
+    let base = item.origin - object.anchor;
+    let hi = (hi_cells + vec3<i32>(1i)) * size;
+    let moved = far_mirror(item.origin + hi, item_level(item), object);
+    return LocalBounds(vec3<f32>(base + lo_cells * size), vec3<f32>(base + hi + moved));
 }
 
 // True when the box lies outside `plane` (inside: dot(plane.xyz, p) + plane.w >= 0) by more
@@ -318,14 +344,15 @@ fn axis_column(m: mat4x4<f32>, axis: u32) -> vec4<f32> {
 
 // Whether a face of storage slot `face_slot` (0-5) in `bounds` can face the camera: positive
 // faces lie at cell max planes (the smallest is lo + cell size), negative faces at cell min
-// planes (the largest is hi - cell size).
-fn faces_camera(face_slot: u32, bounds: LocalBounds, cell_size: f32, eye: vec3<f32>) -> bool {
+// planes (the largest is hi - cell size). `inset` is the cell size, or 0 for faces that the
+// vertex shader may move by up to a cell.
+fn faces_camera(face_slot: u32, bounds: LocalBounds, inset: f32, eye: vec3<f32>) -> bool {
     let axis = face_slot % 3u;
     let camera = axis_component(eye, axis);
     if face_slot < 3u {
-        return camera > axis_component(bounds.lo, axis) + cell_size;
+        return camera > axis_component(bounds.lo, axis) + inset;
     }
-    return camera < axis_component(bounds.hi, axis) - cell_size;
+    return camera < axis_component(bounds.hi, axis) - inset;
 }
 
 // x: slots that hold quads facing the camera, of an item in the frustum (and, for wall slots,
@@ -340,11 +367,19 @@ fn slot_masks(item: DrawItem, object: Object, two_sided_all: bool) -> vec3<u32> 
             nonempty |= 1u << slot;
         }
     }
-    let bounds = item_bounds(item, object.anchor);
+    let bounds = item_bounds(item, object);
     if !bounds_in_frustum(object.local_to_clip, bounds) {
         return vec3<u32>(0u, nonempty, 0u);
     }
-    let cell_size = f32(item_cell_size(item));
+    // The vertex shader lowers the tops of a cube body's coarse water by up to a cell
+    // (gbuffer.wgsl water_drop), so one can face a camera below its lattice plane. Without the
+    // covered sea of the universe the cull goes by the plane, as the frozen E3 images do. The
+    // rasteriser drops the quads that still face away. The same holds for a plane that the far
+    // levels draw further in (far_mirror).
+    let lowered = covered_sea(object.flags) && item_layer(item) == LAYER_FLUID && item_cell_size(item) > 1i
+        && item_up_mode(item) != UP_LEGACY;
+    let inset = select(f32(item_cell_size(item)), 0.0,
+        lowered || far_mirrored(item_level(item), object.flags));
     let walls = item_walls(item);
     let two_sided = item_layer(item) == LAYER_CUTOUT || two_sided_all;
     var visible = 0u;
@@ -352,7 +387,7 @@ fn slot_masks(item: DrawItem, object: Object, two_sided_all: bool) -> vec3<u32> 
         let face_slot = slot % 6u;
         let enabled = slot < 6u || ((walls >> face_slot) & 1u) == 1u;
         let filled = ((nonempty >> slot) & 1u) == 1u;
-        let facing = two_sided || faces_camera(face_slot, bounds, cell_size, object.camera_local);
+        let facing = two_sided || faces_camera(face_slot, bounds, inset, object.camera_local);
         if filled && enabled && facing {
             visible |= 1u << slot;
         }

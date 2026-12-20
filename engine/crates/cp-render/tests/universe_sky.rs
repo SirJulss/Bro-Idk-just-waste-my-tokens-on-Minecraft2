@@ -540,6 +540,53 @@ fn u8_solar_radius_limb_splat_and_hdr_limit() {
     assert_eq!(image.channel(80, 80, 0), 60000.0);
 }
 
+/// Beauty round 1, action 2: across the hand-over at 1.5 px a bright sun keeps its glare, so the
+/// displayed sun does not jump, and both sides keep the input flux; the glare fades out as the
+/// cube grows to 16 px.
+#[test]
+fn a_small_resolved_sun_keeps_the_glare_of_its_splat() {
+    let Some(gpu) = gpu() else { return };
+    let t = Target::new(&gpu, 161, 161);
+    let read = Readback::new(&gpu, &t);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    let mut f = frame();
+    let c = camera(60.0);
+    let centre = direction(&t, &c, 80.5, 80.5);
+    f.sun_centre_m = (centre * 1000.).as_vec3().to_array();
+    // 400 per pixel solid angle: far above the glare threshold of 32.
+    f.sun_flux_rgb = [(400. * pixel_sr(&t, &c, centre)) as f32; 3];
+    let mut glare = Vec::new();
+    for diameter in [1.49, 1.51, 40.] {
+        f.sun_half_edge_m = (500. * diameter / (focal(&t, &c) + 0.5 * diameter)) as f32;
+        sky.set_frame(&f);
+        let image = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+        if diameter < 2. {
+            near(image.sum(50, 50, 61), 400., 2e-3);
+            // The light between 4 and 15 px from the centre: the glare of the splat.
+            let mut ring = 0.;
+            for y in 64..97 {
+                for x in 64..97 {
+                    let r = det::hypot(x as f64 - 80., y as f64 - 80.);
+                    if (4. ..=15.).contains(&r) {
+                        ring += image.channel(x, y, 0);
+                    }
+                }
+            }
+            glare.push(ring);
+        } else {
+            // Nothing of a 40 px sun's light reaches beyond its hull: the glare has faded out.
+            assert!(
+                image.channel(110, 80, 0) < 1e-4,
+                "{}",
+                image.channel(110, 80, 0)
+            );
+        }
+    }
+    // About 7 % of the 8 % glare share lies beyond 4 px.
+    assert!(glare[0] > 0.004 * 400., "{glare:?}");
+    near(glare[1], glare[0], 0.02);
+}
+
 #[test]
 fn catalogue_panorama_and_volume_share_the_transition() {
     let Some(gpu) = gpu() else { return };
@@ -579,6 +626,118 @@ fn catalogue_panorama_and_volume_share_the_transition() {
         }
     }
     assert_eq!(sky.stats().stars_drawn, 0);
+}
+
+/// Beauty round 2, O5: below its reference luminance the panorama's radiance falls by
+/// (L / reference)^exponent, at and above it the radiance stays, and the diffuse gain scales the
+/// reference with the radiance; exponent 0 leaves the panorama as baked.
+#[test]
+fn the_panorama_contrast_darkens_only_below_its_reference() {
+    let Some(gpu) = gpu() else { return };
+    let t = Target::new(&gpu, 65, 65);
+    let read = Readback::new(&gpu, &t);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    let mut f = frame();
+    let c = camera(60.0);
+    f.exposure = 1e6;
+    let glow = [2e-8_f32, 1e-8, 4e-9];
+    sky.set_glow(&gpu, 2, &[[glow[0], glow[1], glow[2], 1.0]; 4])
+        .unwrap();
+    sky.set_frame(&f);
+    let luminance =
+        0.2126 * f64::from(glow[0]) + 0.7152 * f64::from(glow[1]) + 0.0722 * f64::from(glow[2]);
+    let mut sample = |gain: f32, exponent: f32, reference: f32| {
+        sky.set_diffuse_gain(gain);
+        sky.set_diffuse_contrast(exponent, reference);
+        read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky)
+            .channel(30, 26, 0)
+    };
+    let plain = sample(1.0, 0.0, 2e-8);
+    near(plain, 0.02, 0.001);
+    let darker = det::powf(luminance / 2e-8, 2.0);
+    near(sample(1.0, 2.0, 2e-8), plain * darker, 0.002);
+    near(sample(1.0, 2.0, 1e-8), plain, 0.001);
+    near(sample(4.0, 2.0, 2e-8), 4.0 * plain * darker, 0.002);
+}
+
+/// E5's live eye adapts the panorama to the stars. Its brightest parts then approach the
+/// shoulder's level in their own hue, the faint ones keep their light, and zero is neutral.
+#[test]
+fn the_panorama_shoulder_bounds_only_the_bright_centre() {
+    let Some(gpu) = gpu() else { return };
+    let t = Target::new(&gpu, 65, 65);
+    let read = Readback::new(&gpu, &t);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    let mut f = frame();
+    let c = camera(60.0);
+    f.exposure = 1e6;
+    sky.set_frame(&f);
+    let mut sample = |radiance: f32, level: f32| {
+        sky.set_glow(
+            &gpu,
+            2,
+            &[[radiance, 0.5 * radiance, 0.25 * radiance, 1.0]; 4],
+        )
+        .unwrap();
+        sky.set_diffuse_shoulder(level);
+        let image = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+        [0, 1].map(|channel| image.channel(30, 26, channel))
+    };
+    let luminance = 0.2126 + 0.7152 * 0.5 + 0.0722 * 0.25;
+    near(sample(1e-5, 0.0)[0], 10.0, 0.05);
+    let [red, green] = sample(1e-5, 0.05);
+    // Half floats hold the target. `near` takes a relative tolerance.
+    near(
+        luminance * red,
+        0.05 / (1.0 + 0.05 / (10.0 * luminance)),
+        0.01,
+    );
+    near(green / red, 0.5, 0.01);
+    near(sample(1e-9, 0.05)[0], 0.001, 0.03);
+}
+
+/// Beauty round 1, action 7: the telescope's faint stars draw exactly as catalogue stars with
+/// the same vertices do, after the catalogue, and leave the map's galaxy volume alone.
+#[test]
+fn faint_stars_draw_as_catalogue_stars() {
+    let Some(gpu) = gpu() else { return };
+    let t = Target::new(&gpu, 96, 64);
+    let read = Readback::new(&gpu, &t);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    let c = camera(2.0);
+    let stars: Vec<_> = (0..12)
+        .map(|i| {
+            let x = f64::from(8 + 7 * i) + 0.37 * f64::from(i % 3);
+            let y = f64::from(12 + 3 * i) + 0.21 * f64::from(i % 4);
+            star(&t, &c, x, y, 0.05 * f64::from(1 + i))
+        })
+        .collect();
+    let mut f = frame();
+    f.aperture_gain = 4.0;
+    sky.set_frame(&f);
+    sky.set_stars(&gpu, &stars).unwrap();
+    let catalogue = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+    assert_eq!(sky.stats().stars_drawn, 12);
+    sky.set_stars(&gpu, &[]).unwrap();
+    sky.set_faint_stars(&gpu, &stars).unwrap();
+    let faint = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+    assert_eq!((sky.stats().stars_drawn, sky.stats().faint_drawn), (0, 12));
+    assert_eq!(catalogue.raw, faint.raw);
+    assert!(catalogue.sum(0, 0, 64) > 0.0);
+    // The galaxy volume of the map draws no stars, and an empty slice removes them.
+    f.volume_weight = 1.0;
+    sky.set_frame(&f);
+    let _ = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+    assert_eq!(sky.stats().faint_drawn, 0);
+    f.volume_weight = 0.0;
+    sky.set_frame(&f);
+    sky.set_faint_stars(&gpu, &[]).unwrap();
+    let empty = read.draw(&t.ctx(&gpu, &c, 0), &t, &mut sky);
+    assert_eq!(sky.stats().faint_drawn, 0);
+    assert_eq!(empty.sum(0, 0, 64), 0.0);
+    let mut bad = stars[0];
+    bad.flux_rgb[1] = f32::NAN;
+    assert!(sky.set_faint_stars(&gpu, &[bad]).is_err());
 }
 
 #[test]

@@ -10,6 +10,7 @@ struct SolarFace {
 struct Solar {
     faces:array<SolarFace,3>, arcs:array<vec4f,12>, params:vec4f,
     sampling:vec4f, source:vec4f, flux_width:vec4f, bounds:vec4f,
+    texture:vec4f, // x: share of the granulation and edge darkening (solar_face.wgsl)
 }
 struct Uniforms {
     render_to_clip: mat4x4<f32>,
@@ -22,6 +23,9 @@ struct Uniforms {
     up_column: vec4<f32>, extinction: vec4<f32>,
     glow_scale: vec4<f32>, volume_scale: vec4<f32>,
     volume_centre_steps: vec4<f32>, // box centre relative to eye in pc, 64 or 32 steps
+    volume_disc: vec4<f32>, // the galaxy volume's disc colour, the bulge's extent in the plane (pc)
+    volume_bulge: vec4<f32>, // its bulge colour, the bulge's extent perpendicular to the plane (pc)
+    glow_contrast: vec4<f32>, // the panorama's contrast exponent and reference luminance (times its gain)
     points: array<Point, 17>, // last slot reserved for the unresolved sun
 }
 @group(0) @binding(0) var<uniform> sky: Uniforms;

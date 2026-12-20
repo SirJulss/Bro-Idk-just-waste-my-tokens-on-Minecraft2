@@ -3,7 +3,7 @@
 //! "Infrastructure"; §4.5 error handling).
 //!
 //! # The library
-//! Every WGSL file of the crate lives under `src/shader/wgsl/` and is embedded with
+//! The built-in library lives under `src/shader/wgsl/` and is embedded with
 //! `include_str!` in [`BUILTIN_FILES`]. A file is named by its path relative to that directory,
 //! with `/` separators: `common/color.wgsl`. Every file is a program of its own (include files
 //! simply have no entry points), and the tests of this module check that
@@ -15,6 +15,7 @@
 //!
 //! A new shader is one file in the directory and one `wgsl_file!("path.wgsl")` line in the
 //! table.
+//! The E2/E3 voxel pipelines use a separate, frozen library from the L15 reference.
 //!
 //! # Includes
 //! See [`preprocess`]: `#include "common/color.wgsl"` on a line of its own, every file at most
@@ -27,6 +28,7 @@
 //! module inside an error scope ([`create_shader_module`]); a failure is an `Err`, never a
 //! panic.
 
+mod legacy;
 mod preprocess;
 mod validate;
 
@@ -152,18 +154,29 @@ macro_rules! wgsl_file {
 /// `src/shader/wgsl/` that is missing here fails the tests.
 pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("common/agx.wgsl"),
+    wgsl_file!("atmosphere/lookup.wgsl"),
+    wgsl_file!("atmosphere/medium.wgsl"),
+    wgsl_file!("atmosphere/sky.wgsl"),
+    wgsl_file!("atmosphere/clouds.wgsl"),
+    wgsl_file!("atmosphere/froxel.wgsl"),
+    wgsl_file!("atmosphere/aerial.wgsl"),
     wgsl_file!("common/color.wgsl"),
     wgsl_file!("common/debug_view.wgsl"),
     wgsl_file!("common/fullscreen.wgsl"),
     wgsl_file!("common/material.wgsl"),
     wgsl_file!("common/noise.wgsl"),
     wgsl_file!("common/octahedral.wgsl"),
+    wgsl_file!("post/bloom.wgsl"),
+    wgsl_file!("post/exposure.wgsl"),
+    wgsl_file!("post/soft.wgsl"),
     wgsl_file!("overlay.wgsl"),
     wgsl_file!("sky/solar_face.wgsl"),
     wgsl_file!("universe/body_shape.wgsl"),
     wgsl_file!("universe/eclipse.wgsl"),
+    wgsl_file!("universe/far_body.wgsl"),
     wgsl_file!("universe/ground.wgsl"),
     wgsl_file!("universe/light.wgsl"),
+    wgsl_file!("universe/orbit.wgsl"),
     wgsl_file!("voxel/bounds.wgsl"),
     wgsl_file!("voxel/common.wgsl"),
     wgsl_file!("voxel/composite.wgsl"),
@@ -171,8 +184,21 @@ pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("voxel/gbuffer.wgsl"),
     wgsl_file!("voxel/hiz.wgsl"),
     wgsl_file!("voxel/land.wgsl"),
+    wgsl_file!("voxel/light_frame.wgsl"),
+    wgsl_file!("voxel/foreground.wgsl"),
     wgsl_file!("voxel/lighting.wgsl"),
+    wgsl_file!("voxel/lighting_e5.wgsl"),
+    wgsl_file!("voxel/sea_e5.wgsl"),
+    wgsl_file!("voxel/contact.wgsl"),
+    wgsl_file!("voxel/clipmap.wgsl"),
+    wgsl_file!("voxel/coarse.wgsl"),
+    wgsl_file!("voxel/gtao.wgsl"),
+    wgsl_file!("voxel/ambient_sample.wgsl"),
+    wgsl_file!("voxel/shadow.wgsl"),
+    wgsl_file!("voxel/shadow_cull.wgsl"),
+    wgsl_file!("voxel/shadow_sample.wgsl"),
     wgsl_file!("voxel/taa.wgsl"),
+    wgsl_file!("voxel/taa_e5.wgsl"),
 ];
 
 /// A set of WGSL files that include each other by path.
@@ -192,34 +218,9 @@ impl ShaderLibrary {
         Self::new(BUILTIN_FILES)
     }
 
-    /// Fixed E2/E3 scenes use the same material shaders but bind no per-body tables.
-    pub(crate) fn legacy_voxel() -> Self {
-        const GROUND: &str = r#"
-fn ground_address(t: texture_2d_array<f32>, face: u32, flags: u32, chart: vec2f, uv: vec2f) -> vec3f {
-    return vec3f(uv, f32(face));
-}
-"#;
-        static LEGACY_LIGHT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-            include_str!("wgsl/universe/light.wgsl").replace(
-                "@group(0) @binding(5) var<uniform> universe:",
-                "var<private> universe:",
-            )
-        });
-        static FILES: std::sync::LazyLock<Vec<ShaderFile>> = std::sync::LazyLock::new(|| {
-            BUILTIN_FILES
-                .iter()
-                .copied()
-                .map(|mut file| {
-                    file.source = match file.path {
-                        "universe/ground.wgsl" => GROUND,
-                        "universe/light.wgsl" => &LEGACY_LIGHT,
-                        _ => file.source,
-                    };
-                    file
-                })
-                .collect()
-        });
-        Self::new(&FILES)
+    /// The voxel programs and their transitive includes as rendered at the L15 baseline.
+    pub(crate) const fn legacy_voxel() -> Self {
+        Self::new(legacy::FILES)
     }
 
     /// Every file of the library.

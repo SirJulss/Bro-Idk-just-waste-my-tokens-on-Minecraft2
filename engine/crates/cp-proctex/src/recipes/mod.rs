@@ -203,7 +203,7 @@ static NAMES: [&str; RECIPE_COUNT] = {
     names
 };
 
-const RECIPE_COUNT: usize = 22;
+const RECIPE_COUNT: usize = 23;
 
 static RECIPES: [Recipe; RECIPE_COUNT] = [
     recipe(
@@ -419,6 +419,12 @@ static RECIPES: [Recipe; RECIPE_COUNT] = [
         &[color_param("color", "metal colour; default steel")],
         metal::metal,
     ),
+    recipe(
+        "regolith",
+        "Calm grey dust of an airless body with pebbles and tiny pits",
+        &[color_param("color", "dust colour; default neutral grey")],
+        rock::regolith,
+    ),
 ];
 
 /// Names of all recipes.
@@ -546,6 +552,7 @@ mod tests {
             "lava",
             "ore",
             "metal",
+            "regolith",
         ];
         assert_eq!(recipes(), contract);
         for name in contract {

@@ -125,6 +125,8 @@ pub(crate) const BACKEND_ORDER: [wgpu::Backend; 6] = [
 /// How to create the [`GpuContext`](super::GpuContext).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GpuOptions {
+    /// Explicit E5 request only. Requires both the Cargo opt-in and Vulkan adapter support.
+    pub ray_query: bool,
     /// Backends that may be used. `None` selects the engine default: Vulkan, then DX12.
     ///
     /// Among the allowed backends Vulkan is always preferred over DX12. The environment
@@ -145,6 +147,7 @@ impl Default for GpuOptions {
     /// wgpu's instance flags for the build type.
     fn default() -> Self {
         Self {
+            ray_query: false,
             backends: None,
             power: wgpu::PowerPreference::HighPerformance,
             flags: wgpu::InstanceFlags::from_build_config(),

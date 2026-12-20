@@ -75,6 +75,65 @@ use crate::texture::full_mip_level_count;
 use pool::{PooledTexture, TextureKey, TransientPool};
 use timing::GpuTimer;
 
+/// One graph pass may render several array layers. Every layer uses its own
+/// wgpu attachment, but all layers share one entry and one timing interval.
+#[derive(Clone, Copy, Debug, Default)]
+struct Layers(Option<(PassId, u32, u32)>);
+
+impl Layers {
+    fn plan(
+        self,
+        pass: PassId,
+        layer: u32,
+        count: u32,
+    ) -> Result<((bool, bool), Self), FrameGraphError> {
+        if layer >= count || self.0 != (layer != 0).then_some((pass, layer, count)) {
+            return Err(FrameGraphError::LayerOrder);
+        }
+        let last = layer + 1 == count;
+        Ok((
+            (layer == 0, last),
+            Self((!last).then_some((pass, layer + 1, count))),
+        ))
+    }
+
+    fn complete(self) -> Result<(), FrameGraphError> {
+        if self.0.is_some() {
+            Err(FrameGraphError::LayerOrder)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod layered_tests {
+    use super::*;
+
+    #[test]
+    fn e5_layers_bracket_one_timestamp_pair_and_reject_incomplete_sequences() {
+        let p = PassId(4);
+        let mut active = Layers::default();
+        assert!(active.plan(p, 0, 0).is_err());
+        assert!(active.plan(p, 1, 3).is_err());
+        let (first, next) = active.plan(p, 0, 3).unwrap();
+        assert_eq!(first, (true, false));
+        active = next;
+        assert!(active.complete().is_err());
+        assert!(active.plan(p, 0, 3).is_err());
+        assert!(active.plan(p, 2, 3).is_err());
+        assert!(active.plan(p, 1, 2).is_err());
+        assert!(active.plan(PassId(5), 1, 3).is_err());
+        let (middle, next) = active.plan(p, 1, 3).unwrap();
+        assert_eq!(middle, (false, false));
+        let (last, end) = next.plan(p, 2, 3).unwrap();
+        assert_eq!(last, (false, true));
+        assert!(end.complete().is_ok());
+        assert!(end.plan(p, 3, 3).is_err());
+        assert_eq!(end.plan(PassId(5), 0, 1).unwrap().0, (true, true));
+    }
+}
+
 /// A checked frame graph with its texture pool and timer.
 #[derive(Debug)]
 pub struct FrameGraph {
@@ -209,6 +268,7 @@ impl FrameGraph {
             encoder,
             index,
             next_pass: 0,
+            layers: Layers::default(),
             recorded: Vec::new(),
             slot,
             started,
@@ -249,6 +309,7 @@ pub struct Frame<'g> {
     index: u64,
     /// Index of the first pass that may still begin.
     next_pass: usize,
+    layers: Layers,
     /// The passes begun, in order; pass `k` of it wrote timestamps `2k` and `2k + 1`.
     recorded: Vec<PassId>,
     /// The timer's ring slot of this frame; `None` without timestamps or with a full ring.
@@ -311,14 +372,37 @@ impl Frame<'_> {
         pass: PassId,
         desc: &wgpu::RenderPassDescriptor<'_>,
     ) -> Result<wgpu::RenderPass<'_>, FrameGraphError> {
-        let query = self.enter(pass, PassKind::Render)?;
+        self.begin_layer_pass(pass, desc, 0, 1)
+    }
+
+    /// Record one of the array layers of a single logical render pass. Number
+    /// the layers included in this frame consecutively from zero. The first
+    /// starts the timer and the last stops it, including all work in between.
+    ///
+    /// # Errors
+    /// Returns a graph error on an invalid pass, gap, changed count or interleaving.
+    pub fn begin_layer_pass(
+        &mut self,
+        pass: PassId,
+        desc: &wgpu::RenderPassDescriptor<'_>,
+        layer: u32,
+        count: u32,
+    ) -> Result<wgpu::RenderPass<'_>, FrameGraphError> {
+        let ((begin, end), next) = self.layers.plan(pass, layer, count)?;
+        let query = if begin {
+            self.enter(pass, PassKind::Render)?
+        } else {
+            self.slot.map(|_| 2 * (self.recorded.len() as u32 - 1))
+        };
+        self.layers = next;
         let name = self.graph.desc.passes()[pass.0].name.as_str();
         let timestamp_writes = query
+            .filter(|_| begin || end)
             .zip(self.graph.timer.query_set())
             .map(|(first, query_set)| wgpu::RenderPassTimestampWrites {
                 query_set,
-                beginning_of_pass_write_index: Some(first),
-                end_of_pass_write_index: Some(first + 1),
+                beginning_of_pass_write_index: begin.then_some(first),
+                end_of_pass_write_index: end.then_some(first + 1),
             });
         let desc = wgpu::RenderPassDescriptor {
             label: desc.label.or(Some(name)),
@@ -326,6 +410,36 @@ impl Frame<'_> {
             ..desc.clone()
         };
         Ok(self.encoder.begin_render_pass(&desc))
+    }
+
+    /// Time commands outside a render or compute pass, for example native AS builds.
+    /// The two markers use regular pass timestamps so encoder timestamps stay optional.
+    #[cfg(feature = "ray-query")]
+    pub(crate) fn external_compute<T>(
+        &mut self,
+        pass: PassId,
+        call: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
+    ) -> Result<T, FrameGraphError> {
+        let query = self
+            .enter(pass, PassKind::Compute)?
+            .zip(self.graph.timer.query_set());
+        let label = self.graph.desc.passes()[pass.0].name.as_str();
+        let mark = |encoder: &mut wgpu::CommandEncoder, first: bool| {
+            if let Some((index, set)) = query {
+                drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(label),
+                    timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                        query_set: set,
+                        beginning_of_pass_write_index: first.then_some(index),
+                        end_of_pass_write_index: (!first).then_some(index + 1),
+                    }),
+                }));
+            }
+        };
+        mark(&mut self.encoder, true);
+        let result = call(&mut self.encoder);
+        mark(&mut self.encoder, false);
+        Ok(result)
     }
 
     /// Begins compute pass `pass`, labelled with its name, with the timestamp writes.
@@ -357,6 +471,7 @@ impl Frame<'_> {
     /// Checks that `pass` may begin now and returns the first of its two timestamp indices
     /// when the frame is timed.
     fn enter(&mut self, pass: PassId, kind: PassKind) -> Result<Option<u32>, FrameGraphError> {
+        self.layers.complete()?;
         let passes = self.graph.desc.passes();
         let Some(declared) = passes.get(pass.0) else {
             return Err(FrameGraphError::UnknownPass { index: pass.0 });
@@ -386,6 +501,7 @@ impl Frame<'_> {
     /// [`RenderError::Wgpu`] when wgpu rejects the recorded commands (the frame is lost),
     /// [`RenderError::Device`] on a lost device.
     pub fn submit(self) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.layers.complete()?;
         let Frame {
             graph,
             gpu,

@@ -150,7 +150,7 @@ mod walls;
 
 pub use check::InvariantError;
 pub use config::{DiskCacheConfig, StreamConfig, StreamMode, StreamTables};
-pub use diag::{CutLeaf, DrawnChunk, FamilyInfo, Forecast, forecast};
+pub use diag::{CutLeaf, DrawnChunk, FamilyInfo, Forecast, forecast, forecast_with_eyepiece};
 pub use governor::{Governor, MAX_BIAS, MIN_BIAS};
 pub use grid::{CubeFrame, GridDesc, GridFrame, MAX_ROOTS, RootSet, StreamFrame};
 pub use ids::{FamilyId, SinkChunk, ViewId};

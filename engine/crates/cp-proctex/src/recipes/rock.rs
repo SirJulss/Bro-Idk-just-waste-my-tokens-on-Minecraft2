@@ -18,6 +18,8 @@ use crate::pattern::{DESIGN, cells, fbm, honeycomb, scatter, unit, value, value_
 const STONE: Rgb8 = [147, 139, 128];
 const COBBLE: Rgb8 = [134, 129, 126];
 const GRAVEL: Rgb8 = [140, 131, 124];
+/// The neutral grey of lunar highlands.
+const REGOLITH: Rgb8 = [132, 130, 127];
 const SANDSTONE: Rgb8 = [214, 186, 134];
 const CLAY: Rgb8 = [158, 164, 178];
 const BASALT: Rgb8 = [78, 78, 90];
@@ -182,6 +184,41 @@ pub(super) fn sandstone(canvas: &Canvas, params: &Params) -> Painting {
         index,
         holes: None,
         relief: 0.9,
+    }
+}
+
+/// The dust of an airless body: one calm grey with soft, broad blotches, a few pebbles and the
+/// small pits of the finest impacts. Without the pack's hue shift, or grey ground falls apart
+/// into beige and violet like camouflage cloth.
+pub(super) fn regolith(canvas: &Canvas, params: &Params) -> Painting {
+    let colors = ramp(
+        color(params, "color", REGOLITH),
+        Shading::new(5, 0.115).shift(0.12),
+    );
+    let (broad_seed, fine_seed) = (canvas.seed(1), canvas.seed(2));
+    // Tones: 0 pit, 1 shaded blotch, 2 body, 3 lit blotch, 4 pebble.
+    let body = canvas
+        .paint(|p| value_fbm(broad_seed, p, (2, 2), 2) + 0.35 * value_fbm(fine_seed, p, (7, 7), 2))
+        .quantize(&[0.2, 0.6, 0.2])
+        .map(|tone| tone + 1)
+        .despeckled(|_| false);
+    let mut layer = Grid::filled(DESIGN, 0_u8);
+    let mut rng = canvas.rng(3);
+    for (i, (x, y)) in scatter(&mut rng, 6, 4.0).into_iter().enumerate() {
+        layer.set_wrapped(x, y, if i < 2 { 1 } else { 2 });
+    }
+    let layer = canvas.stamp(&layer);
+    let index = Grid::from_fn(canvas.size, |x, y| match layer.get(x, y) {
+        1 => 0,
+        2 => 4,
+        _ => body.get(x, y),
+    });
+    Painting {
+        palette: swatches(&colors, &[0.97, 0.96, 0.95, 0.95, 0.9]),
+        height: heights(&index, &[0.04, 0.42, 0.5, 0.58, 0.96]),
+        index,
+        holes: None,
+        relief: 0.6,
     }
 }
 

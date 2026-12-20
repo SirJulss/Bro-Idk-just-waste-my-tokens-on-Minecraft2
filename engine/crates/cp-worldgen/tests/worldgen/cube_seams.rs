@@ -55,6 +55,102 @@ fn beyond_edge(rng: &mut Rng, (a, b): (Face, Face), along: f64) -> [f64; 3] {
 }
 
 #[test]
+fn kiesel_has_dark_ground_right_up_to_closed_edges() {
+    let source = crate::common::kiesel_impacts(true);
+    let mare = source.palettes().faces[0].water;
+    let mut dark = 0;
+    for (a, b) in edges() {
+        let normal = a.normal() + b.normal();
+        let mut along = IVec3::ZERO;
+        along[3 - a.axis() - b.axis()] = 1;
+        let outward = normal.to_array().map(|v| (v != 0).then_some(v > 0));
+        for i in -3..=3 {
+            let q = normal * 2750 + along * (i * 760);
+            for level in 0..=7 {
+                let heights = [a, b].map(|face| {
+                    let (u, v) = chart(face, q.as_dvec3().to_array());
+                    source.surface_height_at(level, face, u, v)
+                });
+                assert_eq!(heights[0].to_bits(), heights[1].to_bits());
+                let centre = q >> u32::from(level);
+                let half = IVec3::splat(7);
+                let region = IAabb::new(centre - half, centre + half);
+                let cells = fill(&source, level, region);
+                assert_eq!(enclosed_air(&cells, region, outward), 0);
+                if level == 0 {
+                    let inside = q - normal.max(IVec3::ZERO);
+                    let state = cells[region_index(region, inside)];
+                    assert!(!state.is_air());
+                    dark += usize::from(state == mare);
+                }
+            }
+        }
+    }
+    assert!(dark > 10, "only {dark} of 84 edge samples are mare");
+}
+
+#[test]
+fn kiesel_corner_heights_and_intervals_agree_on_every_level() {
+    let source = crate::common::kiesel_impacts(true);
+    for level in 0..=7 {
+        let (low, high) = source.height_bounds(level);
+        assert!(low >= -128.0);
+        for corner in 0..8 {
+            let q: [f64; 3] = core::array::from_fn(|i| {
+                if corner & (1 << i) == 0 {
+                    2750.0
+                } else {
+                    -2750.0
+                }
+            });
+            let heights = [0, 1, 2].map(|i| {
+                let face = Face::from_axis(i, q[i] < 0.0);
+                let (a, b) = chart(face, q);
+                let h = source.surface_height_at(level, face, a, b);
+                let (lo, hi) = source.height_interval(level, face, [a; 2], [b; 2]);
+                assert!(lo <= h && h <= hi && low <= h && h <= high);
+                assert!(hi - lo < 0.00001);
+                h.to_bits()
+            });
+            assert_eq!(heights, [heights[0]; 3]);
+            let centre = IVec3::from_array(q.map(|c| c as i32)) >> u32::from(level);
+            let half = IVec3::splat(8);
+            let region = IAabb::new(centre - half, centre + half);
+            let outward = q.map(|c| Some(c > 0.0));
+            let cells = fill(&source, level, region);
+            assert_eq!(enclosed_air(&cells, region, outward), 0);
+        }
+    }
+}
+
+#[test]
+fn kiesel_slices_match_the_whole_column_grid_on_both_sides_of_an_edge() {
+    let source = crate::common::kiesel_impacts(true);
+    let cover = source.render_cover();
+    for level in 0..=7 {
+        let centre = IVec3::new(2750, -2750, 470) >> u32::from(level);
+        let half = IVec3::splat(11);
+        let region = IAabb::new(centre - half, centre + half);
+        let whole = fill(&cover, level, region);
+        for z in [centre.z - 1, centre.z + 1] {
+            let mut slice = region;
+            slice.min.z = z;
+            slice.max.z = z + 1;
+            let part = fill(&cover, level, slice);
+            for x in slice.min.x..slice.max.x {
+                for y in slice.min.y..slice.max.y {
+                    let cell = IVec3::new(x, y, z);
+                    assert_eq!(
+                        whole[region_index(region, cell)],
+                        part[region_index(slice, cell)]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn surfaces_are_bit_equal_from_both_owners_of_an_edge() {
     let source = cube_hills(HEIMAT_SEED);
     let edges = edges();

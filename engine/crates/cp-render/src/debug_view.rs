@@ -278,10 +278,112 @@ impl DebugViewState {
     }
 }
 
+/// Extra universe views exposed only with E5 enabled (LICHT §11.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum E5DebugView {
+    /// Visibility of the shadow caster light, from black to white.
+    Shadow = 17,
+    /// Sky visibility, GTAO and their product in the red, green and blue channels.
+    Ambient = 18,
+    /// Emissive block radiance in the clipmap's square-root encoding.
+    BlockLight = 19,
+    /// Colour per shadow cascade, black outside the shadow range.
+    Cascade = 20,
+    /// RGB opacity of the medium up to the receiver.
+    Aerial = 21,
+}
+
+impl E5DebugView {
+    /// All five E5 views in their stable shader order.
+    pub const ALL: [Self; 5] = [
+        Self::Shadow,
+        Self::Ambient,
+        Self::BlockLight,
+        Self::Cascade,
+        Self::Aerial,
+    ];
+
+    /// Value of the corresponding constant in `voxel/light_frame.wgsl`.
+    pub const fn shader_value(self) -> u32 {
+        self as u32
+    }
+
+    /// Stable lower-case identifier for commands and reports.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Shadow => "shadow",
+            Self::Ambient => "ambient",
+            Self::BlockLight => "block_light",
+            Self::Cascade => "cascade",
+            Self::Aerial => "aerial",
+        }
+    }
+
+    /// Get an E5 view by its exact identifier.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.id() == id)
+    }
+
+    /// Decode only E5 numbers. The original renderer owns values 0 through 16.
+    pub fn from_shader_value(value: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|view| view.shader_value() == value)
+    }
+
+    /// Short explanation for a HUD line.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Shadow => "caster light visibility",
+            Self::Ambient => "sky visibility, GTAO, product",
+            Self::BlockLight => "emissive block light",
+            Self::Cascade => "shadow cascade",
+            Self::Aerial => "aerial opacity",
+        }
+    }
+}
+
+impl fmt::Display for E5DebugView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shader::ShaderLibrary;
+
+    #[test]
+    fn e5_views_are_separate_and_match_the_light_frame_constants() {
+        let file = ShaderLibrary::builtin()
+            .file("voxel/light_frame.wgsl")
+            .unwrap();
+        assert_eq!(
+            E5DebugView::ALL.map(E5DebugView::shader_value),
+            [17, 18, 19, 20, 21]
+        );
+        assert_eq!(
+            E5DebugView::ALL.map(E5DebugView::id),
+            ["shadow", "ambient", "block_light", "cascade", "aerial"]
+        );
+        for view in E5DebugView::ALL {
+            let n = view.shader_value();
+            assert_eq!(E5DebugView::from_id(view.id()), Some(view));
+            assert_eq!(E5DebugView::from_shader_value(n), Some(view));
+            assert_eq!(DebugView::from_id(view.id()), None);
+            assert_eq!(DebugView::from_shader_value(n), None);
+            let line = format!(
+                "const DEBUG_VIEW_{}: u32 = {n}u;",
+                view.id().to_ascii_uppercase()
+            );
+            assert!(file.source.lines().any(|l| l == line));
+        }
+        assert_eq!(E5DebugView::from_shader_value(16), None);
+        assert_eq!(E5DebugView::from_shader_value(22), None);
+        assert_eq!(E5DebugView::from_id("BlockLight"), None);
+    }
 
     #[test]
     fn numbers_and_ids_are_stable_and_unique() {

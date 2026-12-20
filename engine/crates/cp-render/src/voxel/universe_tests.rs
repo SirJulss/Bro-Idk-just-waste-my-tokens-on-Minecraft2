@@ -10,8 +10,14 @@ use cp_core::ids::MaterialId;
 use cp_core::math::{DQuat, DVec3, IAabb, IVec3, Vec3};
 use cp_core::quad::PackedQuad;
 
+#[path = "cloud_tests.rs"]
+mod cloud_tests;
 #[path = "mirror_tests.rs"]
 mod mirror_tests;
+#[path = "scale_tests.rs"]
+mod scale_tests;
+#[path = "shade_tests.rs"]
+mod shade_tests;
 use crate::sky::perf;
 
 fn gpu() -> Option<GpuContext> {
@@ -122,54 +128,75 @@ impl Cube {
     }
 
     fn hdr(&self, gpu: &GpuContext) -> Vec<[f32; 4]> {
-        let texture = self.renderer.transient_bindings.as_ref().unwrap().views[5].texture();
-        let row = texture.width() * 8;
-        assert!(row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
-        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("universe test HDR"),
-            size: u64::from(row * texture.height()),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            texture.size(),
-        );
-        gpu.queue.submit([encoder.finish()]);
-        let words = read_rows(
-            gpu,
-            &staging,
-            row / 4,
-            texture.height(),
-            row,
-            "universe test HDR",
-        )
-        .unwrap();
-        let half = |bits: u16| {
-            let exponent = i32::from((bits >> 10) & 31);
-            assert!(
-                exponent < 31 && bits & 0x8000 == 0,
-                "invalid radiance {bits:x}"
-            );
-            let significand = (bits & 1023) + if exponent == 0 { 0 } else { 1024 };
-            f32::from(significand) * det::powi(2., exponent.max(1) - 25)
-        };
-        words
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&[rg, ba]| [rg as u16, (rg >> 16) as u16, ba as u16, (ba >> 16) as u16].map(half))
-            .collect()
+        self.layer(gpu, 5)
     }
+
+    /// The post-TAA sky layer of the last frame with extras.
+    fn sky(&self, gpu: &GpuContext) -> Vec<[f32; 4]> {
+        self.layer(gpu, 6)
+    }
+
+    fn layer(&self, gpu: &GpuContext, index: usize) -> Vec<[f32; 4]> {
+        half_float_texels(
+            gpu,
+            self.renderer.transient_bindings.as_ref().unwrap().views[index].texture(),
+        )
+    }
+
+    /// The last frame's TAA resolve as `far_terrain` and the sky layer read it (alpha = T).
+    fn resolve(&self, gpu: &GpuContext) -> Vec<[f32; 4]> {
+        half_float_texels(gpu, self.renderer.taa_resolve().unwrap().0.texture())
+    }
+}
+
+/// The texels of an `Rgba16Float` texture, rows first.
+fn half_float_texels(gpu: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let row = texture.width() * 8;
+    assert!(row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+    let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("universe test HDR"),
+        size: u64::from(row * texture.height()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let words = read_rows(
+        gpu,
+        &staging,
+        row / 4,
+        texture.height(),
+        row,
+        "universe test HDR",
+    )
+    .unwrap();
+    let half = |bits: u16| {
+        let exponent = i32::from((bits >> 10) & 31);
+        assert!(
+            exponent < 31 && bits & 0x8000 == 0,
+            "invalid radiance {bits:x}"
+        );
+        let significand = (bits & 1023) + if exponent == 0 { 0 } else { 1024 };
+        f32::from(significand) * det::powi(2., exponent.max(1) - 25)
+    };
+    words
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[rg, ba]| [rg as u16, (rg >> 16) as u16, ba as u16, (ba >> 16) as u16].map(half))
+        .collect()
 }
 
 fn table() -> UniverseData {
@@ -830,4 +857,961 @@ fn integrated_lighting_timing() {
         "tile prepass median/P99 ms {:.4?}",
         perf::summary(tile_times)
     );
+}
+
+/// Extras without any drawer: the frame resolves and the renderer draws its own sky content.
+struct NoExtras;
+
+fn body_sky_frame() -> crate::sky::SkyFrame {
+    crate::sky::SkyFrame {
+        galaxy_to_render: DQuat::IDENTITY,
+        eye_from_home_pc: DVec3::ZERO,
+        points: vec![],
+        sun_centre_m: [0.; 3],
+        sun_rotation: [0., 0., 0., 1.],
+        sun_half_edge_m: 0.,
+        sun_flux_rgb: [0.; 3],
+        sun_visible: 1.,
+        air: Default::default(),
+        exposure: 1.,
+        aperture_gain: 1.,
+        magnitude_limit: 17.,
+        volume_weight: 0.,
+    }
+}
+
+fn draw_body_sky(
+    cube: &mut Cube,
+    gpu: &GpuContext,
+    table: &UniverseData,
+    sky: &mut crate::sky::SkyRenderer,
+    frame: &crate::sky::SkyFrame,
+) -> Vec<[f32; 4]> {
+    sky.set_frame(frame);
+    cube.renderer
+        .set_universe(gpu, Some(table.bytes()))
+        .unwrap();
+    cube.renderer
+        .render_with(
+            gpu,
+            &FrameInput {
+                camera: &cube.camera,
+                lighting: &cube.lighting,
+                target: cube.target.view(),
+                target_size: cube.target.size(),
+                overlay: None,
+            },
+            Some(sky),
+        )
+        .unwrap();
+    cube.sky(gpu)
+}
+
+#[test]
+fn far_silhouette_orders_stars_panorama_points_and_faces_by_depth() {
+    use crate::sky::{SkyPoint, SkyRenderer, StarVertex};
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    // Remove the real mesh. The 3 px silhouette must also work in the holes
+    // of the geometry fade, where a native depth test alone cannot hide anything.
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 0)
+        .unwrap();
+    cube.renderer.set_space(1., 0.);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    sky.set_stars(
+        &gpu,
+        &[StarVertex {
+            offset_pc: [0., 0., -1.],
+            flux_rgb: [0.001, 0., 0.],
+        }],
+    )
+    .unwrap();
+    sky.set_glow(&gpu, 1, &[[0.25, 0., 0., 0.]]).unwrap();
+    let mut f = body_sky_frame();
+    let point = SkyPoint {
+        direction: [0., 0., -1.],
+        depth: 0.1 / 800.,
+        flux_rgb: [0., 0.001, 0.],
+        weight: 1.,
+    };
+    f.points.push(point);
+    let mut u = table();
+    u.header[1] = 7;
+    u.lights[2] = u.lights[1];
+    u.lights[2].centre_radius = [0., 0., -800., 22.];
+    u.lights[2].far = [1., 1., 1., 1.];
+    u.far_faces[2] = [[0., 0., 1., 1.]; 6];
+    let centre = 32 * 64 + 32;
+    let behind = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    // Disable just the farther cube to measure stars, diffuse sky and point independently.
+    assert!(behind[2] > 0.99);
+    u.lights[2].far = [0.; 4];
+    let clear = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    assert!(clear[0] > 0.26 && clear[1] > 0.1);
+    u.lights[2].far = [1., 1., 1., 1.];
+    u.lights[1].centre_radius = [0., 0., -312., 8.];
+    u.lights[1].far = [1., 1., 1., 1.];
+    let hidden = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    assert_eq!(hidden[..3], [0.; 3]);
+    // In the 4 -> 2 px band the hull's occlusion fades with the geometry weight
+    // (L32 (4)): at one half the farther face, the stars, the panorama and the
+    // farther point keep one half each.
+    u.lights[1].far[2] = 0.5;
+    let faded = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    assert!(
+        (faded[2] - 0.5 * behind[2]).abs() < 0.002 * behind[2],
+        "farther face {faded:?} of {behind:?}"
+    );
+    u.lights[2].far = [0.; 4];
+    let faded = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    for channel in 0..2 {
+        assert!(
+            (faded[channel] - 0.5 * clear[channel]).abs() < 0.002 * clear[channel],
+            "channel {channel}: {faded:?} of {clear:?}"
+        );
+    }
+    u.lights[2].far = [1., 1., 1., 1.];
+    // A 10 px cube cannot erase a point that crosses in front of it.
+    u.lights[1].far[2] = 1.;
+    u.lights[1].centre_radius[2] = -94.;
+    f.points[0].depth = 0.1 / 42.;
+    let front = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f)[centre];
+    assert_eq!(front[1], clear[1]);
+    assert_eq!([front[0], front[2]], [0.; 2]);
+}
+
+/// A frame that recreates the renderer's transient bindings must not leave the far-body
+/// drawer holding the receiver and coverage views of the replaced targets.
+#[test]
+fn far_body_bindings_end_with_the_transient_bindings() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    // As in the silhouette test below: only the far cube of slot 2 at the centre pixel.
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 0)
+        .unwrap();
+    cube.renderer.set_space(1., 0.);
+    let mut sky = crate::sky::SkyRenderer::new(&gpu).unwrap();
+    let mut u = table();
+    u.header[1] = 7;
+    u.lights[2] = u.lights[1];
+    u.lights[2].centre_radius = [0., 0., -800., 22.];
+    u.lights[2].far = [1., 1., 1., 1.];
+    u.far_faces[2] = [[0., 0., 1., 1.]; 6];
+    let centre = 32 * 64 + 32;
+    let first = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &body_sky_frame())[centre];
+    assert!(first[2] > 0.99);
+    assert!(cube.renderer.far_bodies_hold_bindings());
+    // Without extras the frame does not resolve: other views, new transient bindings.
+    cube.renderer
+        .render_with(
+            &gpu,
+            &FrameInput {
+                camera: &cube.camera,
+                lighting: &cube.lighting,
+                target: cube.target.view(),
+                target_size: cube.target.size(),
+                overlay: None,
+            },
+            None,
+        )
+        .unwrap();
+    assert!(!cube.renderer.far_bodies_hold_bindings());
+    // The next far-body frame binds the new views and draws as before.
+    let again = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &body_sky_frame())[centre];
+    assert_eq!(again, first);
+    assert!(cube.renderer.far_bodies_hold_bindings());
+}
+
+/// Records the views each callback receives. Before TAA it also samples both in its pass,
+/// bound from the views that callback receives (§6.7).
+struct Views {
+    pipeline: wgpu::RenderPipeline,
+    seen: Vec<(&'static str, wgpu::TextureView, wgpu::TextureView)>,
+}
+
+impl Views {
+    fn new(gpu: &GpuContext) -> Self {
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("extras views"),
+                source: wgpu::ShaderSource::Wgsl(
+                    r#"
+                @group(0) @binding(0) var depth: texture_depth_2d;
+                @group(0) @binding(1) var resolved: texture_2d<f32>;
+                @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                    return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2. - 1., 0., 1.);
+                }
+                @fragment fn sample(@builtin(position) p: vec4f) -> @location(0) vec4f {
+                    let at = vec2i(p.xy);
+                    return vec4f(textureLoad(depth, at, 0), textureLoad(resolved, at, 0).a, 0., 0.);
+                }
+            "#
+                    .into(),
+                ),
+            });
+        let pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("extras views"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vertex"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("sample"),
+                    compilation_options: Default::default(),
+                    // The image stays as it is: only the bindings are under test.
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: super::super::pipelines::HDR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::empty(),
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        Self {
+            pipeline,
+            seen: Vec::new(),
+        }
+    }
+
+    fn see(&mut self, callback: &'static str, ctx: &crate::extension::ExtrasContext<'_>) {
+        self.seen
+            .push((callback, ctx.depth.clone(), ctx.resolved.clone()));
+    }
+}
+
+impl crate::extension::FrameExtras for Views {
+    fn prepare(
+        &mut self,
+        _gpu: &GpuContext,
+        ctx: &crate::extension::ExtrasContext<'_>,
+    ) -> Result<(), RenderError> {
+        self.see("prepare", ctx);
+        Ok(())
+    }
+    fn record_after_lighting(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'_>,
+        ctx: &crate::extension::ExtrasContext<'_>,
+    ) {
+        self.see("record_after_lighting", ctx);
+        // Valid only while neither view is this pass's HDR attachment.
+        let group = ctx
+            .gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("extras views"),
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(ctx.depth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(ctx.resolved),
+                    },
+                ],
+            });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    fn record_sky(
+        &mut self,
+        _pass: &mut wgpu::RenderPass<'_>,
+        ctx: &crate::extension::ExtrasContext<'_>,
+    ) {
+        self.see("record_sky", ctx);
+    }
+    fn record_overlay_3d(
+        &mut self,
+        _pass: &mut wgpu::RenderPass<'_>,
+        ctx: &crate::extension::ExtrasContext<'_>,
+    ) {
+        self.see("record_overlay_3d", ctx);
+    }
+    fn pipeline_count(&self) -> usize {
+        1
+    }
+}
+
+/// §6.7, L32 (7): on frames where `far_terrain` runs, `prepare`, `record_sky` and
+/// `record_overlay_3d` get its outputs (the receiver depth and the HDR target it writes),
+/// while `record_after_lighting`, which records before TAA, gets the scene depth and this
+/// frame's TAA destination and can sample both. Without a far body every callback gets those.
+#[test]
+fn extras_get_the_far_terrain_outputs_except_before_taa() {
+    let Some(gpu) = gpu() else { return };
+    for temporal_aa in [false, true] {
+        let mut cube = Cube::new(&gpu, temporal_aa);
+        cube.renderer.set_space(1., 0.);
+        let mut views = Views::new(&gpu);
+        // The analytic cube of slot 2 behind the voxel cube, as in the tests above.
+        let mut u = table();
+        u.header[1] = 7;
+        u.lights[2] = u.lights[1];
+        u.lights[2].centre_radius = [0., 0., -800., 22.];
+        u.far_faces[2] = [[0., 0., 1., 1.]; 6];
+        for far_terrain in [true, false, true] {
+            u.lights[2].far = if far_terrain { [1.; 4] } else { [0.; 4] };
+            cube.renderer.set_universe(&gpu, Some(u.bytes())).unwrap();
+            views.seen.clear();
+            let input = FrameInput {
+                camera: &cube.camera,
+                lighting: &cube.lighting,
+                target: cube.target.view(),
+                target_size: cube.target.size(),
+                overlay: None,
+            };
+            cube.renderer
+                .render_with(&gpu, &input, Some(&mut views))
+                .unwrap();
+            let renderer = &cube.renderer;
+            assert_eq!(
+                renderer.far_bodies.as_ref().unwrap().resolved_terrain,
+                far_terrain
+            );
+            // The CPU-side count of U22's far_terrain line (L32 (8)).
+            assert_eq!(renderer.far_terrain_recorded(), far_terrain);
+            let bindings = renderer.transient_bindings.as_ref().unwrap();
+            let history = renderer.history.as_ref().unwrap();
+            // With TAA the history has advanced past the frame's destination.
+            let destination = &history.views[history.next ^ usize::from(temporal_aa)];
+            let scene = (&bindings.views[3], destination);
+            let outputs = (bindings.coverage.as_ref().unwrap(), &bindings.views[5]);
+            let callbacks: Vec<_> = views.seen.iter().map(|seen| seen.0).collect();
+            assert_eq!(
+                callbacks,
+                [
+                    "prepare",
+                    "record_after_lighting",
+                    "record_sky",
+                    "record_overlay_3d"
+                ]
+            );
+            for (callback, depth, resolved) in &views.seen {
+                let (want_depth, want_resolved) =
+                    if far_terrain && *callback != "record_after_lighting" {
+                        outputs
+                    } else {
+                        scene
+                    };
+                let what = format!("{callback}, far_terrain {far_terrain}, TAA {temporal_aa}");
+                assert!(depth == want_depth, "{what}: depth");
+                assert!(resolved == want_resolved, "{what}: resolved");
+            }
+        }
+    }
+}
+
+#[test]
+fn near_hull_rim_transmits_the_uncovered_fraction_of_a_far_cube_on_its_terrain() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer.set_space(1., 0.);
+    let mut sky = crate::sky::SkyRenderer::new(&gpu).unwrap();
+    let frame = body_sky_frame();
+    let mut u = table();
+    u.header[1] = 7;
+    u.lights[1].far = [1., 1., 1., 0.];
+    u.far_faces[1] = [[0., 0., 1., 1.]; 6];
+    let centre = 32 * 64 + 32;
+    let clear = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][2];
+    assert!(clear > 0.99);
+    let focal = 32. * cube.camera.render_to_clip(1.).row(0).truncate().length();
+    u.lights[2] = u.lights[1];
+    // The front-right edge cuts the centre pixel at exactly 1/4, 1/2 and 3/4.
+    for covered in [0.25, 0.5, 0.75] {
+        u.lights[2].centre_radius = [(covered * 23. / focal - 2.) as f32, 0., -25., 2.];
+        let rim = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][2];
+        assert!(
+            (f64::from(rim / clear) - (1. - covered)).abs() < 0.002,
+            "covered {covered}, radiance {rim}/{clear}"
+        );
+    }
+}
+
+/// L32 (4), §6.6: a nearer body k transmits T_k = (1 - w_k) t_k + w_k (1 - A_k) with
+/// w_k = 1 - (1 - far.x)(1 - rim.x). Its terrain and its hull are never multiplied, the
+/// farther face and the stars see the same value, and other hulls multiply in.
+#[test]
+fn near_body_transmits_the_weighted_sum_of_its_terrain_and_its_hull() {
+    use crate::sky::{SkyRenderer, StarVertex};
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer.set_space(1., 0.);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    sky.set_stars(
+        &gpu,
+        &[StarVertex {
+            offset_pc: [0., 0., -1.],
+            flux_rgb: [0.001, 0., 0.],
+        }],
+    )
+    .unwrap();
+    sky.set_glow(&gpu, 1, &[[0.25, 0., 0., 0.]]).unwrap();
+    let frame = body_sky_frame();
+    let mut u = table();
+    u.header[1] = 15;
+    // The farther body: a blue cube behind the voxel cube of slot 1.
+    u.lights[2] = u.lights[1];
+    u.lights[2].centre_radius = [0., 0., -800., 22.];
+    u.lights[2].far = [1., 1., 1., 1.];
+    u.far_faces[2] = [[0., 0., 1., 1.]; 6];
+    let centre = 32 * 64 + 32;
+    let focal = 32. * cube.camera.render_to_clip(1.).row(0).truncate().length();
+    // Without the nearer body: the stars and the panorama in red, the face in blue.
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 0)
+        .unwrap();
+    let face = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][2];
+    u.lights[2].far = [0.; 4];
+    let stars = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][0];
+    assert!(face > 0.99 && stars > 0.26, "face {face}, stars {stars}");
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 16)
+        .unwrap();
+    // The voxel cube covers the centre pixel in every case: t_k = 0 there. Its projected
+    // hull follows the table: the right edge of the front face cuts the pixel at `covered`.
+    let hull_at = |covered: f64| [(covered * 32. / focal - 8.) as f32, 0., -40., 8.];
+    let mut measure = |u: &mut UniverseData, expected: f64, what: &str| {
+        u.lights[2].far = [1., 1., 1., 1.];
+        let blue = draw_body_sky(&mut cube, &gpu, u, &mut sky, &frame)[centre][2];
+        u.lights[2].far = [0.; 4];
+        let red = draw_body_sky(&mut cube, &gpu, u, &mut sky, &frame)[centre][0];
+        assert!(
+            (f64::from(blue / face) - expected).abs() < 0.002,
+            "{what}: farther face {} against {expected}",
+            blue / face
+        );
+        assert!(
+            (f64::from(red / stars) - expected).abs() < 0.002,
+            "{what}: stars {} against {expected}",
+            red / stars
+        );
+    };
+    let weights = [0.25f32, 0.5, 0.75];
+    let cases = weights
+        .map(|w| (w, 0.))
+        .into_iter()
+        .chain(weights.map(|w| (0., w)))
+        .chain([(0.5, 0.5)]);
+    for (far, rim) in cases {
+        let w = 1. - (1. - f64::from(far)) * (1. - f64::from(rim));
+        u.lights[1].far = [far, 1., 1., 0.];
+        u.lights[1].rim = [rim, 0., 0., 0.];
+        for covered in [1., 0.5] {
+            u.lights[1].centre_radius = hull_at(if covered == 1. { 16. } else { covered });
+            measure(
+                &mut u,
+                w * (1. - covered),
+                &format!("far.x {far}, rim.x {rim}, coverage {covered}"),
+            );
+        }
+    }
+    // Two nearer hulls at half coverage each, both with far.x = 1: T = 0.5 each. The
+    // pixel belongs to slot 1, whose own hull is not applied on top of its T.
+    u.lights[1].far = [1., 1., 1., 0.];
+    u.lights[1].rim = [0.; 4];
+    u.lights[1].centre_radius = hull_at(0.5);
+    u.lights[3] = u.lights[1];
+    u.lights[3].centre_radius = [(0.5 * 23. / focal - 2.) as f32, 0., -25., 2.];
+    measure(&mut u, 0.25, "two nearer hulls");
+}
+
+/// L32 (4), §6.6 with TAA: on a silhouette pixel the resolve holds the nearer body's terrain
+/// with a transmission t strictly between 0 and 1, and the farther face and the stars both see
+/// `T_k = (1 - w_k) t + w_k (1 - A_k)` in every frame. That includes the frames whose jittered
+/// sample misses the terrain, where the pixel has no receiver depth of the nearer body, and a
+/// nearer body without any weight (T = t); before the review of round 4 the face kept its full
+/// light there while the stars were dimmed.
+#[test]
+fn near_terrain_edge_transmits_its_resolved_share_to_faces_and_stars_under_taa() {
+    use crate::sky::{SkyRenderer, StarVertex};
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, true);
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer.set_space(1., 0.);
+    let focal = 32. * cube.camera.render_to_clip(1.).row(0).truncate().length();
+    // The cube's right edge (x = 24 on its front face, 32 m ahead) halves the column of pixel
+    // 32: its jittered samples hit the terrain in about half of the frames.
+    let eye = DVec3::new(24. - 16. / focal, 16., 56.);
+    cube.camera = Camera::look_at(eye, eye - DVec3::Z, DVec3::Y, 1.);
+    let mut sky = SkyRenderer::new(&gpu).unwrap();
+    sky.set_stars(
+        &gpu,
+        &[StarVertex {
+            offset_pc: [0., 0., -1.],
+            flux_rgb: [0.001, 0., 0.],
+        }],
+    )
+    .unwrap();
+    sky.set_glow(&gpu, 1, &[[0.25, 0., 0., 0.]]).unwrap();
+    let frame = body_sky_frame();
+    let mut u = table();
+    u.header[1] = 7;
+    // The farther body: a blue cube whose face covers the centre pixel.
+    u.lights[2] = u.lights[1];
+    u.lights[2].centre_radius = [0., 0., -800., 22.];
+    u.lights[2].rim = [0.; 4];
+    u.far_faces[2] = [[0., 0., 1., 1.]; 6];
+    let centre = 32 * 64 + 32;
+    // Slot 1's hull, right edge in the centre pixel's column at 32 + `covered`.
+    let hull_at = |covered: f64| [(covered * 32. / focal - 8.) as f32, 0., -40., 8.];
+    u.lights[1].centre_radius = hull_at(0.5);
+    // Without the nearer terrain: the face in blue, the stars and the panorama in red.
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 0)
+        .unwrap();
+    u.lights[2].far = [1., 1., 1., 1.];
+    let face = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][2];
+    u.lights[2].far = [0.; 4];
+    let stars = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][0];
+    assert!(face > 0.99 && stars > 0.26, "face {face}, stars {stars}");
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 16)
+        .unwrap();
+    for _ in 0..16 {
+        draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame);
+    }
+    // (far.x, rim.x, A): no weight at all, w through far.x outside and inside the hull, w
+    // through rim.x, and both.
+    let cases = [
+        (0f32, 0f32, -0.5f64),
+        (0.5, 0., -0.5),
+        (0.5, 0., 0.25),
+        (0., 0.5, 0.25),
+        (0.5, 0.5, 0.25),
+    ];
+    let mut partial = 0;
+    // Faces measured with the sample left and right of the pixel's centre.
+    let mut sides = [0; 2];
+    for (far, rim, covered) in cases {
+        let w = 1. - (1. - f64::from(far)) * (1. - f64::from(rim));
+        let area = det::max(covered, 0.);
+        u.lights[1].far = [far, 1., 1., 0.];
+        u.lights[1].rim = [rim, 1., 0., 0.];
+        u.lights[1].centre_radius = hull_at(covered);
+        // Four consecutive frames each: the jitter's x offset changes sign from one frame to
+        // the next, so both see frames whose sample hits the terrain and frames that miss it.
+        for (blue, channel, clear) in [(true, 2, face), (false, 0, stars)] {
+            u.lights[2].far = if blue { [1., 1., 1., 1.] } else { [0.; 4] };
+            for _ in 0..4 {
+                let seen = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &frame)[centre][channel];
+                let t = f64::from(cube.resolve(&gpu)[centre][3]);
+                partial += usize::from(t > 0.05 && t < 0.95);
+                if blue {
+                    let [x, _] =
+                        crate::voxel::jitter_pixels(cube.renderer.graph.frames_begun() - 1);
+                    sides[usize::from(x > 0.)] += 1;
+                }
+                let expected = (1. - w) * t + w * (1. - area);
+                let what = if blue { "farther face" } else { "stars" };
+                assert!(
+                    (f64::from(seen / clear) - expected).abs() < 0.002,
+                    "far.x {far}, rim.x {rim}, coverage {area}, t {t}: {what} {} against {expected}",
+                    seen / clear
+                );
+            }
+        }
+    }
+    // The terrain's own share was exercised, not only the opaque or the open pixel, and the
+    // faces in frames on both sides of the edge.
+    assert!(partial >= 20, "{partial} of 40 frames with 0.05 < t < 0.95");
+    assert!(sides[0] >= 5 && sides[1] >= 5, "faces left/right {sides:?}");
+}
+
+/// L32 (2), §6.6: the rim clips against the sky only. In front of the disc of a farther
+/// body that still shows terrain light, k keeps its relief outside its own hull.
+#[test]
+fn rim_keeps_relief_in_front_of_a_farther_terrain_disc() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer.set_space(1., 0.);
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer.set_pre_exposure(2.);
+    let focal = 32. * cube.camera.render_to_clip(1.).row(0).truncate().length();
+    let mut u = table();
+    u.header[1] = 7;
+    u.lights[1].solar_rgb = [3., 1., 0.5, 0.];
+    // The hull's right edge lies at x = 31: pixel 30 is inside it, pixel 32 is relief
+    // outside it. The drawn cube covers both.
+    u.lights[1].centre_radius[0] = (-32. / focal - 8.) as f32;
+    u.lights[1].far = [0., 1., 1., 0.];
+    u.lights[1].rim = [1., 0., 0., 0.];
+    let disc = [0., 0., -800., 220.];
+    u.lights[2] = u.lights[1];
+    u.lights[2].centre_radius = disc;
+    u.lights[2].far = [0., 1., 1., 0.];
+    u.lights[2].rim = [0.; 4];
+    let mut pixels = |u: &UniverseData| {
+        cube.renderer.set_universe(&gpu, Some(u.bytes())).unwrap();
+        let input = FrameInput {
+            camera: &cube.camera,
+            lighting: &cube.lighting,
+            target: cube.target.view(),
+            target_size: cube.target.size(),
+            overlay: None,
+        };
+        cube.renderer
+            .render_with(&gpu, &input, Some(&mut NoExtras))
+            .unwrap();
+        let hdr = cube.hdr(&gpu);
+        [hdr[32 * 64 + 30], hdr[32 * 64 + 32]]
+    };
+    let close = |got: [f32; 4], want: [f32; 4], what: &str| {
+        for (g, w) in got.into_iter().zip(want) {
+            assert!(
+                (g - w).abs() <= 0.02 * w + 1e-6,
+                "{what}: {got:?}, expected {want:?}"
+            );
+        }
+    };
+    // The lit terrain of both pixels without any rim correction.
+    u.lights[1].rim[0] = 0.;
+    let [plain, lit] = pixels(&u);
+    assert!(lit[0] > 0.5 && lit[3] == 0., "lit relief {lit:?}");
+    let terrain = |scale: f32, alpha: f32| [lit[0] * scale, lit[1] * scale, lit[2] * scale, alpha];
+    // Against the sky the relief outside the hull is removed and the pixel is open.
+    u.lights[1].rim[0] = 1.;
+    let [inside, outside] = pixels(&u);
+    close(inside, plain, "inside the hull");
+    assert_eq!(outside, [0., 0., 0., 1.], "clipped against the sky");
+    // A drawn terrain disc behind: the relief stays, with its light, and stays opaque.
+    u.lights[2].rim[1] = 1.;
+    let [kept_inside, kept] = pixels(&u);
+    assert_eq!(kept_inside, inside, "inside the hull nothing changes");
+    close(kept, terrain(1., 0.), "relief in front of a terrain disc");
+    // The disc half handed over to its cube: half of the clip, and the disc's hull
+    // transmits one half of what the open half of the pixel lets through.
+    u.lights[2].far[0] = 0.5;
+    let [half_inside, half] = pixels(&u);
+    assert_eq!(half_inside, inside, "inside the hull nothing changes");
+    close(half, terrain(0.5, 0.25), "disc in its 20 to 10 px band");
+    // The disc entirely handed over shows no terrain light: the clip is the sky's.
+    u.lights[2].far[0] = 1.;
+    assert_eq!(pixels(&u)[1], [0.; 4], "behind it only the cube's hull");
+    // Slot 0 counts as well: its cube share stays 0 and its terrain keeps its light.
+    u.lights[2].far[0] = 0.;
+    u.lights[2].rim[1] = 0.;
+    assert_eq!(pixels(&u)[1], [0., 0., 0., 1.], "a body that is not drawn");
+    u.lights[0].centre_radius = disc;
+    u.lights[0].rim[1] = 1.;
+    close(pixels(&u)[1], terrain(1., 0.), "slot 0 behind");
+    u.lights[0] = table().lights[0];
+    // A nearer disc is not behind: farther means the centre's distance.
+    u.lights[2].rim[1] = 1.;
+    u.lights[2].centre_radius = [0., 0., -30., 6.];
+    assert_eq!(pixels(&u)[1], [0., 0., 0., 1.], "a nearer disc");
+}
+
+#[test]
+fn analytic_body_and_own_point_receive_camera_clouds_on_terrain() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    let offset = DVec3::new(1500., 1800., 0.);
+    let distance = 300.;
+    cube.camera.position += offset + DVec3::Z * (distance - 40.);
+    cube.lighting.up = -Vec3::Z;
+    cube.renderer
+        .scene_mut()
+        .set_object_pose(
+            cube.object,
+            GridPose {
+                translation: offset,
+                ..GridPose::IDENTITY
+            },
+        )
+        .unwrap();
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    let mut sky = crate::sky::SkyRenderer::new(&gpu).unwrap();
+    let mut f = body_sky_frame();
+    f.points.push(crate::sky::SkyPoint {
+        direction: [0., 0., -1.],
+        depth: (0.1 / (distance + 3f64.sqrt() * 8.)) as f32,
+        flux_rgb: [det::powi(16. / distance, 2) as f32, 0., 0.],
+        weight: 0.5,
+    });
+    let mut u = table();
+    u.lights[1].centre_radius[2] = -distance as f32;
+    u.far_faces[1] = [[1., 0., 0., 1.]; 6];
+    let [clear, cloudy] = [0., 1.].map(|opacity| {
+        cube.renderer.set_space(0., opacity);
+        u.lights[1].far = [1., 1., 1., 1.];
+        let only_cube = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &body_sky_frame());
+        u.lights[1].far[2] = 0.5;
+        let both = draw_body_sky(&mut cube, &gpu, &u, &mut sky, &f);
+        only_cube
+            .iter()
+            .zip(both)
+            .map(|(face, both)| [face[0], both[0] - 0.5 * face[0]])
+            .collect::<Vec<_>>()
+    });
+    // Independent transmission from the normal Heimat cloud layer on empty sky.
+    cube.renderer
+        .scene_mut()
+        .set_object_fade(cube.object, 0)
+        .unwrap();
+    cube.renderer
+        .set_universe(&gpu, Some(table().bytes()))
+        .unwrap();
+    cube.render(&gpu);
+    let cloud = cube.hdr(&gpu);
+    let mut tested = [0; 2];
+    for ((a, b), c) in clear.iter().zip(cloudy).zip(cloud) {
+        for ch in 0..2 {
+            if a[ch] > 0.001 && c[3] < 0.99 {
+                assert!(
+                    (b[ch] / a[ch] - c[3]).abs() < 0.005,
+                    "channel {ch}: {a:?} {b:?} cloud {c:?}"
+                );
+                tested[ch] += 1;
+            }
+        }
+    }
+    assert!(
+        tested[0] > 0 && tested[1] > 0,
+        "cloud-covered cube and point pixels {tested:?}"
+    );
+}
+impl crate::extension::FrameExtras for NoExtras {
+    fn prepare(
+        &mut self,
+        _gpu: &GpuContext,
+        _ctx: &crate::extension::ExtrasContext<'_>,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn pipeline_count(&self) -> usize {
+        0
+    }
+}
+
+/// L17: the analytic far cube puts each face's radiance times its exact pixel coverage
+/// into the sky layer. The sum over the footprint equals radiance times the projected
+/// area at every size and sub-pixel position; nearer opaque geometry hides it.
+#[test]
+fn far_cube_faces_carry_their_exact_projected_area() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer.set_space(1., 0.);
+    // Look away from the voxel cube: the far body stands alone against the sky.
+    let eye = cube.camera.position;
+    cube.camera = Camera::look_at(eye, eye + DVec3::Z, DVec3::Y, 1.);
+    let clip = cube.camera.render_to_clip(1.);
+    let rotation = DQuat::from_euler(cp_core::math::EulerRot::XYZ, 0.37, -0.61, 0.23);
+    let radiance = [[0.5f32, 0.25, 1.0], [2.0, 1.0, 0.5], [1.0, 3.0, 0.25]];
+    for (half_edge, offset) in [
+        (0.5, DVec3::new(0.013, -0.007, 100.)),
+        (2.6, DVec3::new(-3.21, 1.87, 100.)),
+        (8.0, DVec3::new(5.43, -6.02, 100.)),
+        (8.0, DVec3::new(14.3, 2.2, 60.)),
+    ] {
+        let mut u = table();
+        u.header[1] = 2;
+        u.lights[1].centre_radius = [offset.x as f32, offset.y as f32, offset.z as f32, half_edge];
+        u.lights[1].rotation = rotation.as_quat().to_array();
+        u.lights[1].far = [1., 0., 1., 0.];
+        for (face, out) in u.far_faces[1].iter_mut().enumerate() {
+            *out = [
+                radiance[face / 2][0],
+                radiance[face / 2][1],
+                radiance[face / 2][2],
+                1.,
+            ];
+        }
+        cube.renderer.set_universe(&gpu, Some(u.bytes())).unwrap();
+        let input = FrameInput {
+            camera: &cube.camera,
+            lighting: &cube.lighting,
+            target: cube.target.view(),
+            target_size: cube.target.size(),
+            overlay: None,
+        };
+        cube.renderer
+            .render_with(&gpu, &input, Some(&mut NoExtras))
+            .unwrap();
+        let sky = cube.sky(&gpu);
+        // Independent reference: the shoelace area of every face turned to the eye.
+        let pixel = |local: DVec3| {
+            let p = clip * (offset + rotation * local).extend(1.);
+            (32. + 32. * p.x / p.w, 32. - 32. * p.y / p.w)
+        };
+        let mut expected = [0f64; 3];
+        for axis in 0..3 {
+            for sign in [1., -1.] {
+                let mut normal = DVec3::ZERO;
+                normal[axis] = sign;
+                if (rotation * normal).dot(offset + rotation * (normal * f64::from(half_edge)))
+                    >= 0.
+                {
+                    continue;
+                }
+                let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+                let corners = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y)| {
+                    let mut local = normal;
+                    local[a] = x;
+                    local[b] = y;
+                    pixel(local * f64::from(half_edge))
+                });
+                let mut area = 0.;
+                for i in 0..4 {
+                    let (p, q) = (corners[i], corners[(i + 1) % 4]);
+                    area += p.0 * q.1 - q.0 * p.1;
+                }
+                for (sum, value) in expected.iter_mut().zip(radiance[axis]) {
+                    *sum += 0.5 * area.abs() * f64::from(value);
+                }
+            }
+        }
+        for (channel, want) in expected.into_iter().enumerate() {
+            let got: f64 = sky.iter().map(|px| f64::from(px[channel])).sum();
+            assert!(got > 0. && want > 0.);
+            assert!(
+                (got - want).abs() <= 2e-3 * want,
+                "half edge {half_edge}, channel {channel}: summed {got}, projected {want}"
+            );
+        }
+        // Nothing outside the body's bounding circle.
+        let centre = pixel(DVec3::ZERO);
+        let reach = 3f64.sqrt() * f64::from(half_edge) * 58.6 / (offset.z - 14.) + 1.5;
+        for (i, px) in sky.iter().enumerate() {
+            let d = det::hypot(
+                (i % 64) as f64 + 0.5 - centre.0,
+                (i / 64) as f64 + 0.5 - centre.1,
+            );
+            assert!(
+                d <= reach || px[..3] == [0.; 3],
+                "light {d} px from the body"
+            );
+        }
+    }
+
+    // Behind N's opaque terrain (T = 0, nearer depth) the cube adds nothing.
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer.set_space(1., 0.);
+    let mut u = table();
+    u.lights[1].centre_radius = [0., 0., -400., 100.];
+    u.lights[1].far = [1., 0., 1., 0.];
+    u.far_faces[1] = [[1., 1., 1., 1.]; 6];
+    cube.renderer.set_universe(&gpu, Some(u.bytes())).unwrap();
+    let input = FrameInput {
+        camera: &cube.camera,
+        lighting: &cube.lighting,
+        target: cube.target.view(),
+        target_size: cube.target.size(),
+        overlay: None,
+    };
+    cube.renderer
+        .render_with(&gpu, &input, Some(&mut NoExtras))
+        .unwrap();
+    let sky = cube.sky(&gpu);
+    assert_eq!(sky[32 * 64 + 32][..3], [0.; 3], "hidden by the near cube");
+    assert_eq!(sky[14 * 64 + 14][..3], [1.; 3], "visible beside it");
+    assert_eq!(sky[2 * 64 + 2][..3], [0.; 3], "nothing outside the face");
+
+    // At a coarse root LOD the native surface may project in front of the
+    // reference bound. Only the identity of that native receiver changes.
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer
+        .render_with(&gpu, &input, Some(&mut NoExtras))
+        .unwrap();
+    assert_eq!(cube.sky(&gpu)[32 * 64 + 32][..3], [1.; 3]);
+}
+
+/// L17 in the lighting pass: the far share dims a far body's terrain and opens its
+/// transmission to the sky layer; the footprint prefilter shades the reference face
+/// instead of a sample that the LOD drew below the self-shadow slab.
+#[test]
+fn far_share_and_prefilter_shade_the_mean_surface_of_a_far_body() {
+    let Some(gpu) = gpu() else { return };
+    let mut cube = Cube::new(&gpu, false);
+    cube.renderer.set_space(1., 0.);
+    cube.renderer
+        .scene_mut()
+        .set_object_light(cube.object, 1)
+        .unwrap();
+    cube.renderer.set_pre_exposure(2.);
+    let mut u = table();
+    u.lights[1].solar_rgb = [3., 1., 0.5, 0.];
+    let lit = [3., 1., 0.5].map(|e: f32| e * 0.8 * 2. / std::f32::consts::PI);
+    let mut face = |u: &UniverseData| {
+        cube.renderer.set_universe(&gpu, Some(u.bytes())).unwrap();
+        let input = FrameInput {
+            camera: &cube.camera,
+            lighting: &cube.lighting,
+            target: cube.target.view(),
+            target_size: cube.target.size(),
+            overlay: None,
+        };
+        cube.renderer
+            .render_with(&gpu, &input, Some(&mut NoExtras))
+            .unwrap();
+        cube.hdr(&gpu)[32 * 64 + 32]
+    };
+    let close = |got: [f32; 4], want: [f32; 3], what: &str| {
+        for (g, w) in got.into_iter().zip(want) {
+            assert!(
+                (g - w).abs() <= 0.02 * w + 1e-6,
+                "{what}: {got:?}, expected {want:?}"
+            );
+        }
+    };
+    close(face(&u), lit, "resolved terrain");
+    u.lights[1].far = [0.25, 0., 0., 0.];
+    let shared = face(&u);
+    close(
+        shared,
+        lit.map(|v| 0.75 * v),
+        "three quarters stay with the terrain",
+    );
+    assert!(shared[3] == 0., "transmission {}", shared[3]);
+    u.lights[1].far = [1., 0., 0., 0.];
+    assert_eq!(face(&u), [0.; 4]);
+
+    // The reference cube is 2 m larger than the drawn one: the sample lies below the slab.
+    u.lights[1].far = [0.; 4];
+    u.lights[1].centre_radius[3] = 10.;
+    assert_eq!(face(&u), [0.; 4], "self-shadowed without the prefilter");
+    u.lights[1].far = [0., 1., 0., 0.];
+    close(face(&u), lit, "prefiltered onto the reference face");
 }

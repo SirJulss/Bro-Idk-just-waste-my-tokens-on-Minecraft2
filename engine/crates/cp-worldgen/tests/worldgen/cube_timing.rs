@@ -130,6 +130,64 @@ fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
 }
 
+/// Compare both versions in the same process, on identical padded chunks of all six faces.
+/// Use the A12 warm-up and best of two passes, alternating the order of the sources.
+#[test]
+#[ignore = "release benchmark: --ignored --nocapture kiesel_timing"]
+#[allow(clippy::print_stdout)]
+fn kiesel_timing() {
+    let sources = [false, true].map(crate::common::kiesel_impacts);
+    let covers = sources.each_ref().map(CubeHillsSource::render_cover);
+    let mut keys = Vec::new();
+    let mut rng = Rng::new(2026, 12);
+    for level in 0..=6 {
+        for i in 0..60 {
+            let face = Face::ALL[i % 6];
+            let mut p = face.normal().as_dvec3() * 2749.5;
+            p[face.u_axis()] = rng.range_f64(-2750.0, 2750.0);
+            p[face.v_axis()] = rng.range_f64(-2750.0, 2750.0);
+            keys.push(LodKey::containing(level, p.floor().as_ivec3()));
+        }
+    }
+    let mut out = vec![BlockStateId::AIR; region_volume(padded_cells(keys[0]))];
+    for (mode, pair) in [
+        ("base", sources.each_ref().map(|s| s as &dyn BaseSource)),
+        ("cover", covers.each_ref().map(|s| s as &dyn BaseSource)),
+    ] {
+        let mut times = [vec![], vec![]];
+        for key in keys.iter().take(20).chain(&keys) {
+            let mut best = [f64::INFINITY; 2];
+            for i in [0, 1, 1, 0] {
+                let start = Instant::now();
+                pair[i]
+                    .fill(key.level, padded_cells(*key), &mut out, &|| false)
+                    .unwrap();
+                best[i] = det::min(best[i], start.elapsed().as_secs_f64() * 1e3);
+                black_box(&out);
+            }
+            for i in 0..2 {
+                times[i].push(best[i]);
+            }
+        }
+        for (i, samples) in times.iter().enumerate() {
+            let measured = &samples[20..];
+            let levels = measured
+                .as_chunks::<60>()
+                .0
+                .iter()
+                .map(|s| mean(s))
+                .collect::<Vec<_>>();
+            println!(
+                "{mode} dry={} mean {:.3} ms p99 {:.3} ms L0-6 {:.3?}",
+                i == 1,
+                mean(measured),
+                percentile(&sorted(measured.to_vec()), 0.99),
+                levels
+            );
+        }
+    }
+}
+
 /// The family region of `parent` (level ≥ 1): the cells `[64 · pos − 1, 64 · pos + 65)³` of
 /// level `parent.level − 1`.
 pub fn family_region(parent: LodKey) -> IAabb {

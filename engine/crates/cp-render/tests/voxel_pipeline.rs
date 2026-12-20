@@ -1042,14 +1042,14 @@ type Constructor = fn(
 
 /// Both production renderers on every backend: the E4 renderer with the universe hooks
 /// present and inactive, and the E2/E3 renderer of the fixed scenes (`new_legacy`, built
-/// from the legacy shader library without the 7 universe pipelines). Both must draw the
+/// from the legacy shader library without the 11 universe pipelines). Both must draw the
 /// same image on every draw path.
 #[test]
 fn every_voxel_pipeline_is_created_and_draws_on_each_backend() {
     let test = "every_voxel_pipeline_is_created_and_draws_on_each_backend";
     let constructors: [(&str, Constructor, usize); 2] = [
         ("new", VoxelRenderer::new, PIPELINE_COUNT),
-        ("new_legacy", VoxelRenderer::new_legacy, PIPELINE_COUNT - 7),
+        ("new_legacy", VoxelRenderer::new_legacy, 16),
     ];
     for gpu in contexts_per_backend(test) {
         let backend = gpu.caps.adapter.backend;

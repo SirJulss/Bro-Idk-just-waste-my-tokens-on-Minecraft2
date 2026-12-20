@@ -160,6 +160,30 @@ impl Overlay {
         color: OverlayColor,
         text: &str,
     ) -> TextExtent {
+        self.draw_text(x, y, scale, color, text, font::glyph_index)
+    }
+
+    /// Like [Self::text] with the additional German glyphs of the graphics menu.
+    pub fn menu_text(
+        &mut self,
+        x: i32,
+        y: i32,
+        scale: u32,
+        color: OverlayColor,
+        text: &str,
+    ) -> TextExtent {
+        self.draw_text(x, y, scale, color, text, font::menu_glyph_index)
+    }
+
+    fn draw_text(
+        &mut self,
+        x: i32,
+        y: i32,
+        scale: u32,
+        color: OverlayColor,
+        text: &str,
+        index: fn(char) -> u32,
+    ) -> TextExtent {
         let scale = scale.max(1);
         for (row, line) in (0_i64..).zip(text.split('\n')) {
             let top = i64::from(y) + row * i64::from(LINE_HEIGHT * scale);
@@ -174,7 +198,7 @@ impl Overlay {
                 self.instances.push(OverlayInstance {
                     rect: rect(left, top, GLYPH_WIDTH * scale, GLYPH_HEIGHT * scale),
                     color,
-                    glyph: font::glyph_index(character),
+                    glyph: index(character),
                     scale,
                     padding: 0,
                 });
@@ -279,7 +303,7 @@ impl OverlayRenderer {
                 label: Some("overlay font"),
                 size: wgpu::Extent3d {
                     width: font::ATLAS_WIDTH,
-                    height: font::ATLAS_HEIGHT,
+                    height: font::MENU_ATLAS_HEIGHT,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -296,11 +320,11 @@ impl OverlayRenderer {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &font::atlas_pixels(),
+                &font::menu_atlas_pixels(),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(font::ATLAS_WIDTH),
-                    rows_per_image: Some(font::ATLAS_HEIGHT),
+                    rows_per_image: Some(font::MENU_ATLAS_HEIGHT),
                 },
                 font.size(),
             );

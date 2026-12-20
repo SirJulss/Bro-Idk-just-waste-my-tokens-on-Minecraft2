@@ -125,6 +125,8 @@ fn pinned_sixteen_states() {
         ]
     );
 }
+const KIESEL_PALETTE_BEFORE: &str = r#"palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:gravel", sand = "cubeplanet:gravel", snow = "cubeplanet:gravel", stone = "cubeplanet:basalt", water = "cubeplanet:basalt" }"#;
+
 #[test]
 fn pinned_home_on_one_four_and_nine_workers() {
     let system = load_systems(
@@ -133,6 +135,51 @@ fn pinned_home_on_one_four_and_nine_workers() {
     .expect("valid home system")
     .remove(0);
     let s = &system;
+    // C-E5 adds optical data only. Retain the exact pre-C-E5 pin as an
+    // independent check of every body, generator and atmospheric profile.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/base/systems/home.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    // The dry crater terrain lowers only Kiesel's water plane. Preserve both older pins.
+    let source = source.replacen("sea_level_m = -256.0", "sea_level_m = 0.0", 1);
+    let first_craters = SystemDef::from_toml(&source, &path).expect("first crater terrain");
+    assert_eq!(first_craters.canonical_hash(), 17517277161788066034);
+    let mut in_air = false;
+    let mut omitted = 0;
+    let mut omitted_craters = 0;
+    let mut pre_optics = String::new();
+    for line in source.lines() {
+        if line.starts_with('[') {
+            in_air = line == "[body.atmosphere]";
+        }
+        let key = line.split_once('=').map(|(key, _)| key.trim());
+        if in_air
+            && matches!(
+                key,
+                Some("rayleigh_per_m" | "mie_per_m" | "mie_g" | "absorption_per_m" | "tint")
+            )
+        {
+            omitted += 1;
+            continue;
+        }
+        // 2026-12-20: Kiesel got craters and a ground of its own. With its former generator
+        // parameters the old pin still has to hold, so nothing else has moved.
+        if line.starts_with("craters = ") {
+            omitted_craters += 1;
+            continue;
+        }
+        if line.starts_with("palette = ") && line.contains("cubeplanet:moon_dust") {
+            pre_optics.push_str(KIESEL_PALETTE_BEFORE);
+            pre_optics.push('\n');
+            continue;
+        }
+        pre_optics.push_str(line);
+        pre_optics.push('\n');
+    }
+    assert_eq!(omitted, 6 * 5);
+    assert_eq!(omitted_craters, 1);
+    let original = SystemDef::from_toml(&pre_optics, &path).expect("valid home system before C-E5");
+    assert_eq!(original.canonical_hash(), 13254411290689743043);
     let table = SoiTable::new(s);
     let soi = &table;
     for n in [1, 4, 9] {
@@ -164,7 +211,9 @@ fn pinned_home_on_one_four_and_nine_workers() {
                 18060070027870220213,
                 13793690577155781222,
                 1510625610354996507,
-                13254411290689743043
+                // C-E5, LICHT §6.1: explicit optical coefficients on the six atmospheres.
+                // 2026-12-20: Kiesel's craters, ground and dry water plane.
+                11331498094758896290
             ],
             "workers {n}"
         );

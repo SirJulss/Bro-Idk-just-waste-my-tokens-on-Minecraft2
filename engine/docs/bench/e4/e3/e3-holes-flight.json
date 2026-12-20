@@ -50,7 +50,7 @@
   "settle": {
     "deterministic_updates": 81,
     "settled": true,
-    "seconds": 7.9886651
+    "seconds": 7.5823432
   },
   "totals": {
     "frames_checked": 491,
@@ -2266,7 +2266,7 @@
   "stream": {
     "invariant_failures": 0,
     "first_error": null,
-    "completed": 183576
+    "completed": 183464
   },
-  "wall_seconds": 60.020376
+  "wall_seconds": 51.5581745
 }

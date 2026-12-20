@@ -111,24 +111,137 @@ fn reference(
         faces,
     })
 }
+/// What a pose of [`capture`] reads besides the depth silhouette.
+enum Readout<'a> {
+    /// U12: the rim band only; [`positions`] measures the displayed coverage after every gated
+    /// pose (L32 (2)).
+    Positions,
+    /// U13: the lit fraction and face ratios on the photometer; in the rim band also with the
+    /// rim weight forced to 0 (L32 (2)).
+    Phases(&'a mut super::hdr::Photometer),
+}
+
+/// The body's place in §6.6's rim band at this pose: edge-on size, root cells across an edge
+/// and the rim weight `light.rs` gives a drawn body above the cube band (0 outside the band).
+fn rim_band(s: &Session, body: BodyId, pose: &RouteSample) -> Result<(f64, f64, f64), Failure> {
+    let sys = s.scene.system();
+    let cube = sys
+        .body(body)
+        .cube()
+        .ok_or_else(|| failure("rim band of a body without a cube"))?;
+    let centre = sys.frames_at(pose.time)[body.index()].position;
+    let size = super::super::represent::pixels(
+        2. * cube.half_edge(),
+        pose.camera.position.distance(centre),
+        pose.camera.fov_y,
+        SIZE.1,
+    );
+    let cells = super::super::light::root_cells(cube);
+    let weight = if size < 2. * cells {
+        super::super::light::rim_weight(size, cells)
+    } else {
+        0.
+    };
+    Ok((size, cells, weight))
+}
+
+/// Below this cloud transmission an aperture pixel says nothing about the body behind it.
+const CLEAR_SKY: f64 = 0.1;
+
+/// The coverage the viewer sees (§9 U12, L32 (2)): Σ (1 − T/T₀) over a square aperture around
+/// the body (the projected circumsphere + 2 px, at least 18 px). T is the transmission that the
+/// composite applies to the sky layer, after TAA and `far_terrain`; T₀ the same pixel's T in a
+/// render of the same pose without any body, the camera's clouds, which are anchored to the
+/// ground and do not move with the frame clock. The area is given only when no aperture pixel
+/// lies under clouds with T₀ < 0.1. Reported, not gated.
+fn displayed_coverage(
+    s: &mut Session,
+    body: BodyId,
+    pose: &RouteSample,
+    size: f64,
+    readback: &super::photometry::ResolveReadback,
+    reference_pixels: usize,
+) -> Result<Json, Failure> {
+    s.renderer
+        .debug_view_mut()
+        .select(DebugView::Off)
+        .map_err(failure)?;
+    // The silhouette frames ran the albedo view: each render starts a fresh history.
+    let transmission = |s: &mut Session, shown: BodyId| {
+        s.scene.isolate(Some(shown));
+        s.renderer.reset_temporal_history();
+        s.warm(pose, 32)?;
+        s.frame(pose.clone())?;
+        readback.read_displayed(s)
+    };
+    let with = transmission(s, body)?;
+    // The star has no voxel world: isolated, no body is drawn.
+    let root = s.scene.system().root();
+    let without = transmission(s, root)?;
+    s.scene.isolate(Some(body));
+    let (w, h) = (
+        super::photometry::GHOST_WINDOW.0 as usize,
+        super::photometry::GHOST_WINDOW.1 as usize,
+    );
+    let focal = 0.5 * f64::from(SIZE.1) / (pose.camera.fov_y * 0.5).tan();
+    let circumsphere = 0.5 * 3f64.sqrt() * size;
+    let half = (circumsphere / (1. - circumsphere / focal) + 2.)
+        .ceil()
+        .max(18.);
+    let (mid_x, mid_y) = (0.5 * (w as f64 - 1.), 0.5 * (h as f64 - 1.));
+    if half >= mid_y {
+        return Err(failure(
+            "displayed coverage: the body does not fit the window",
+        ));
+    }
+    let (mut raw, mut coverage, mut clouded, mut sky) = (0., 0., 0u32, f64::INFINITY);
+    for (k, ([t, _], [t0, _])) in with.iter().zip(&without).enumerate() {
+        let separation = ((k % w) as f64 - mid_x)
+            .abs()
+            .max(((k / w) as f64 - mid_y).abs());
+        if separation <= half {
+            let (t, t0) = (f64::from(*t), f64::from(*t0));
+            raw += 1. - t;
+            sky = sky.min(t0);
+            if t0 < CLEAR_SKY {
+                clouded += 1;
+            } else {
+                coverage += 1. - t / t0;
+            }
+        }
+    }
+    let coverage = (clouded == 0).then_some(coverage);
+    Ok(Json::object()
+        .with("displayed_area_px", coverage)
+        .with("displayed_area_raw_px", raw)
+        .with("clouded_pixels", clouded)
+        .with("sky_transmission_min", sky)
+        .with("aperture_half_px", half)
+        .with("unjittered_reference_pixels", reference_pixels)
+        .with(
+            "displayed_area_relative_error",
+            coverage.map(|a| (a / reference_pixels as f64 - 1.).abs()),
+        ))
+}
+
 fn capture(
     s: &mut Session,
     body: BodyId,
     pose: RouteSample,
-    meter: Option<&mut super::hdr::Photometer>,
+    readout: Readout<'_>,
 ) -> Result<Json, Failure> {
     let sys = s.scene.system();
     let f = sys.frames_at(pose.time);
     let b = f[body.index()];
     let sun = (f[sys.root().index()].position - b.position).normalize();
     let radius = sys.body(body).reference_radius();
+    let (size, cells, rim) = rim_band(s, body, &pose)?;
     s.scene.isolate(Some(body));
     s.renderer
         .debug_view_mut()
-        .select(if meter.is_some() {
-            DebugView::Off
-        } else {
-            DebugView::Albedo
+        .select(match readout {
+            Readout::Phases(_) => DebugView::Off,
+            Readout::Positions => DebugView::Albedo,
         })
         .map_err(failure)?;
     s.settle(&pose)?;
@@ -165,97 +278,151 @@ fn capture(
                 centroid.map(|(v, _)| (v[0] - control.centre[0]).hypot(v[1] - control.centre[1])),
             );
     }
-    if let Some(meter) = meter {
-        let frame = s.frame(pose.clone())?;
-        let no_sun = meter.read(
-            s,
-            &pose,
-            &frame,
-            super::hdr::Receiver::NoDirectSun(body),
-            1.,
-        )?;
-        let l: Vec<_> = meter
-            .read(s, &pose, &frame, body.into(), 1.)?
-            .into_iter()
-            .zip(no_sun)
-            .map(|(p, dark)| (p[0] - dark[0]).max(0.0))
-            .collect();
-        let peak = l
-            .iter()
-            .zip(&mask)
-            .filter(|(_, m)| **m)
-            .map(|(v, _)| *v)
-            .fold(0.0, f64::max);
-        let sys = s.scene.system();
-        let albedo = meter.world.backend.albedo(
-            cp_core::ids::GridId::Body(body),
-            DVec3::splat(sys.photometry(body).albedo),
-        );
-        let local_sun = b.orientation.conjugate() * sun;
-        let mut sums = [0.; 6];
-        let mut counts = [0u32; 6];
-        for (i, k) in expected.faces {
-            if mask[i] {
-                sums[k] += l[i];
-                counts[k] += 1;
-            }
-        }
-        let reference = cp_core::face::Face::ALL.map(|face| {
-            local_sun.dot(face.normal().as_dvec3()).max(0.)
-                * albedo[face.index()].dot(DVec3::new(0.2126, 0.7152, 0.0722))
-        });
-        // A fixed direct-light reference must not turn a dark sliver into
-        // a full-phase source when the observer passes the terminator.
-        let lit_face =
-            reference.into_iter().fold(0., f64::max) * sys.irradiance(&f, b.position) * 4.
-                / (cp_universe::SOLAR_CONSTANT * std::f64::consts::PI);
-        let threshold = 0.05 * lit_face;
-        let lit = metrics::lit_fraction(&l, &mask, threshold);
-        let visible: Vec<_> = (0..6)
-            .filter(|&k| counts[k] > 0 && reference[k] > 0.)
-            .collect();
-        let anchor = visible
-            .iter()
-            .copied()
-            .max_by(|&a, &b| reference[a].total_cmp(&reference[b]));
-        let mut ratios = Vec::new();
-        if let Some(a) = anchor {
-            for k in visible.into_iter().filter(|&k| k != a) {
-                let expected_ratio = reference[k] / reference[a];
-                let measured = (sums[a] > 0.)
-                    .then(|| (sums[k] / f64::from(counts[k])) / (sums[a] / f64::from(counts[a])));
-                ratios.push(
+    // L32 (2): where the pose lies in the rim band, its report next to the gated values.
+    let mut band = Json::object()
+        .with("edge_px", size)
+        .with("root_cells", cells)
+        .with("rim_weight", rim);
+    match readout {
+        Readout::Positions => {}
+        Readout::Phases(meter) => {
+            let frame = s.frame(pose.clone())?;
+            let l = direct_light(meter, s, &pose, &frame, body, false)?;
+            let peak = l
+                .iter()
+                .zip(&mask)
+                .filter(|(_, m)| **m)
+                .map(|(v, _)| *v)
+                .fold(0.0, f64::max);
+            let sys = s.scene.system();
+            let albedo = meter.world.backend.albedo(
+                cp_core::ids::GridId::Body(body),
+                DVec3::from_array(sys.photometry(body).tint) * sys.photometry(body).albedo,
+            );
+            let local_sun = b.orientation.conjugate() * sun;
+            let reference = cp_core::face::Face::ALL.map(|face| {
+                local_sun.dot(face.normal().as_dvec3()).max(0.)
+                    * albedo[face.index()].dot(DVec3::new(0.2126, 0.7152, 0.0722))
+            });
+            // A fixed direct-light reference must not turn a dark sliver into
+            // a full-phase source when the observer passes the terminator.
+            let lit_face =
+                reference.into_iter().fold(0., f64::max) * sys.irradiance(&f, b.position) * 4.
+                    / (cp_universe::SOLAR_CONSTANT * std::f64::consts::PI);
+            let threshold = 0.05 * lit_face;
+            let (lit, ratios) = phase_metrics(&l, &mask, &expected.faces, reference, threshold);
+            result = result
+                .with("face_ratios", ratios)
+                .with("lit_fraction", lit)
+                .with("reference_lit_fraction", expected.lit)
+                .with("lit_fraction_error", lit.map(|v| (v - expected.lit).abs()))
+                .with("threshold_linear_radiance", threshold)
+                .with(
+                    "peak_relative_lit_fraction",
+                    metrics::lit_fraction(&l, &mask, 0.05 * peak),
+                );
+            if rim > 0. {
+                let l = direct_light(meter, s, &pose, &frame, body, true)?;
+                let (lit, ratios) = phase_metrics(&l, &mask, &expected.faces, reference, threshold);
+                let worst = ratios
+                    .iter()
+                    .filter_map(|r| r.get("relative_error").and_then(Json::as_f64))
+                    .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
+                band = band.with(
+                    "rim_weight_zero",
                     Json::object()
-                        .with("face", k)
-                        .with("reference_face", a)
-                        .with("pixels", counts[k])
-                        .with("expected", expected_ratio)
-                        .with("measured", measured)
-                        .with(
-                            "relative_error",
-                            measured.map(|v| (v / expected_ratio - 1.).abs()),
-                        ),
+                        .with("lit_fraction", lit)
+                        .with("lit_fraction_error", lit.map(|v| (v - expected.lit).abs()))
+                        .with("face_ratios", ratios)
+                        .with("face_ratio_error_max", worst),
                 );
             }
         }
-        result = result
-            .with("face_ratios", ratios)
-            .with("lit_fraction", lit)
-            .with("reference_lit_fraction", expected.lit)
-            .with("lit_fraction_error", lit.map(|v| (v - expected.lit).abs()))
-            .with("threshold_linear_radiance", threshold)
-            .with(
-                "peak_relative_lit_fraction",
-                metrics::lit_fraction(&l, &mask, 0.05 * peak),
-            );
     }
-    Ok(result)
+    Ok(result.with("rim_band", band))
+}
+
+/// The body's radiance from direct sunlight per photometer pixel: the frame's linear luminance
+/// less that of the same frame without the direct sun, optionally with the rim weight forced to 0.
+fn direct_light(
+    meter: &mut super::hdr::Photometer,
+    s: &mut Session,
+    pose: &RouteSample,
+    frame: &crate::universe::UniverseFrameReport,
+    body: BodyId,
+    without_rim: bool,
+) -> Result<Vec<f64>, Failure> {
+    let dark = super::hdr::Receiver::NoDirectSun(body);
+    let (lit, no_sun) = if without_rim {
+        let no_sun = meter.read_without_rim(s, pose, frame, dark, 1.)?;
+        (
+            meter.read_without_rim(s, pose, frame, body.into(), 1.)?,
+            no_sun,
+        )
+    } else {
+        let no_sun = meter.read(s, pose, frame, dark, 1.)?;
+        (meter.read(s, pose, frame, body.into(), 1.)?, no_sun)
+    };
+    Ok(lit
+        .into_iter()
+        .zip(no_sun)
+        .map(|(p, dark)| (p[0] - dark[0]).max(0.0))
+        .collect())
+}
+
+/// U13's lit fraction and its face luminance ratios against the brightest lit visible face, on
+/// the masked pixels of `l` (lit-face radiance) assigned to faces by the reference raster.
+fn phase_metrics(
+    l: &[f64],
+    mask: &[bool],
+    faces: &[(usize, usize)],
+    reference: [f64; 6],
+    threshold: f64,
+) -> (Option<f64>, Vec<Json>) {
+    let mut sums = [0.; 6];
+    let mut counts = [0u32; 6];
+    for &(i, k) in faces {
+        if mask[i] {
+            sums[k] += l[i];
+            counts[k] += 1;
+        }
+    }
+    let lit = metrics::lit_fraction(l, mask, threshold);
+    let visible: Vec<_> = (0..6)
+        .filter(|&k| counts[k] > 0 && reference[k] > 0.)
+        .collect();
+    let anchor = visible
+        .iter()
+        .copied()
+        .max_by(|&a, &b| reference[a].total_cmp(&reference[b]));
+    let mut ratios = Vec::new();
+    if let Some(a) = anchor {
+        for k in visible.into_iter().filter(|&k| k != a) {
+            let expected_ratio = reference[k] / reference[a];
+            let measured = (sums[a] > 0.)
+                .then(|| (sums[k] / f64::from(counts[k])) / (sums[a] / f64::from(counts[a])));
+            ratios.push(
+                Json::object()
+                    .with("face", k)
+                    .with("reference_face", a)
+                    .with("pixels", counts[k])
+                    .with("expected", expected_ratio)
+                    .with("measured", measured)
+                    .with(
+                        "relative_error",
+                        measured.map(|v| (v / expected_ratio - 1.).abs()),
+                    ),
+            );
+        }
+    }
+    (lit, ratios)
 }
 pub(super) fn positions(s: &mut Session) -> Result<Json, Failure> {
     let route = s.scene.route(RouteName::Kiesel)?;
     let mut rows = Vec::new();
     let mut points = Vec::new();
     let mut meter = super::hdr::Photometer::new(s, 8, 8)?;
+    let mut posed = Vec::new();
     for i in 0..8 {
         let (site, target, pos) = if i < 6 {
             (route.home, route.moon, route.ground)
@@ -270,7 +437,8 @@ pub(super) fn positions(s: &mut Session) -> Result<Json, Failure> {
             60.0,
             time,
         );
-        rows.push(capture(s, target, pose, None)?);
+        posed.push((target, pose.clone()));
+        rows.push(capture(s, target, pose, Readout::Positions)?);
         let sys = s.scene.system();
         let eye = f[site.index()].point_to_parent(pos);
         let up = f[site.index()].direction_to_parent(sys.gravity(site).up(pos));
@@ -327,6 +495,32 @@ pub(super) fn positions(s: &mut Session) -> Result<Json, Failure> {
             );
         }
     }
+    // L32 (2): the displayed coverage of the poses in the rim band. Its renders change the
+    // streamed state that a later silhouette would see, so it runs after every gated pose.
+    let alpha = super::photometry::ResolveReadback::new(s)?;
+    for (row, (target, pose)) in rows.iter_mut().zip(&posed) {
+        let (size, _, rim) = rim_band(s, *target, pose)?;
+        if rim <= 0. {
+            continue;
+        }
+        let sys = s.scene.system();
+        let f = sys.frames_at(pose.time);
+        let b = f[target.index()];
+        let sun = (f[sys.root().index()].position - b.position).normalize();
+        let radius = sys.body(*target).reference_radius();
+        let area = reference(pose.camera, b.position, b.orientation, radius, sun, [0.; 2])
+            .ok_or_else(|| failure("empty reference silhouette"))?
+            .area;
+        s.scene.isolate(Some(*target));
+        s.settle(pose)?;
+        let shown = displayed_coverage(s, *target, pose, size, &alpha, area)?;
+        let Json::Object(entries) = row else {
+            unreachable!("pose rows are objects")
+        };
+        if let Some((_, band)) = entries.iter_mut().find(|(k, _)| k == "rim_band") {
+            *band = std::mem::replace(band, Json::Null).with("displayed", shown);
+        }
+    }
     Ok(Json::object().with("poses", rows).with("points", points))
 }
 pub(super) fn phases(s: &mut Session) -> Result<Json, Failure> {
@@ -349,7 +543,7 @@ pub(super) fn phases(s: &mut Session) -> Result<Json, Failure> {
                 .then_some((t, components[1]))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
-        .ok_or_else(|| failure("no uneclipsed Kiesel phase epoch"))?
+        .ok_or_else(|| failure("no uneclipsed Pebble phase epoch"))?
         .0;
     let time = SimTime::at(tick);
     let f = sys.frames_at(time);
@@ -364,7 +558,7 @@ pub(super) fn phases(s: &mut Session) -> Result<Json, Failure> {
                 s,
                 route.moon,
                 aimed(centre + 120000.0 * dir, centre, 60.0, time),
-                Some(&mut meter),
+                Readout::Phases(&mut meter),
             )?
             .with("phase_deg", phase.to_degrees()),
         );
@@ -391,7 +585,7 @@ pub(super) fn phases(s: &mut Session) -> Result<Json, Failure> {
         1.0,
         time,
     );
-    let thalassa = capture(s, route.planet, pose, Some(&mut meter))?;
+    let thalassa = capture(s, route.planet, pose, Readout::Phases(&mut meter))?;
     Ok(Json::object()
         .with("fixed_exposure", 1.)
         .with("kiesel", rows)

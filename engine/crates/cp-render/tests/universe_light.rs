@@ -82,8 +82,22 @@ fn uniform_mirrors() {
         haze,
         shadow,
         occluders,
+        far,
+        rim,
         reserved
     );
+    assert_eq!(offset_of!(LightRecord, far), 176);
+    assert_eq!(offset_of!(LightRecord, rim), 192);
+    assert_eq!(offset_of!(LightRecord, reserved), 208);
+    // The lanes of `rim` (L32 (2), (6), §6.6): x at byte 192 the rim weight, y at byte 196 one
+    // while the body's terrain is drawn (a farther disc then keeps a nearer rim's relief; read
+    // by `voxel/far_body.rs`), z and w reserved and zero.
+    let mut record: LightRecord = bytemuck::Zeroable::zeroed();
+    record.rim = [0.25, 1., 0., 0.];
+    let bytes = bytemuck::bytes_of(&record);
+    let lane = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    assert_eq!((lane(192), lane(196)), (0.25, 1.));
+    assert!(bytes[200..256].iter().all(|b| *b == 0));
     layout!(OccluderRecord, 64, centre, rotation, half_extents, glow);
     layout!(
         UniverseData,
@@ -97,6 +111,8 @@ fn uniform_mirrors() {
         reserved_header,
         lights,
         occluders,
+        far_faces,
+        face_albedo,
         reserved_tail
     );
     assert_eq!(offset_of!(UniverseData, star_rotation), 144);
@@ -116,7 +132,9 @@ fn uniform_mirrors() {
     for (field, offset, stride) in [
         ("lights", 256, 256),
         ("occluders", 4352, 64),
-        ("reserved_tail", 4864, 16),
+        ("far_faces", 4864, 96),
+        ("face_albedo", 6400, 96),
+        ("reserved_tail", 7936, 16),
     ] {
         let m = members
             .iter()
@@ -349,9 +367,43 @@ struct Probe {p:vec4f,n:vec4f}
             universe_set_near_face(p,universe_near_face());
             return vec4f(universe_extra(p,n,rho),0);
         }
+        case 8u: {return universe_far_pixel_e5(1u,p,n,rho,vec3f(0),vec3f(1));}
+        case 9u, 10u: {
+            universe_set_foreground(vec3f(0.08,0.1,0.12),vec4f(0.5,0.6,0.7,0.25));
+            let slot = select(1u,0u,u32(item.p.w)==10u);
+            return universe_far_pixel_e5(slot,p,n,rho,vec3f(0.1),vec3f(0.8,0.65,0.5));
+        }
         default: {return vec4f(universe_eclipse(0u,p),0);}
     }
 }";
+
+/// U9 and the U14 lunar mean must exercise the E5 receiver independently of
+/// the frozen E4 samples, once in vacuum and once with a foreground layer.
+#[test]
+fn high_synthetic_slots_and_foreground_use_the_e5_receiver() {
+    use wgpu::naga::{
+        Expression,
+        front::wgsl,
+        valid::{Capabilities, ValidationFlags, Validator},
+    };
+    let module = wgsl::parse_str(&source(PROBE)).expect("parse the body light probe shader");
+    Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .expect("validate the body light probe shader");
+    let probe = &module
+        .entry_points
+        .iter()
+        .find(|p| p.name == "probe")
+        .expect("locate the probe entry point")
+        .function;
+    let calls = |name: &str| {
+        probe.expressions.iter().filter(|(_, expression)| {
+        matches!(expression, Expression::CallResult(f) if module.functions[*f].name.as_deref() == Some(name))
+    }).count()
+    };
+    assert_eq!(calls("universe_far_pixel"), 2);
+    assert_eq!(calls("universe_far_pixel_e5"), 2);
+}
 
 struct ProbePass {
     data: wgpu::Buffer,
@@ -424,6 +476,608 @@ fn approx(actual: f32, want: f64, tolerance: f64) {
 
 #[test]
 fn u9_body_light() {
+    check_body_light(false);
+}
+
+#[test]
+fn high_slot_light_under_the_gpu_lock() {
+    check_body_light(true);
+}
+
+#[test]
+fn high_upright_sides_seen_from_space_are_slopes_and_take_no_grazing_sun() {
+    let Some(gpu) = gpu() else { return };
+    let pass = ProbePass::new(&gpu, 100, 1);
+    let mut u = table();
+    let place = DVec3::Y * 20480.;
+    // The ground, and the sides of a step towards the sun and away from it.
+    let samples = [DVec3::Y, DVec3::X, -DVec3::X].map(|n| sample(place, n, 8));
+    let mut light = |degrees: f64, live: f32| {
+        let (s, c) = det::sin_cos(degrees.to_radians());
+        u.lights[1].sun_angle = [c as f32, s as f32, 0., 0.009];
+        u.lights[1].rim[2] = live;
+        let result = pass.run(&gpu, &u, &samples);
+        [result[0][1], result[1][1], result[2][1]]
+    };
+    // Frames with a fixed exposure keep the faces of the steps.
+    let [ground, _, away] = light(60., 0.);
+    assert!(ground > 0.3 && away == 0.);
+    // The live eye sees slopes: darker than the ground, but no black line.
+    let [shown, towards, away] = light(60., 1e-6);
+    assert_eq!(shown, ground);
+    assert!(away > 0.4 * ground && away < 0.9 * ground, "{away}");
+    assert!(towards > away);
+    // With the sun in the plane of the face its crests shade each other.
+    let cliff = light(0.2, 0.)[1];
+    let slope = light(0.2, 1e-6)[1];
+    assert!(cliff > 0.1 && slope < 0.01 * cliff, "{slope} of {cliff}");
+}
+
+#[test]
+fn high_water_lowering_belongs_to_the_camera_body_under_the_gpu_lock() {
+    let Some(gpu) = gpu() else { return };
+    let shader = ShaderLibrary::builtin()
+        .preprocess("voxel/gbuffer.wgsl")
+        .unwrap();
+    let probe = r"
+@fragment fn sea_test(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    if pixel.x < 1. {
+        // The measured seam. The low bits are the light slot, not a frame ID.
+        return vec4f(water_drop(11.,16i,0u), water_drop(11.,32i,0u),
+                     water_drop(11.,16i,1u), water_drop(15.5,16i,0u));
+    }
+    if pixel.x < 2. {
+        // Thalassa frame with remote Home at level 10. Its bottom vertex
+        // is not a water surface relative to the camera's sea radius.
+        return vec4f(water_drop(797.,1024i,16u), water_drop(4.,16i,17u),
+                     water_drop(8.,16i,0u), water_drop(4.,8i,0u));
+    }
+    return vec4f(water_drop(16.,16i,0u), water_drop(-1.,16i,0u),
+                 water_drop(6.,8i,0u), water_drop(0.,16i,0u));
+}";
+    let format = wgpu::TextureFormat::Rgba32Float;
+    let text = format!("{}\n{VERTEX}\n{probe}", shader.text());
+    let p = pipeline(&gpu, &text, "vertex", "sea_test", format);
+    let target = Surface::new(&gpu, 3, 1, format);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(target.attachment())],
+            ..Default::default()
+        });
+        pass.set_pipeline(&p);
+        pass.draw(0..3, 0..1);
+    }
+    gpu.queue.submit([enc.finish()]);
+    let result = target.read(&gpu);
+    let channels: &[f32] = bytemuck::cast_slice(&result);
+    assert_eq!(
+        channels,
+        [11., 11., 11., 15.5, 0., 0., 8., 4., 0., 0., 0., 0.]
+    );
+}
+
+/// The texels of the aerial pass around one receiver: the distance in km and the alpha of the
+/// transmission target (aerial.wgsl) of each of the four, then the receiver's own distance.
+type AirCase = ([[f32; 2]; 4], f32);
+
+/// `sample_air` in the middle of four half-resolution texels per case: the cloud shadow
+/// (negative: the pixel looks it up itself), the scattering and the transmission. Every texel
+/// scatters 0.5 and transmits 0.75.
+fn sampled_air(gpu: &GpuContext, cases: &[AirCase]) -> Vec<[f32; 4]> {
+    use cp_render::voxel::light_frame::LightFrame;
+    let shader = ShaderLibrary::builtin()
+        .preprocess("voxel/lighting_e5.wgsl")
+        .expect("preprocess the E5 lighting shader");
+    let count = cases.len() as u32;
+    let distances: Vec<_> = cases.iter().map(|c| format!("{:?}", c.1)).collect();
+    let probe = format!(
+        r"
+@fragment fn air_test(@builtin(position) pixel: vec4f) -> @location(0) vec4f {{
+    var distances = array<f32,{count}>({});
+    let i = u32(pixel.x);
+    receiver.sun_cloud = -1.;
+    let uv = vec2f((f32(i) + 0.5) / {count}., 0.5);
+    sample_air(uv, distances[i], vec3f(0.,0.,-1.), false);
+    return vec4f(receiver.sun_cloud, receiver.scatter.r, receiver.transmission.r, 1.);
+}}",
+        distances.join(",")
+    );
+    let format = wgpu::TextureFormat::Rgba32Float;
+    let text = format!("{}\n{VERTEX}\n{probe}", shader.text());
+    let p = pipeline(gpu, &text, "vertex", "air_test", format);
+    // Exact for the binary fractions used here.
+    let half = |x: f32| -> u16 {
+        if x == 0. {
+            return 0;
+        }
+        let bits = x.to_bits();
+        let exponent = ((bits >> 23) & 255) as i32 - 112;
+        assert!((1..31).contains(&exponent), "{x} is no plain half float");
+        ((bits >> 16 & 0x8000) | (exponent as u32) << 10 | (bits >> 13 & 1023)) as u16
+    };
+    let (w, h) = (2 * count, 2);
+    let texels = |value: &dyn Fn([f32; 2]) -> [f32; 4]| {
+        let mut data = Vec::new();
+        for y in 0..2 {
+            for case in cases {
+                for x in 0..2 {
+                    data.extend(value(case.0[2 * y + x]).map(half));
+                }
+            }
+        }
+        let texture = gpu.device.create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("aerial probe"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&data),
+        );
+        texture.create_view(&Default::default())
+    };
+    let scatter = texels(&|[km, _]| [0.5, 0.5, 0.5, km]);
+    let loss = texels(&|[_, a]| [0.75, 0.75, 0.75, a]);
+    let sky = texels(&|_| [0., 0., 0., 1.]);
+    let light = LightFrame {
+        sizes: [2 * w, 2 * h, 2 * w, 2 * h],
+        limb: [4, 2, 0, 0],
+        ..Default::default()
+    };
+    let mut data = table();
+    data.lights[0].centre_radius[2] = -20490.;
+    let uniform = |bytes: &[u8]| buffer(gpu, bytes, wgpu::BufferUsages::UNIFORM);
+    let (data, light) = (uniform(data.bytes()), uniform(bytemuck::bytes_of(&light)));
+    let sampler = gpu.device.create_sampler(&Default::default());
+    let set = |index, entries: &[wgpu::BindGroupEntry<'_>]| {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &p.get_bind_group_layout(index),
+            entries,
+        })
+    };
+    let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+    use wgpu::BindingResource::{Sampler, TextureView};
+    let body = set(0, &[entry(5, data.as_entire_binding())]);
+    let air = set(
+        3,
+        &[
+            entry(0, light.as_entire_binding()),
+            entry(2, TextureView(&sky)),
+            entry(3, TextureView(&scatter)),
+            entry(4, TextureView(&loss)),
+            entry(8, Sampler(&sampler)),
+        ],
+    );
+    let target = Surface::new(gpu, count, 1, format);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(target.attachment())],
+            ..Default::default()
+        });
+        pass.set_pipeline(&p);
+        pass.set_bind_group(0, &body, &[]);
+        pass.set_bind_group(3, &air, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    gpu.queue.submit([enc.finish()]);
+    bytemuck::cast_slice(&target.read(gpu)).to_vec()
+}
+
+#[test]
+fn high_cloud_shadow_never_crosses_a_depth_step() {
+    let Some(gpu) = gpu() else { return };
+    // Alpha 4.25: no cloud in front, and a quarter of the sun comes through.
+    let (near, far) = (0.015625, 0.3125);
+    let all = |km: f32| [[km, 4.25]; 4];
+    let [own, other, slope, mixed, edge] = sampled_air(
+        &gpu,
+        &[
+            (all(near), near),
+            // A leaf at 16 m in front of a slope at 313 m, and the slope behind the crown.
+            (all(far), near),
+            (all(near), far),
+            // One texel of its own is enough while all agree, and none if they do not.
+            ([[far, 4.25], [far, 4.25], [near, 4.25], [far, 4.25]], near),
+            ([[far, 4.75], [far, 4.75], [near, 4.25], [far, 4.75]], near),
+        ],
+    )[..] else {
+        panic!("five cases")
+    };
+    assert_eq!(own[0], 0.25);
+    assert_eq!(mixed[0], 0.25);
+    for probe in [other, slope, edge] {
+        assert!(probe[0] < 0., "{probe:?}");
+    }
+}
+
+#[test]
+fn high_thin_receivers_take_no_clouds_from_the_terrain_behind_them() {
+    let Some(gpu) = gpu() else { return };
+    // Alpha 0.25: the layer in front of the texel lets a quarter through.
+    let (near, far) = (0.015625, 12.);
+    let behind = [far, 0.25];
+    let [thin, mixed, terrain] = sampled_air(
+        &gpu,
+        &[
+            ([behind; 4], near),
+            ([behind, behind, [near, 4.25], behind], near),
+            ([behind; 4], far),
+        ],
+    )[..] else {
+        panic!("three cases")
+    };
+    // No texel of its own: the receiver's own sixteen metres of air, without any cloud.
+    assert!(thin[1] < 0.01 && thin[2] > 0.99, "{thin:?}");
+    assert_eq!(mixed[1..3], [0.5, 0.75]);
+    // Terrain behind the layer keeps it.
+    assert_eq!(terrain[1..3], [0.5, 0.1875]);
+}
+
+// Probe the very small strip of water in view 03. The moon is 45 degrees
+// high, the visible sea only a few degrees below the horizon. The brightest
+// reflector at the centre deliberately points in a different direction.
+const SEA_PROBE: &str = r#"
+#include "voxel/lighting_e5.wgsl"
+@fragment fn sea_probe(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let up = vec3f(0,1,0);
+    let shore = normalize(vec3f(1,0.06,0));
+    let sun = universe.lights[0].sun_angle.xyz;
+    let i = u32(pixel.x);
+    if i == 0u {
+        return vec4f(e5_sea_sky(vec3f(0.), up, sun, 0.06, 0.001, 0.,
+            vec3f(10.), 1., 1., albedo_texture, 0.), 1.);
+    }
+    if i <= 6u {
+        let ray = select(shore, shore.zyx, i == 2u);
+        let slope = select(0.06, -0.06, i == 3u);
+        let shadow = select(1., 0., i == 4u);
+        let cloud = select(0., 1., i == 5u);
+        let width = select(0.001, 0.1, i == 6u);
+        return vec4f(e5_sea_sky(vec3f(0.), up, ray, slope, width, e5_sea_night(-0.4),
+            vec3f(0.), 0., shadow, albedo_texture, cloud), 1.);
+    }
+    if i == 7u {
+        let water = vec3f(0.01, 0.03, 0.11);
+        return vec4f(e5_sea_colour(water, e5_sea_night(-0.4)), e5_sea_night(-0.07));
+    }
+    let p = vec2f(2., 3.);
+    let along = vec2f(1., 0.);
+    return vec4f(ripple_tilt(p, 0.01, 1., along), ripple_tilt(p, 4., 1., along));
+}"#;
+
+fn sea_probe() -> cp_render::shader::ValidatedShader {
+    let library = ShaderLibrary::builtin();
+    let source = cp_render::shader::preprocess("sea_probe.wgsl", |path| match path {
+        "sea_probe.wgsl" => Some(SEA_PROBE),
+        _ => library.file(path).map(|file| file.source),
+    })
+    .expect("preprocess the sea probe");
+    cp_render::shader::validate(source, &ShaderTarget::baseline()).expect("valid sea probe")
+}
+
+#[test]
+fn high_sea_probe_uses_the_same_path_as_voxel_lighting() {
+    let shader = sea_probe();
+    let module = &shader.module;
+    let calls = |f: &wgpu::naga::Function, name| {
+        f.expressions.iter().any(|(_, expr)| {
+            matches!(expr, wgpu::naga::Expression::CallResult(h)
+                if module.functions[*h].name.as_deref() == Some(name))
+        })
+    };
+    let (_, shade) = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_deref() == Some("shade_voxel"))
+        .unwrap();
+    let probe = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "sea_probe")
+        .unwrap();
+    for name in ["ripple_tilt", "e5_sea_night", "e5_sea_sky", "e5_sea_colour"] {
+        assert!(calls(shade, name) && calls(&probe.function, name), "{name}");
+    }
+}
+
+#[test]
+fn high_sea_path_tracks_the_sky_and_stays_below_its_source() {
+    let Some(gpu) = gpu() else { return };
+    let shader = sea_probe();
+    let format = wgpu::TextureFormat::Rgba32Float;
+    let text = format!("{}\n{VERTEX}", shader.source.text());
+    let pipeline = pipeline(&gpu, &text, "vertex", "sea_probe", format);
+    let target = Surface::new(&gpu, 9, 1, format);
+    let closed = Surface::new(&gpu, 1, 1, wgpu::TextureFormat::Rgba8Unorm);
+    let uniform = |bytes: &[u8]| buffer(&gpu, bytes, wgpu::BufferUsages::UNIFORM);
+    let frame: GpuFrame = bytemuck::Zeroable::zeroed();
+    let frame = uniform(bytemuck::bytes_of(&frame));
+    let mut u = table();
+    u.air.up_column = [0., 1., 0., 1.];
+    u.air.extinction_day = [0.075, 0.14, 0.30, 0.];
+    u.lights[0].shine_dir = [0., 0.6, 0.8, 0.];
+    u.lights[0].shine_rgb = [0.0004; 4];
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    u.reserved_header[1] = [diagonal, diagonal, 0., 0.].map(f32::to_bits);
+    u.reserved_header[2] = [0.0004; 4].map(f32::to_bits);
+    u.exposure_fill[0] = 2500.;
+    for angle in [0_f64, 1., 3., 10., 45., 90.] {
+        let (s, c) = det::sin_cos(angle.to_radians());
+        u.star = [c as f32, s as f32, 0., 0.0085];
+        u.lights[0].sun_angle = [c as f32, s as f32, 0., 0.015];
+        let data = uniform(u.bytes());
+        let bind = group(
+            &gpu,
+            &pipeline,
+            &[
+                (0, frame.as_entire_binding()),
+                (1, wgpu::BindingResource::TextureView(&closed.view)),
+                (5, data.as_entire_binding()),
+            ],
+        );
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        draw(&mut enc, &target, &pipeline, &bind);
+        gpu.queue.submit([enc.finish()]);
+        let raw = target.read(&gpu);
+        let px: &[[f32; 4]] = bytemuck::cast_slice(&raw);
+        // Even a beam at maximum dusk gain must respect the visible face
+        // after extinction. Compare to the centre of solar_near_view.
+        let mass = 1. / det::max(s + 0.50572 * det::powf(angle + 6.07995, -1.6364), 0.02);
+        let share = smooth(0.2, 6., 0.017_f64.to_degrees());
+        let air = 1. - det::exp(-12. * 0.14);
+        let red = det::exp(-0.075 * mass);
+        let source = 1.75
+            * det::powf(2., 2. * (1. - share))
+            * (1. + 7. * air)
+            * ((1. - share) * red.sqrt().sqrt() + share * red);
+        assert!(
+            px[0][0] > 0. && f64::from(px[0][0]) < source,
+            "{angle}° {px:?}"
+        );
+        assert!(px[1][0] > 0.1 && px[1][2] <= 0.8 && px[1][2] > px[1][0]);
+        for sample in &px[2..6] {
+            assert_eq!(sample[..3], [0.; 3]);
+        }
+        assert!(px[6][0] > 0. && px[6][0] < px[1][0]);
+        approx(px[7][2] - px[7][0], 0.07, 1e-6);
+        assert_eq!(px[7][3], 0.);
+        assert_ne!(px[8][..2], [0.; 2]);
+        assert_eq!(px[8][2..], [0.; 2]);
+    }
+}
+
+#[test]
+fn high_grass_response_follows_the_incident_direction() {
+    let Some(gpu) = gpu() else { return };
+    let shader = ShaderLibrary::builtin()
+        .preprocess("voxel/lighting_e5.wgsl")
+        .unwrap();
+    // The local horizon is independent of the primary star's direction.
+    // Exercise both a horizontal step and a riser, then rotate the body.
+    let probe = r"
+@fragment fn grass_test(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    let up = vec3f(0,0,1);
+    let side = vec3f(1,0,0);
+    if pixel.x < 1. {
+        return vec4f(e5_grass_cosine(up,up,up,0.),
+                     e5_grass_cosine(side,up,up,0.),
+                     e5_grass_cosine(-up,up,up,0.),
+                     e5_grass_cosine(up,up,side,0.));
+    }
+    if pixel.x > 6. {
+        // A free wall, a step beside level ground, a wall in a cave and a ceiling.
+        return vec4f(e5_sky_access(0.625,1.,0.), e5_sky_access(0.8,0.6,1.),
+                     e5_sky_access(0.1,0.9,0.), e5_sky_access(0.5,0.7,-1.));
+    }
+    if pixel.x > 5. {
+        return vec4f(e5_sky_return(0.,vec3f(1.),1.).r,
+                     e5_sky_return(0.5,vec3f(0.8),1.).r,
+                     e5_sky_return(1.,vec3f(1.),1.).r,
+                     e5_sky_return(0.5,vec3f(1.),-1.).r);
+    }
+    if pixel.x > 4. {
+        let point = vec3f(-12.,0.,0.5);
+        let aim = vec3f(-11.,0.,-1.7);
+        return select(vec4f(0.), vec4f(1.), vec4<bool>(
+            e5_floor_match(point,side,up,aim,aim,up),
+            e5_floor_match(point,-side,up,aim,aim,up),
+            e5_floor_match(point,side,up,aim,aim+vec3f(0,0.6,0),up),
+            e5_floor_match(2.*up,-up,up,-up,-up,up)));
+    }
+    if pixel.x > 3. {
+        return vec4f(e5_floor_factor(2.,false),e5_floor_factor(2.,true),
+                     e5_floor_factor(3.,true),e5_floor_factor(4.,false));
+    }
+    if pixel.x > 2. {
+        return vec4f(e5_leaf_transmission(0.,-1.,1.),
+                     e5_leaf_transmission(1.,-1.,0.),
+                     e5_leaf_transmission(0.5,1.,1.),
+                     e5_leaf_transmission(0.,0.,1.));
+    }
+    return vec4f(e5_grass_cosine(side,side,side,1.),
+                 e5_grass_cosine(up,side,side,0.),
+                 e5_grass_cosine(-side,side,side,0.),
+                 e5_grass_cosine(side,side,up,0.));
+}";
+    let format = wgpu::TextureFormat::Rgba32Float;
+    let text = format!("{}\n{VERTEX}\n{probe}", shader.text());
+    let p = pipeline(&gpu, &text, "vertex", "grass_test", format);
+    let target = Surface::new(&gpu, 7, 1, format);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(target.attachment())],
+            ..Default::default()
+        });
+        pass.set_pipeline(&p);
+        pass.draw(0..3, 0..1);
+    }
+    gpu.queue.submit([enc.finish()]);
+    let result = target.read(&gpu);
+    let channels: &[f32] = bytemuck::cast_slice(&result);
+    let expected = [
+        1.,
+        0.375,
+        0.,
+        0.5,
+        0.92,
+        0.375,
+        0.,
+        0.5,
+        1. / 3.,
+        1.,
+        0.5,
+        0.,
+        (std::f64::consts::PI / 3. - 3_f64.sqrt() / 4.) / std::f64::consts::PI,
+        0.75,
+        0.4375,
+        0.,
+        1.,
+        0.,
+        0.,
+        1.,
+        0.,
+        0.7,
+        1.,
+        0.5,
+        1.,
+        0.6,
+        0.2,
+        0.5,
+    ];
+    assert_eq!(channels.len(), expected.len());
+    for (&actual, want) in channels.iter().zip(expected) {
+        approx(actual, want, 1e-5);
+    }
+}
+
+#[test]
+fn high_ground_donor_filters_depth_before_visibility() {
+    let Some(gpu) = gpu() else { return };
+    // A one-texel caster is enough. At the corner of its projection
+    // three of four taps see sky and the remaining tap sees a blocker.
+    let shader = include_str!("../src/shader/wgsl/voxel/lighting_e5.wgsl");
+    let begin = shader.find("fn e5_donor_shadow(").unwrap();
+    let end = shader.find("fn e5_receiver_layer(").unwrap();
+    let probe = r"
+@group(0) @binding(0) var cascade_depth: texture_depth_2d_array;
+@group(0) @binding(1) var cascade_foliage: texture_2d_array<f32>;
+@group(0) @binding(2) var texel_sampler: sampler;
+fn pcf_tap(p: vec2f, gradient: vec2f, through: f32) -> f32 {
+    // At the single texel's centre the shadow plane is z = 0.25
+    // plus half of each gradient component. The caster is at 0.5.
+    return e5_shadow_tap(cascade_depth, cascade_foliage, texel_sampler, 0u,
+                         vec2f(0.), 0.25, gradient, p, through);
+}
+fn patch_test(offset: vec2f) -> f32 {
+    let a = vec4f(0.,1.,2.,3.) / 16.;
+    let base = vec2i(12,21);
+    let p = vec2f(base) + vec2f(0.5) + offset;
+    return e5_shadow_patch_tap(a,a+0.25,a+0.5,a+0.75,base,p);
+}
+@fragment fn donor_test(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+    if pixel.x > 3. {
+        return vec4f(patch_test(vec2f(0.)), patch_test(vec2f(0.75,1.5)),
+                     patch_test(vec2f(1.5,2.25)), patch_test(vec2f(2.5)));
+    }
+    if pixel.x > 2. {
+        return vec4f(pcf_tap(vec2f(0.5), vec2f(0.), 0.2),
+                     pcf_tap(vec2f(0.5), vec2f(0.25), 0.),
+                     pcf_tap(vec2f(0.5), vec2f(-0.25), 0.),
+                     pcf_tap(vec2f(0.25,0.5), vec2f(0.,0.75), 0.));
+    }
+    if pixel.x > 1. {
+        return vec4f(pcf_tap(vec2f(0.), vec2f(0.), 0.),
+                     pcf_tap(vec2f(0.25,0.5), vec2f(0.), 0.2),
+                     pcf_tap(vec2f(0.75,0.25), vec2f(0.), 0.),
+                     pcf_tap(vec2f(1.5,0.5), vec2f(0.), 0.));
+    }
+    let c = ShadowCascade(mat4x4f(vec4f(1,0,0,0),vec4f(0,1,0,0),
+        vec4f(0,0,1,0),vec4f(0,0,0,1)),vec4f(0,1,0.01,1));
+    let normal = vec3f(0,0,1);
+    let edge = vec3f(-1,1,0.25);
+    return vec4f(e5_donor_shadow(c,0u,edge,normal,0.),
+                 e5_donor_shadow(c,0u,edge,normal,0.2),
+                 e5_donor_shadow(c,0u,vec3f(0,0,0.25),normal,0.),
+                 e5_donor_shadow(c,0u,vec3f(0,0,0.75),normal,0.));
+}";
+    let source = [
+        VERTEX,
+        include_str!("../src/shader/wgsl/voxel/shadow_sample.wgsl"),
+        &shader[begin..end],
+        probe,
+    ]
+    .join("\n");
+    let format = wgpu::TextureFormat::Rgba32Float;
+    let p = pipeline(&gpu, &source, "vertex", "donor_test", format);
+    let target = Surface::new(&gpu, 4, 1, format);
+    let depth = Surface::new(&gpu, 1, 1, wgpu::TextureFormat::Depth32Float);
+    let leaves = Surface::new(&gpu, 1, 1, wgpu::TextureFormat::R8Unorm);
+    let array_view = |s: &Surface| {
+        s.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    };
+    let group = group(
+        &gpu,
+        &p,
+        &[
+            (0, wgpu::BindingResource::TextureView(&array_view(&depth))),
+            (1, wgpu::BindingResource::TextureView(&array_view(&leaves))),
+            (
+                2,
+                wgpu::BindingResource::Sampler(&gpu.device.create_sampler(&Default::default())),
+            ),
+        ],
+    );
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    let mut leaf = leaves.attachment();
+    leaf.ops.load = wgpu::LoadOp::Clear(wgpu::Color::WHITE);
+    drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(leaf)],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: &depth.view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.5),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    }));
+    draw(&mut enc, &target, &p, &group);
+    gpu.queue.submit([enc.finish()]);
+    let result = target.read(&gpu);
+    let channels: &[f32] = bytemuck::cast_slice(&result);
+    assert_eq!(channels.len(), 16);
+    let (channels, patch) = channels.split_at(12);
+    // Bilinear interpolation reproduces the affine field (x + 4y) / 16 exactly.
+    assert_eq!(patch, [0., 0.421875, 0.65625, 0.78125]);
+    let (channels, pcf) = channels.split_at(4);
+    for (&actual, want) in pcf.iter().zip([0.75, 0.4, 0.4375, 1., 0.2, 1., 0., 1.]) {
+        approx(actual, want, 1e-5);
+    }
+    assert_eq!(channels.len(), 4);
+    for (&actual, want) in channels.iter().zip([0.75, 0.8, 0., 1.]) {
+        approx(actual, want, 1e-5);
+    }
+}
+
+fn check_body_light(high: bool) {
     let Some(gpu) = gpu() else { return };
     let pass = ProbePass::new(&gpu, 100, 1);
     let mut u = table();
@@ -497,7 +1151,7 @@ fn u9_body_light() {
     u.lights[1].centre_radius = [0., 0., -100000., r as f32];
     let p = DVec3::new(r, 0., -100000.);
     let n = DVec3::new(0.8, 0.6, 0.);
-    let face = sample(p, n, 1);
+    let face = sample(p, n, if high { 8 } else { 1 });
     u.lights[1].sun_angle = [1., 0., 0., 0.01];
     u.lights[1].solar_rgb = [2., 4., 8., 0.];
     let check = |v: [f32; 4], energy: [f64; 3], cos: f64| {
@@ -533,6 +1187,50 @@ fn u9_body_light() {
     u.lights[1].haze = [0.18, 0.21, 0.3, 0.4];
     u.air.up_column = p.normalize().as_vec3().extend(0.5).to_array();
     u.air.extinction_day = [0.2, 0.3, 0.4, 1.];
+    if high {
+        // At this face the sun is overhead. Use a horizontal normal so
+        // emission reaches us through the haze without a diffuse term.
+        // The chromaticity comes from the packed palette, independent of
+        // the legacy haze RGB. The camera transmission is the Aerial T
+        // input of the E5 receiver.
+        let tint = [51_u8, 102, 153];
+        u.lights[1].solar_rgb = [4., 4., 4., 0.];
+        u.lights[1].reserved = tint.map(|byte| [u32::from_le_bytes([byte; 4]); 4]);
+        let fog = pass.run(&gpu, &u, &[sample(p, DVec3::Y, 9)])[0];
+        for ch in 0..3 {
+            let tb = det::exp(-f64::from(u.lights[1].extinction_top[ch]) * 0.4 / 0.05);
+            let surface = 0.1 * tb + f64::from(tint[ch]) / 255. * (1. - tb);
+            let air = surface * [0.8, 0.65, 0.5][ch] + [0.08, 0.1, 0.12][ch];
+            approx(fog[ch], air * 0.75 + [0.5, 0.6, 0.7][ch] * 0.25, 1e-4);
+        }
+        assert_eq!(fog[3], 0.);
+        // U15. Immediately before N is released, its orbital component
+        // already includes the body's own haze. It must not pass through
+        // a second copy of the medium or the camera's foreground.
+        u.header[3] = 0;
+        u.lights[0] = u.lights[1];
+        u.exposure_fill[2] = 25. * r as f32;
+        let own = pass.run(&gpu, &u, &[sample(p, DVec3::Y, 10)])[0];
+        for ch in 0..3 {
+            let tb = det::exp(-f64::from(u.lights[0].extinction_top[ch]) * 0.4 / 0.05);
+            let expect = 0.1 * tb + f64::from(tint[ch]) / 255. * (1. - tb);
+            approx(own[ch], expect, 1e-4);
+        }
+        assert_eq!(own[3], 0.);
+        // The unresolved terrain still has a visible line of sight through
+        // its true atmosphere at low altitude. Interpolate the two complete
+        // solutions once. The artificial foreground cloud must never leak in.
+        for (height, w) in [(0., 0.), (8., 0.), (14., 0.5), (20., 1.)] {
+            u.exposure_fill[2] = height * r as f32;
+            let result = pass.run(&gpu, &u, &[sample(p, DVec3::Y, 10)])[0];
+            for ch in 0..3 {
+                let shell = 0.1 * [0.8, 0.65, 0.5][ch] + [0.08, 0.1, 0.12][ch];
+                approx(result[ch], shell * (1. - w) + f64::from(own[ch]) * w, 1e-4);
+            }
+            assert_eq!(result[3], 0.);
+        }
+        return;
+    }
     let fog = pass.run(&gpu, &u, &[sample(p, n, 4)])[0];
     for ch in 0..3 {
         let tb = det::exp(-f64::from(u.lights[1].extinction_top[ch]) * 0.4 / 0.05);

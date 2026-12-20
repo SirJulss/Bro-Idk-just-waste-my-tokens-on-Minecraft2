@@ -13,8 +13,11 @@ macro_rules! file {
 const SKY: &[ShaderFile] = &[
     file!("common.wgsl"),
     file!("solar.wgsl"),
+    file!("solar_e5.wgsl"),
     file!("splat.wgsl"),
     file!("background.wgsl"),
+    file!("bins.wgsl"),
+    file!("map.wgsl"),
 ];
 
 pub(super) static LIBRARY: LazyLock<ShaderLibrary> =

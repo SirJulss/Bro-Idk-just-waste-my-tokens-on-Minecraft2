@@ -46,6 +46,7 @@ pub mod probe;
 pub mod record;
 pub mod run;
 pub mod scene;
+pub mod settings;
 pub mod sheet;
 pub mod shot;
 pub mod stage;
@@ -103,6 +104,7 @@ impl std::error::Error for Failure {}
 pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
     match command {
         Command::Universe(args) => universe::run_command(args, out),
+        Command::UniverseE5(args) => universe::run_e5(args, out),
         Command::Help(topic) => write_out(out, &cli::usage(*topic)),
         Command::Caps(args) => {
             let report = caps::run(args)?;
@@ -134,6 +136,10 @@ pub fn run(command: &Command, out: &mut dyn Write) -> Result<(), Failure> {
         }
         Command::Probe(args) => {
             let info = probe::run(args)?;
+            write_out(out, &format!("{info}\n"))
+        }
+        Command::ProbeE5(args, settings) => {
+            let info = probe::run_e5(args, settings)?;
             write_out(out, &format!("{info}\n"))
         }
         Command::Record(args) => {

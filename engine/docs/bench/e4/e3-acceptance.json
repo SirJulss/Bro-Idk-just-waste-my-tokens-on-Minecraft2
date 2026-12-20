@@ -9,8 +9,8 @@
     1080
   ],
   "summary": {
-    "pass": 10,
-    "fail": 5,
+    "pass": 12,
+    "fail": 3,
     "reported": 0,
     "not_run": 5
   },
@@ -270,7 +270,7 @@
         },
         {
           "what": "check-edge: background.enclosed_pixels",
-          "value": 381,
+          "value": 382,
           "limit": "= 0",
           "pass": false
         },
@@ -294,7 +294,7 @@
         },
         {
           "what": "check-edge: background.sight.clear",
-          "value": 381,
+          "value": 382,
           "limit": "reported",
           "pass": null
         },
@@ -306,7 +306,7 @@
         },
         {
           "what": "check-edge: background.sight.clear_no_lid",
-          "value": 369,
+          "value": 370,
           "limit": "reported",
           "pass": null
         },
@@ -327,7 +327,7 @@
       "checks": [
         {
           "what": "flight: stream.resident.max",
-          "value": 4007,
+          "value": 4002,
           "limit": "<= 5500",
           "pass": true
         },
@@ -339,7 +339,7 @@
         },
         {
           "what": "flight: stream.budget_limited_share",
-          "value": 0.001291463,
+          "value": 0.001223491,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -357,7 +357,7 @@
         },
         {
           "what": "lowpass: stream.resident.max",
-          "value": 4080,
+          "value": 4099,
           "limit": "<= 5500",
           "pass": true
         },
@@ -369,7 +369,7 @@
         },
         {
           "what": "lowpass: stream.budget_limited_share",
-          "value": 0.001428231,
+          "value": 0.001190193,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -429,7 +429,7 @@
         },
         {
           "what": "edge: stream.budget_limited_share",
-          "value": 0.005739678,
+          "value": 0.005554527,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -462,13 +462,13 @@
         },
         {
           "what": "throughput: saturated.mean",
-          "value": 3247,
+          "value": 3729,
           "limit": ">= 1500",
           "pass": true
         },
         {
           "what": "throughput: saturated.min",
-          "value": 3247,
+          "value": 3729,
           "limit": ">= 1200",
           "pass": true
         }
@@ -501,7 +501,7 @@
         },
         {
           "what": "lowpass: stream.lag.refine_ms_lagging_p99",
-          "value": 166,
+          "value": 167,
           "limit": "<= 250",
           "pass": true
         },
@@ -513,13 +513,13 @@
         },
         {
           "what": "lowpass: stream.lag.refinements",
-          "value": 8174,
+          "value": 8169,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "lowpass: stream.lag.refinements_lagging",
-          "value": 73,
+          "value": 72,
           "limit": "reported",
           "pass": null
         },
@@ -531,7 +531,7 @@
         },
         {
           "what": "lowpass: fast fades / transitions of the measured frames",
-          "value": 0.007744315,
+          "value": 0.007686631,
           "limit": "<= 0.02",
           "pass": true
         },
@@ -549,7 +549,7 @@
         },
         {
           "what": "lowpass: frames.late_ms_max",
-          "value": 0.083201,
+          "value": 0.010464,
           "limit": "<= 16.666666666666668",
           "pass": true
         }
@@ -558,13 +558,13 @@
     {
       "id": "A5",
       "name": "frame time while streaming",
-      "status": "FAIL",
+      "status": "pass",
       "note": "valid only on an idle machine (contract §10 rule 8); a frame whose GPU timestamps did not arrive counts with the CPU's upper bound of its GPU time (bounded_frames), one with neither is unknown and fails",
       "missing": [],
       "checks": [
         {
           "what": "descent: frames.frame_ms.p99",
-          "value": 6.586528,
+          "value": 6.640064,
           "limit": "< 16.6",
           "pass": true
         },
@@ -582,19 +582,19 @@
         },
         {
           "what": "descent: frames.late_share",
-          "value": 0.008708273,
+          "value": 0,
           "limit": "<= 0.01",
           "pass": true
         },
         {
           "what": "descent: frames.late_ms_max",
-          "value": 25.594683,
+          "value": 0.017726,
           "limit": "<= 16.666666666666668",
-          "pass": false
+          "pass": true
         },
         {
           "what": "flight: frames.frame_ms.p99",
-          "value": 6.805952,
+          "value": 6.713664,
           "limit": "< 16.6",
           "pass": true
         },
@@ -618,7 +618,7 @@
         },
         {
           "what": "flight: frames.late_ms_max",
-          "value": 0.21252,
+          "value": 0.023216,
           "limit": "<= 16.666666666666668",
           "pass": true
         }
@@ -633,19 +633,19 @@
       "checks": [
         {
           "what": "flight: cpu.selection_us.p99",
-          "value": 454,
+          "value": 347.3,
           "limit": "<= 500",
           "pass": true
         },
         {
           "what": "flight: cpu.items_and_uploads_us.p99",
-          "value": 724.6,
+          "value": 580.4,
           "limit": "<= 800",
           "pass": true
         },
         {
           "what": "flight: frames.cpu_frame_ms.p99",
-          "value": 1.9454,
+          "value": 1.3774,
           "limit": "<= 4",
           "pass": true
         }
@@ -654,7 +654,7 @@
     {
       "id": "A7",
       "name": "visibility GPU",
-      "status": "FAIL",
+      "status": "pass",
       "note": "on flight with Hi-Z off and on; P99 over every measured frame, frames without GPU timestamps counted as the slowest (missing when they reach the 99th percentile); the G-buffer P99 is reported against contract §7's 1.9 ms; above it is a recorded deviation, not a fail",
       "missing": [],
       "checks": [
@@ -666,13 +666,13 @@
         },
         {
           "what": "flight: gpu_ms.visibility.p99_all",
-          "value": 0.098304,
+          "value": 0.157696,
           "limit": "<= 0.25",
           "pass": true
         },
         {
           "what": "flight: gpu_ms.gbuffer_both.p99_all",
-          "value": 1.270784,
+          "value": 1.324,
           "limit": "reported",
           "pass": null
         },
@@ -684,13 +684,13 @@
         },
         {
           "what": "flight-hiz: gpu_ms.visibility.p99_all",
-          "value": 0.278496,
+          "value": 0.184608,
           "limit": "<= 0.25",
-          "pass": false
+          "pass": true
         },
         {
           "what": "flight-hiz: gpu_ms.gbuffer_both.p99_all",
-          "value": 1.317888,
+          "value": 1.338336,
           "limit": "reported",
           "pass": null
         }
@@ -729,25 +729,25 @@
         },
         {
           "what": "flight: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.118272,
+          "value": 0.0016,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "lowpass: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.215168,
+          "value": 0.111872,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "descent: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.018272,
+          "value": -0.031808,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "edge: GPU P95 with Hi-Z minus without (ms; the default is on iff <= 0 on every route)",
-          "value": 0.119776,
+          "value": 0.110624,
           "limit": "reported",
           "pass": null
         }
@@ -762,13 +762,13 @@
       "checks": [
         {
           "what": "fade: summary.families_measured",
-          "value": 400,
+          "value": 398,
           "limit": ">= 200",
           "pass": true
         },
         {
           "what": "fade: summary.share_within_limit",
-          "value": 0.725,
+          "value": 0.738693467,
           "limit": ">= 0.99",
           "pass": false
         },
@@ -792,43 +792,43 @@
         },
         {
           "what": "fade: summary.below_resolution",
-          "value": 443,
+          "value": 441,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.released_unseen",
-          "value": 565,
+          "value": 556,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.above_limit.families",
-          "value": 110,
+          "value": 104,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.above_limit.largest_in_ramp_end_frame",
-          "value": 85,
+          "value": 80,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.fast_fades",
-          "value": 19,
+          "value": 14,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.projection_max_step.share_within_limit",
-          "value": 0.795,
+          "value": 0.801507538,
           "limit": "reported",
           "pass": null
         },
         {
           "what": "fade: summary.stray_pixels",
-          "value": 33374,
+          "value": 33653,
           "limit": "reported",
           "pass": null
         }
@@ -986,7 +986,7 @@
       "checks": [
         {
           "what": "flight-warm: disk hits among level >= 3 lookups",
-          "value": 0.996120054,
+          "value": 0.997394409,
           "limit": ">= 0.9",
           "pass": true
         },
@@ -1010,7 +1010,7 @@
         },
         {
           "what": "cache-entries: byte_equal_void_records",
-          "value": 66,
+          "value": 62,
           "limit": "reported",
           "pass": null
         }
@@ -1094,7 +1094,7 @@
         },
         {
           "what": "flight: pool.use_max_share",
-          "value": 0.091888428,
+          "value": 0.091766357,
           "limit": "<= 0.6",
           "pass": true
         }
@@ -1140,5 +1140,5 @@
     "flight-warm": "\\\\?\\docs\\bench\\e4\\e3\\e3-flight-warm.json",
     "cache-entries": "\\\\?\\docs\\bench\\e4\\e3\\e3-cache-entries.json"
   },
-  "wall_seconds": 4640.5342599
+  "wall_seconds": 4339.6244851
 }
