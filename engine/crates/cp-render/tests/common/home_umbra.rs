@@ -28,6 +28,15 @@ fn configure(kind: usize, eye: DVec3) -> UniverseData {
 
 #[test]
 fn u14_first_home_eclipses() {
+    first_home_eclipses(1);
+}
+
+#[test]
+fn high_home_eclipses_under_the_gpu_lock() {
+    first_home_eclipses(8);
+}
+
+fn first_home_eclipses(far_op: u8) {
     let Some(gpu) = gpu() else { return };
     let pass = ProbePass::new(&gpu, 100, 100);
     let [star, sq, occ, oq] = POSES[0];
@@ -90,7 +99,7 @@ fn u14_first_home_eclipses() {
                 ((i % 100) as f64 - 49.5) * 55.,
                 ((i / 100) as f64 - 49.5) * 55.,
             );
-            sample(p - eye, DVec3::NEG_X, 1)
+            sample(p - eye, DVec3::NEG_X, far_op)
         })
         .collect();
     let mean = |data: &UniverseData| {

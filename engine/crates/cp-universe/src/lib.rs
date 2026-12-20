@@ -44,6 +44,7 @@ pub mod conic;
 mod document;
 pub mod eclipse;
 mod error;
+pub mod faint;
 #[cfg(test)]
 mod fixtures;
 pub mod galaxy;
@@ -75,6 +76,7 @@ pub use catalogue::{
 pub use conic::{Conic, ConicError, ConicKind, Crossing};
 pub use eclipse::{Obb, sun_silhouette_visibility};
 pub use error::{DefinitionError, GravityError, UniverseError};
+pub use faint::{FAINT_LIMIT, FAINT_VERSION, FaintSky, FaintStar, SkyCell};
 pub use galaxy::{
     DensityParts, GALAXY_BAKE_VERSION, bake_sky_rows, bake_volume, luminosity_density,
     milky_way_radiance, star_density_parts,

@@ -4,13 +4,19 @@
 # Runs the steps below in order, stops at the first one that fails and exits with that step's
 # exit code (0 when all pass). Written for Windows PowerShell 5.1; keep this file ASCII-only.
 #
+# The test phase runs GPU tests, so it runs under the machine-wide GPU lock of UNIVERSUM.md L36 (8),
+# %LOCALAPPDATA%\cubeplanet\gpu.lock, through docs/bench/e4/pair/gpu-lock.ps1; the steps before it
+# (format check, clippy and the test build) take no lock. When CP_GPU_LOCK is set, a lock holder
+# started this script (gpu-lock.ps1, gpu-window.ps1) and the test phase runs under that lock.
+#
 # If script execution is disabled on this machine, start it with
 #     powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1
 
 $steps = @(
-    'fmt --all -- --check',
-    'clippy --workspace --all-targets -- -D warnings',
-    'test --workspace'
+    @{ Cargo = 'fmt --all -- --check'; Gpu = $false },
+    @{ Cargo = 'clippy --workspace --all-targets -- -D warnings'; Gpu = $false },
+    @{ Cargo = 'test --workspace --no-run'; Gpu = $false },
+    @{ Cargo = 'test --workspace'; Gpu = $true }
 )
 
 # cargo reports its progress on stderr. When a caller captures stderr while the error preference
@@ -32,14 +38,19 @@ if (-not $?) {
 $exitCode = 0
 try {
     foreach ($step in $steps) {
-        Write-Host "==> cargo $step"
-        $cargoArgs = $step.Split(' ')
+        Write-Host "==> cargo $($step.Cargo)"
         # Stays in place if cargo cannot even be started, so a stale 0 never counts as a pass.
         $global:LASTEXITCODE = 1
-        & cargo $cargoArgs
+        if ($step.Gpu -and -not $env:CP_GPU_LOCK) {
+            $lock = Join-Path $PSScriptRoot 'docs/bench/e4/pair/gpu-lock.ps1'
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $lock -Step "check.ps1: cargo $($step.Cargo)" `
+                -Exe cargo -ArgList $step.Cargo -WorkDir $PSScriptRoot
+        } else {
+            & cargo $step.Cargo.Split(' ')
+        }
         if ($LASTEXITCODE -ne 0) {
             $exitCode = $LASTEXITCODE
-            Write-Host "check.ps1: FAILED at 'cargo $step' (exit code $exitCode)"
+            Write-Host "check.ps1: FAILED at 'cargo $($step.Cargo)' (exit code $exitCode)"
             break
         }
     }

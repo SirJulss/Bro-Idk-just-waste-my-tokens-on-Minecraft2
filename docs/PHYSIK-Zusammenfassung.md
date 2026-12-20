@@ -10,6 +10,8 @@ Damit tausende Bauten auf vielen Planeten bezahlbar bleiben, rechnet die Engine 
 
 Fliehkraft ist echt: Was an Seilen an einer Drehscheibe hängt, schwingt nach außen wie bei einem Kettenkarussell, und eine lose Kiste rutscht bei zu hoher Drehzahl von der Scheibe. Der Motor spürt die Last. Ein Pflichttest prüft den Ausschlagwinkel gegen die Formel. Sitzt du in einem Sitz auf so einem Kettensitz, schwingst du mit.
 
+Luftwiderstand ist echt: Eine Kuppel aus Wolle hängt an acht Seilen über einem Holzkorb. Fallen dieser Fallschirm und derselbe Korb ohne Kuppel nebeneinander aus 1.000 m Höhe, schlägt der Korb allein nach 15 s mit über 400 km/h auf, während der Fallschirm noch 300 m hoch ist. Auf dem luftleeren Kiesel landen beide im selben Augenblick. Ein Pflichttest prüft das gegen die Formel. Aus vollen Wollblöcken bremst die Kuppel, schwebt aber nicht: Der Fallschirm landet mit gut 200 km/h, und es zählen nur Fläche und Gewicht, nicht die Form der Kuppel. Sanft landet erst ein Schirm aus dünnem Stoff mit einem leichten Korb; solche Teile kommen später. Gemeint ist ein Fallschirm; ein Heißluftballon mit Brenner kommt mit den Luftschiffen.
+
 Bewusst vereinfacht ist Folgendes: Blöcke gehen nie kaputt und verbiegen sich nicht. Stehst du frei auf einer Drehscheibe, wirst du standardmäßig mitgetragen statt weggeschleudert; das ist ein Wert in einer Datei und lässt sich auf echte Fliehkraft umstellen. Nur Flügel, Segel und Ruder erzeugen Auftrieb, ein Ziegel segelt also nicht. Wasser bleibt zunächst ruhig; fließendes Wasser kommt später.
 
 Eine Eigenheit prüfen wir früh: Nahe einer Würfelkante dreht sich die Schwerkraft allmählich. Fahrzeuge spüren die Kante deshalb wie einen Hügel. Ob das so bleibt, entscheiden wir gemeinsam nach der ersten Messung.

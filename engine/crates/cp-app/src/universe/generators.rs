@@ -16,8 +16,8 @@ use cp_core::{
 use cp_universe::{ParamTable, ParamValue, SystemDef};
 use cp_voxel::{BaseSource, Cancelled, GeneratorIdentity, NodeClass, SourceShape};
 use cp_worldgen::{
-    CubeFlatSource, CubeHillsConfig, CubeHillsSource, CubePalettes, PaletteKeys, PaletteRole,
-    TerrainPalette,
+    CubeFlatSource, CubeHillsConfig, CubeHillsSource, CubePalettes, FarMirror, PaletteKeys,
+    PaletteRole, TerrainPalette,
 };
 use std::sync::Arc;
 
@@ -141,3 +141,40 @@ impl BaseSource for Parameterized {
         self.source.shape()
     }
 }
+
+/// The render snapshot and the CPU forecast must see the same meshes.
+pub(super) fn render(
+    sys: &SystemDef,
+    id: BodyId,
+    engine: &Engine,
+) -> Result<(CubeSource, Arc<dyn BaseSource>), Failure> {
+    let (src, base) = build(sys, id, engine)?;
+    let CubeSource::Hills(hills) = &src else {
+        return Ok((src, base));
+    };
+    let source = Arc::new(hills.render_cover());
+    let mut identity = source.identity().clone();
+    let params = &sys.details(id).generator_params;
+    if !params.0.is_empty() {
+        identity.macro_hash = hash_combine(identity.macro_hash, params.hash());
+    }
+    Ok((src, Arc::new(Parameterized { identity, source })))
+}
+
+/// The planes that the far cells of [`render`]'s source are drawn at.
+pub(super) fn drawn_planes(source: &CubeSource) -> Option<FarMirror> {
+    match source {
+        CubeSource::Hills(hills) => hills.far_mirror(),
+        _ => None,
+    }
+}
+
+/// The renderer's side of [`render`]: the limit and the coarsest level of the planes that the
+/// far cells of that source are drawn at (`VoxelScene::set_object_far_mirror`).
+pub(super) fn far_mirror(source: &CubeSource) -> Option<(u8, u8)> {
+    let mirror = drawn_planes(source)?;
+    Some((mirror.limit_cells(), mirror.through()))
+}
+
+#[cfg(test)]
+mod coverage_tests;

@@ -31,6 +31,9 @@ use crate::error::RenderError;
 use crate::gpu::GpuContext;
 use crate::scope::capture;
 
+#[cfg(feature = "ray-query")]
+pub(super) mod rays;
+
 /// The upload queue a mesh waits in (docs/STREAMING.md §6.5). Every flush serves the
 /// interactive lane before the streaming lane; groups ([`VoxelScene::apply_group`]) come
 /// before both and always complete in the next flush.
@@ -528,6 +531,9 @@ pub enum VoxelError {
 /// [`VoxelRenderer`](super::VoxelRenderer), which binds the buffers once.
 #[derive(Debug)]
 pub struct VoxelScene {
+    /// Only the opted-in device keeps upload vectors after writing the pool.
+    #[cfg(feature = "ray-query")]
+    retain_rays: bool,
     /// H-F2 enables the stored light slots when a universe lighting table is bound.
     pub(super) universe_lighting: bool,
     state: SceneState,
@@ -572,6 +578,11 @@ impl VoxelScene {
             )
         })?;
         Ok(Self {
+            #[cfg(feature = "ray-query")]
+            retain_rays: gpu
+                .device
+                .features()
+                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
             state: SceneState::new(limits),
             pool,
             items,
@@ -637,6 +648,20 @@ impl VoxelScene {
         Ok(())
     }
 
+    /// Marks a body whose distant water is covered (UNIVERSUM.md L29): the tops of its coarse
+    /// water, which the vertex shader lowers to the sea level, stay visible to an eye between the
+    /// sea level and their lattice plane. Off by default: the cull goes by the lattice planes, as
+    /// in the frozen E3 images.
+    pub fn set_object_covered_sea(
+        &mut self,
+        object: ObjectId,
+        covered: bool,
+    ) -> Result<(), VoxelError> {
+        let entry = self.state.object_mut(object)?;
+        entry.flags = (entry.flags & !(1 << 5)) | (u32::from(covered) << 5);
+        Ok(())
+    }
+
     /// Selects the grid's set of six face ground maps (0–15). Set zero is the frame default.
     pub fn set_object_ground_maps(&mut self, object: ObjectId, set: u8) -> Result<(), VoxelError> {
         let entry = self.state.object_mut(object)?;
@@ -647,6 +672,30 @@ impl VoxelScene {
             });
         }
         entry.flags = (entry.flags & !(15 << 16)) | (u32::from(set) << 16);
+        Ok(())
+    }
+
+    /// Draws the planes above the negative faces of a grid's far levels mirrored from the positive
+    /// faces (UNIVERSUM.md L29): on the levels 8 to `through` every plane at or below
+    /// `-256 * limit_cells` m on an axis moves `(2 * o) mod cell` m towards the lattice centre
+    /// `o`. The meshes must come from a source that fills its cells for these planes. `None`
+    /// (the default) draws every plane in its place.
+    pub fn set_object_far_mirror(
+        &mut self,
+        object: ObjectId,
+        mirror: Option<(u8, u8)>,
+    ) -> Result<(), VoxelError> {
+        let entry = self.state.object_mut(object)?;
+        let (limit_cells, through) = mirror.unwrap_or((0, 0));
+        if through > 15 {
+            return Err(VoxelError::InvalidObjectField {
+                field: "far mirror level",
+                value: through,
+            });
+        }
+        entry.flags = (entry.flags & 0x000f_ffff)
+            | (u32::from(limit_cells) << 20)
+            | (u32::from(through) << 28);
         Ok(())
     }
 
@@ -865,6 +914,10 @@ impl VoxelScene {
                 u64::from(write.first_quad) * QUAD_BYTES,
                 bytemuck::cast_slice(&write.quads),
             );
+            #[cfg(feature = "ray-query")]
+            if self.retain_rays {
+                self.state.retain_ray_upload(write);
+            }
         }
         let (item_writes, item_write_bytes) = self.write_items(gpu);
         self.cost = FlushCost {
@@ -962,6 +1015,18 @@ impl VoxelScene {
 
     pub(crate) fn objects_cpu(&self) -> &[GpuObject] {
         &self.objects_cpu
+    }
+
+    /// Every grid's universe light slot, voxel bounds and pose. A grid's chunks lie inside
+    /// its bounds, so a body's relief lies inside the bounds of its grid (UNIVERSUM §6.6).
+    pub(crate) fn light_grids(&self) -> impl Iterator<Item = (usize, IAabb, GridPose)> + '_ {
+        self.state.object_slots().iter().flatten().map(|entry| {
+            (
+                (entry.flags & 15) as usize,
+                entry.desc.bounds,
+                entry.desc.pose,
+            )
+        })
     }
 
     pub(crate) fn pool_buffer(&self) -> &wgpu::Buffer {

@@ -68,17 +68,41 @@ switch ($Gate) {
     9 {Test-Suite cp-render @('--test','universe_light') 'u9_'}
     10 {Test-Suite cp-render @('--test','universe_light') 'u10_'}
     11 {
-        foreach ($scene in 'e2','e3') {
-            $key = $scene.ToUpperInvariant() + '_REFERENCE'
-            $directory = Join-Path (Get-Location).Path "target/u11-baseline/$scene"
-            if (-not [Environment]::GetEnvironmentVariable($key) -and [IO.Directory]::Exists($directory)) {
-                [Environment]::SetEnvironmentVariable($key, $directory)
+        $env:CP_DXC = $null # Match the L15 DX12 reference compiled with FXC.
+        if (-not $env:CP_CACHE_DIR) { $env:CP_CACHE_DIR = Join-Path (Get-Location).Path 'target/u11-cache' }
+        # Existing callers may supply reference directories for their selected backend.
+        $selected = if ($env:CP_BACKEND -eq 'dx12') { 'dx12' } else { 'vulkan' }
+        $inputE2, $inputE3 = $env:E2_REFERENCE, $env:E3_REFERENCE
+        foreach ($backend in 'vulkan','dx12') {
+            $env:CP_BACKEND = $backend
+            $base = Join-Path (Get-Location).Path 'target/u11-baseline'
+            if ($backend -eq 'dx12') { $base += '-dx12' }
+            $env:E2_REFERENCE = if ($backend -eq $selected -and $inputE2) { $inputE2 } else { Join-Path $base 'e2' }
+            $env:E3_REFERENCE = if ($backend -eq $selected -and $inputE3) { $inputE3 } else { Join-Path $base 'e3' }
+            $missing = @(
+                foreach ($scene in 'hills','structures','cube') {
+                    $count = @{ hills = 8; structures = 3; cube = 20 }[$scene]
+                    for ($i = 0; $i -lt $count; $i++) {
+                        if ($scene -eq 'cube') {
+                            $file = Join-Path $env:E3_REFERENCE ('{0:00}-cube.png' -f $i)
+                            if ([IO.File]::Exists($file)) { continue }
+                            # Older E3 exports use the camera title after the number.
+                            if ([IO.Directory]::Exists($env:E3_REFERENCE) -and
+                                [IO.Directory]::GetFiles($env:E3_REFERENCE, ('{0:00}-*.png' -f $i)).Count -eq 1) { continue }
+                        } else {
+                            $file = Join-Path $env:E2_REFERENCE "$scene-$i-cur.png"
+                            if ([IO.File]::Exists($file)) { continue }
+                        }
+                        $file
+                    }
+                }
+            )
+            if ($missing.Count) {
+                [void]$results.Add([ordered]@{backend=$backend;status='not_measurable';reason="Missing or ambiguous L15 references from d4f65059 for ${backend}: $($missing -join ', ')"})
+            } else {
+                Test-Suite cp-app @('--test','universe_legacy_images') 'u11_inactive_showcases' -Ignored
+                $results[$results.Count - 1].backend = $backend
             }
-        }
-        if ($env:E2_REFERENCE -and $env:E3_REFERENCE) {
-            Test-Suite cp-app @('--test','universe_legacy_images') 'u11_' -Ignored
-        } else {
-            [void]$results.Add(@{status='not_measurable';reason='L15 needs 31 reference images from d4f65059 (target/u11-baseline/e2 and e3)'})
         }
     }
     12 {Test-Suite cp-render @('--test','universe_sky') 'u12_'}

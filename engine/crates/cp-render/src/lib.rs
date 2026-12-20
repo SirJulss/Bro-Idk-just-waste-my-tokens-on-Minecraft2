@@ -21,6 +21,7 @@
 //! Everything that can fail on the device returns [`RenderError`]; pure checks have error
 //! types of their own that convert into it.
 
+pub mod atmosphere;
 pub mod bodies;
 pub mod debug_view;
 pub mod error;
@@ -31,7 +32,10 @@ pub mod headless;
 pub mod map;
 pub mod material;
 pub mod overlay;
+pub mod post;
+pub mod ray_query;
 pub mod scope;
+pub mod settings;
 pub mod shader;
 pub mod sky;
 pub mod texture;

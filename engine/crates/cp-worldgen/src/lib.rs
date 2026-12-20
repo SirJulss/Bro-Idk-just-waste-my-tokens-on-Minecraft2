@@ -66,7 +66,7 @@ mod trees;
 
 pub use cube::{
     CubeChannel, CubeFlatSource, CubeHillsConfig, CubeHillsSource, CubeMask, CubePalettes,
-    CubeShape, Landmark, LandmarkKind,
+    CubeShape, FarMirror, Landmark, LandmarkKind,
 };
 pub use error::WorldgenError;
 pub use field::BAND_LIMIT_CELLS;

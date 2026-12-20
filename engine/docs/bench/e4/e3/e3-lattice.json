@@ -20,8 +20,8 @@
     97
   ],
   "copy_corner_lattice": -11,
-  "settle_updates": 837,
-  "clock_ms": 1694,
+  "settle_updates": 867,
+  "clock_ms": 1623,
   "farthest_visible_m": 40.877634936,
   "chunks_copied": 23,
   "chunks_by_level": [

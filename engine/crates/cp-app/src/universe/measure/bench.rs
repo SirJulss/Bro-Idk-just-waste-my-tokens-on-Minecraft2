@@ -15,19 +15,51 @@ use crate::{
 use cp_render::debug_view::DebugView;
 use cp_stream::StreamMode;
 use cp_universe::RefFrame;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+// Keep E4's exact sampling rule. The E5 reader compares the independent
+// total with the recorded cases and rejects an incomplete list.
+fn sample_capacity(e5: bool, used: usize) -> usize {
+    let limit: usize = if e5 { 65_536 } else { 240 };
+    limit.saturating_sub(used)
+}
+
+#[test]
+fn e5_g6_keeps_detail_past_the_e4_limit_and_bounds_catastrophic_failures() {
+    assert_eq!(sample_capacity(false, 0), 240);
+    assert_eq!(sample_capacity(false, 240), 0);
+    assert_eq!(sample_capacity(true, 240), 65_296);
+    assert_eq!(sample_capacity(true, 65_535), 1);
+    assert_eq!(sample_capacity(true, usize::MAX), 0);
+}
 
 /// Measures a route from its first sample, including the arrival on full runs.
 pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json, Failure> {
+    with_settings(name, check, frames, None)
+}
+pub(super) fn with_settings(
+    name: RouteName,
+    check: bool,
+    frames: Option<u32>,
+    settings: Option<super::Settings>,
+) -> Result<Json, Failure> {
     if frames == Some(0) {
         return Err(failure("frame count must be positive"));
     }
-    let mut s = Session::open(if check {
-        StreamMode::DETERMINISTIC
-    } else {
-        StreamMode::Realtime
-    })?;
+    let mut s = Session::open_render(
+        if check {
+            StreamMode::DETERMINISTIC
+        } else {
+            StreamMode::Realtime
+        },
+        None,
+        false,
+        settings,
+    )?;
     let route = s.scene.route(name)?;
+    if settings.is_some() && name == RouteName::Zoom {
+        s.scene.prepare_catalogue(&s.gpu, super::SIZE)?;
+    }
     // Sample the same level-zero terrain columns as the runtime, outside the timed frame.
     let terrain = s.reference_world()?;
     let full = (route.duration_s() * 60.0).ceil() as u32 + 1;
@@ -55,10 +87,17 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
     let mut queue = InFlight::default();
     let mut checked = 0u32;
     let mut magenta = 0u64;
+    let mut back_face_log_room = 240usize;
     let mut enclosed = 0u64;
     let mut cutout = 0u64;
+    let mut cracks = 0u64;
+    let mut apertures = 0u64;
+    let mut cracks_shown = 0u64;
+    let mut crack_samples = Vec::new();
     let mut invalid = 0u32;
     let mut first_error = None;
+    // When each route frame was submitted, on the wall clock (§8.4, L33 (6)).
+    let mut submitted = Vec::with_capacity(count as usize);
     let start = Instant::now();
     for i in 0..count {
         let t = f64::from(i) / 60.0;
@@ -72,6 +111,7 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
         let sample = route.sample(t.min(route.duration_s()));
         let r = s.frame(sample.clone())?;
         let cpu_ms = begun.elapsed().as_secs_f64() * 1000.0;
+        submitted.push(SystemTime::now());
         queue.submitted(&s.gpu, r.render.frame, begun);
         stream::collect_gpu(&s.renderer, &mut run);
         if check && let Err(e) = s.scene.streamer().validate() {
@@ -79,10 +119,25 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             first_error.get_or_insert_with(|| e.to_string());
         }
         if inspect {
-            let union = super::holes::inspect(&mut s, &sample, &r)?;
-            enclosed += union.enclosed() as u64;
-            magenta += union.magenta() as u64;
-            cutout += union.cutout() as u64;
+            let found = super::holes::inspect(&mut s, &terrain, &sample, &r)?;
+            enclosed += found.union.enclosed() as u64;
+            magenta += found.union.magenta() as u64;
+            for sample in found.back_faces.iter().take(back_face_log_room) {
+                log::info!("magenta route={name:?} frame={i} t={t:.6} {sample}");
+            }
+            back_face_log_room = back_face_log_room.saturating_sub(found.back_faces.len());
+            cutout += found.union.cutout() as u64;
+            cracks += found.cracks as u64;
+            apertures += found.apertures as u64;
+            cracks_shown += found.in_shown_data as u64;
+            let room = sample_capacity(settings.is_some(), crack_samples.len());
+            crack_samples.extend(
+                found
+                    .samples
+                    .into_iter()
+                    .take(room)
+                    .map(|sample| sample.with("frame", i).with("t", t)),
+            );
             checked += 1;
         }
         let sys = s.scene.system();
@@ -145,9 +200,15 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
                 }
             }
             run.drawn_levels.push(levels);
-            run.memory.push(s.renderer.memory());
+            let usage = if settings.is_some() {
+                s.measured_memory()
+            } else {
+                s.renderer.memory()
+            };
+            run.memory.push(usage);
         }
         universe.record(stats, &r, i as usize, &sample.view);
+        universe.record_far_terrain(i as usize, s.renderer.far_terrain_reach());
     }
     run.wall_s = start.elapsed().as_secs_f64();
     run.stats = *s.scene.streamer().stats();
@@ -164,6 +225,13 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
         .into_iter()
         .map(|l| (l.frame, l.ms))
         .collect();
+    // E3's developer aid, one line per route frame: the stream's scopes with the parts of
+    // `select_us` and its counters (visits, nodes, sink operations), next to the GPU passes.
+    if let Some(path) = std::env::var_os("CP_BENCH_TRACE")
+        && let Err(error) = std::fs::write(&path, schema2::trace_text(&run))
+    {
+        log::warn!("universe bench: cannot write the frame trace: {error}");
+    }
     let checks = check.then(|| {
         Json::object()
             .with("validated_frames", count)
@@ -173,19 +241,43 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
             .with("magenta_pixels", magenta)
             .with("enclosed_pixels", enclosed)
             .with("enclosed_cutout_pixels", cutout)
+            // L19: the raw count above stays; a crack is an enclosed pixel whose ray meets
+            // occupied level-0 voxels of a drawn body, an aperture one whose ray is free.
+            .with("crack_pixels", cracks)
+            .with("aperture_pixels", apertures)
+            .with("crack_pixels_in_shown_data", cracks_shown)
+            .with("crack_pixels_lod_only", cracks - cracks_shown)
+            .with("crack_samples", std::mem::take(&mut crack_samples))
             .with("stream_invariant_failures", run.stats.invariant_failures)
             .with("walk_mismatches", run.stats.walk_mismatches)
     });
-    let header = report::header(&s, name, check);
+    let mut header = report::header(&s, name, check);
+    if settings.is_some() {
+        let (bytes, pipelines) = s.scene.catalogue_resources();
+        header = header
+            .with("e5_pipeline_count", s.live_pipelines()?)
+            .with("e5_catalogue_pipelines", pipelines)
+            .with("e5_catalogue_bytes", bytes)
+            .with(
+                "e5_peak_targets_bytes",
+                run.memory
+                    .iter()
+                    .map(|m| m.targets + m.history)
+                    .max()
+                    .unwrap_or_default(),
+            )
+            .with("e5_clipmap_bytes", s.renderer.clipmap_bytes());
+    }
     run.generation = super::generation::sample(&s, &terrain)?;
     let startup = s.scene.stats().startup_ms;
     let settles = s.settles;
     drop(s);
-    let lighting = if check {
-        Json::Null
-    } else {
-        super::lighting::replay(name, count)?
-    };
+    let lighting = super::lighting::for_bench(name, count, check, settings)?;
+    // Additive: a GPU clock trace maps to the route frames through these stamps.
+    let submitted = submitted
+        .into_iter()
+        .map(|at| unix_ms(at).map(Json::from))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(schema2::route_report(&run, header)
         .with(
             "complete_route",
@@ -201,5 +293,29 @@ pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json
                 .with("max_ms", warmup.refine_ms_max),
         )
         .with("checks", checks)
-        .with("universe", universe.json(&run, startup, lighting)))
+        .with(
+            "universe",
+            universe
+                .json_with_settings(&run, startup, lighting, settings)
+                .with("frame_submit_unix_ms", submitted),
+        ))
+}
+
+/// Whole milliseconds since the Unix epoch, as the clock trace of `pair/gpu-run.ps1` needs them.
+fn unix_ms(at: SystemTime) -> Result<u64, Failure> {
+    let since = at.duration_since(UNIX_EPOCH).map_err(failure)?;
+    u64::try_from(since.as_millis()).map_err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn submission_stamps_are_whole_unix_milliseconds() {
+        let at = UNIX_EPOCH + Duration::from_micros(1_796_541_214_497_999);
+        assert_eq!(unix_ms(at).unwrap(), 1_796_541_214_497);
+        assert_eq!(unix_ms(UNIX_EPOCH).unwrap(), 0);
+        assert!(unix_ms(UNIX_EPOCH - Duration::from_millis(1)).is_err());
+    }
 }

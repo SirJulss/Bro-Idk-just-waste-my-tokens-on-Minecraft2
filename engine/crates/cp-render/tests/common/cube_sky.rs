@@ -2,6 +2,7 @@
 #![allow(clippy::disallowed_methods)]
 use super::*;
 use cp_core::math::DVec2;
+use cp_render::sky::CORONA_WIDTH;
 
 fn project(t: &Target, c: &Camera, v: DVec3) -> DVec2 {
     let v = c.orientation.conjugate() * v;
@@ -209,20 +210,22 @@ fn u12_projected_sun_from_heimat_and_kiesel() {
 #[test]
 fn u8_spin_flux_spot_and_contour_corona() {
     let Some(gpu) = gpu() else { return };
-    let t = Target::new(&gpu, 181, 181);
+    let t = Target::new(&gpu, 361, 361);
     let read = Readback::new(&gpu, &t);
     let mut sky = SkyRenderer::new(&gpu).unwrap();
     let mut f = frame();
-    let c = camera(2.);
+    // Four degrees on 361 pixels keep the sun at the scale of the 2° view on 181 pixels and
+    // two of the corona's widths (CORONA_WIDTH) beside every edge in the frame.
+    let c = camera(4.);
     f.sun_half_edge_m = 5.;
     f.sun_flux_rgb = [0.35; 3];
     let mut first = None;
-    let sr: Vec<_> = (0..181 * 181)
+    let sr: Vec<_> = (0..361 * 361)
         .map(|i| {
             pixel_sr(
                 &t,
                 &c,
-                direction(&t, &c, (i % 181) as f64 + 0.5, (i / 181) as f64 + 0.5),
+                direction(&t, &c, (i % 361) as f64 + 0.5, (i / 361) as f64 + 0.5),
             )
         })
         .collect();
@@ -235,7 +238,7 @@ fn u8_spin_flux_spot_and_contour_corona() {
         let flux: f64 = sr
             .iter()
             .enumerate()
-            .map(|(i, w)| w * im.channel(i % 181, i / 181, 0))
+            .map(|(i, w)| w * im.channel(i % 361, i / 361, 0))
             .sum();
         near(flux, f64::from(f.sun_flux_rgb[0]), 0.01);
         if phase <= 8 {
@@ -280,7 +283,7 @@ fn u8_spin_flux_spot_and_contour_corona() {
                     n = -n;
                 }
                 let at = |widths| {
-                    let w: f64 = widths * 0.1 * omega.sqrt();
+                    let w: f64 = widths * CORONA_WIDTH * omega.sqrt();
                     bilinear(&im, project(&t, &c, mid * w.cos() + n * w.sin()))
                 };
                 near(at(1.) / at(2.), std::f64::consts::E, 0.05);
@@ -288,9 +291,9 @@ fn u8_spin_flux_spot_and_contour_corona() {
         }
         if phase == 64 {
             let start: &Image = first.as_ref().unwrap();
-            let peak = start.channel(90, 90, 0);
+            let peak = start.channel(180, 180, 0);
             assert!((0..sr.len()).all(|i| {
-                (im.channel(i % 181, i / 181, 0) - start.channel(i % 181, i / 181, 0)).abs()
+                (im.channel(i % 361, i / 361, 0) - start.channel(i % 361, i / 361, 0)).abs()
                     <= 0.01 * peak
             }));
         }

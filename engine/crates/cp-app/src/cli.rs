@@ -22,6 +22,7 @@ use crate::scene::SceneName;
 use crate::scene::cube::RouteName;
 use crate::scene::generators::CubeGenerator;
 use crate::scene::sky::Sun;
+use crate::universe::options::E5Settings;
 
 /// Name of the binary in the usage text.
 pub const BIN: &str = "cpe";
@@ -64,10 +65,14 @@ pub enum Command {
     Bench(BenchArgs),
     /// `cpe probe`: the image probes of the cube scene.
     Probe(ProbeArgs),
+    /// `cpe probe fade --renderer universe --e5`: LICHT G4 with A9's replay.
+    ProbeE5(ProbeArgs, E5Settings),
     /// `cpe record`: a route of the cube scene as a numbered JPEG sequence.
     Record(RecordArgs),
     /// Universe tools (UNIVERSUM §8.1).
     Universe(crate::universe::options::UniverseArgs),
+    /// Universe tools with explicit lighting settings (LICHT §2).
+    UniverseE5(crate::universe::options::E5Args),
 }
 
 /// The subcommands of `cpe`.
@@ -133,7 +138,7 @@ impl Subcommand {
     #[must_use]
     pub const fn synopsis(self) -> &'static str {
         match self {
-            Self::Universe => "cpe universe run|shot|bench|probe [<options>]",
+            Self::Universe => "cpe universe run|shot|bench|probe|tour [<options>]",
             Self::Caps => "cpe caps [--out <file.md>] [--json <file.json>]",
             Self::ProctexSheet => {
                 "cpe proctex-sheet --out <file.png> [--size <px>] [--scale <n>] [--pack <dir>]..."
@@ -157,7 +162,8 @@ impl Subcommand {
             Self::Probe => {
                 "cpe probe holes|pop|silhouette|fade [--route <name>] [--frames <n>] \
                  [--every <n>] [--families <n>] [--generator <name>] [--out <file.json>] \
-                 [--width <px>] [--height <px>] [--test-no-walls]"
+                 [--width <px>] [--height <px>] [--test-no-walls] \
+                 [--renderer universe --e5 [--tier <name> | --settings <file>]]"
             }
             Self::Record => {
                 "cpe record --scene cube --route <name> --fps <n> --from <s> --to <s> \
@@ -170,7 +176,19 @@ impl Subcommand {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Universe => "",
+            Self::Universe => {
+                "    cpe universe run|shot|bench|probe ... --e5 [--tier NAME | --settings FILE]\n    \
+                Tiers: low, medium, high, ultra, maximum. Measurements default to high.\n    \
+                shot, bench and probe render at 100 % resolution. With --scale own they use\n    \
+                the scale of the tier or file. Dynamic resolution stays off either way.\n    \
+                Without --e5 these commands keep the original E4 renderer.\n    \
+                cpe universe bench --e5 --guarded reads the saved G2 and G6 timing evidence.\n    \
+                cpe universe probe transfer|zoom|telescope|observer|resources --e5 runs a G6 inspection.\n    \
+                cpe universe tour [--bodies key,key] [--out DIR]\n    \
+                Saves 1080p orbit, approach and ground views (star: orbit only) and tour.png.\n    \
+                Accepts short or qualified body keys, --flag=value and tour --help.\n    \
+                Defaults to every home-system body and the worktree's tour/ directory.\n"
+            }
             Self::Caps => {
                 "    Opens the GPU without a window (Vulkan first, then DX12) and prints the\n    \
                  capability report as Markdown: adapter, draw path, quality tier, features,\n    \
@@ -285,6 +303,11 @@ impl Subcommand {
                  \x20                    largest per-frame luminance step as a share of\n    \
                  \x20                    each family's change (gate A9; without --route\n    \
                  \x20                    flight, lowpass, descent and edge, pooled)\n    \
+                 --renderer universe --e5\n    \
+                 \x20                    fade only. Run G4 with the E5 resolve and the\n    \
+                 \x20                    same A9 replay. The default tier is high.\n    \
+                 --tier <name>        E5 tier (low, medium, high, ultra, maximum)\n    \
+                 --settings <file>    E5 settings file. Cannot be combined with --tier.\n    \
                  --route <name>       the route to replay (holes, pop, fade)\n    \
                  --frames <n>         route frames to replay (default the whole route)\n    \
                  --every <n>          holes: frames between checks; pop: between samples\n    \
@@ -718,7 +741,11 @@ where
                         }
                         return Ok(Command::Help(Some(command)));
                     }
-                    crate::universe::options::parse(args).map(Command::Universe)
+                    use crate::universe::options::{ParsedUniverse, parse_with_settings};
+                    parse_with_settings(args).map(|request| match request {
+                        ParsedUniverse::E4(args) => Command::Universe(args),
+                        ParsedUniverse::E5(args) => Command::UniverseE5(args),
+                    })
                 }
             }
         }
@@ -1070,6 +1097,10 @@ fn parse_probe<I: Iterator<Item = OsString>>(
     let mut width = None;
     let mut height = None;
     let mut no_walls = false;
+    let mut universe_renderer = false;
+    let mut e5 = false;
+    let mut tier = None;
+    let mut settings = None;
     while let Some(flag) = scanner.next_flag()? {
         match flag {
             Flag::Help => return Ok(Command::Help(Some(scanner.command))),
@@ -1083,6 +1114,20 @@ fn parse_probe<I: Iterator<Item = OsString>>(
                 "--width" => scanner.set_number(&mut width, &name, inline)?,
                 "--height" => scanner.set_number(&mut height, &name, inline)?,
                 "--test-no-walls" => scanner.set_flag(&mut no_walls, &name, inline)?,
+                "--renderer" => {
+                    if scanner.text(universe_renderer, &name, inline)? != "universe" {
+                        return Err(scanner.error("probe fade supports --renderer universe --e5"));
+                    }
+                    universe_renderer = true;
+                }
+                "--e5" => scanner.set_flag(&mut e5, &name, inline)?,
+                "--tier" => {
+                    let value = scanner.text(tier.is_some(), &name, inline)?;
+                    tier = Some(value.parse().map_err(|why| {
+                        scanner.error(format!("invalid E5 tier `{value}` ({why})"))
+                    })?);
+                }
+                "--settings" => scanner.set_path(&mut settings, &name, inline)?,
                 _ => return Err(scanner.unknown_option(&name)),
             },
         }
@@ -1112,6 +1157,22 @@ fn parse_probe<I: Iterator<Item = OsString>>(
         &[ProbeKind::Pop, ProbeKind::Fade],
     )?;
     only(no_walls, "--test-no-walls", &[ProbeKind::Holes])?;
+    only(universe_renderer, "--renderer", &[ProbeKind::Fade])?;
+    only(e5, "--e5", &[ProbeKind::Fade])?;
+    if universe_renderer != e5 || (!e5 && (tier.is_some() || settings.is_some())) {
+        return Err(scanner.error("use `probe fade --renderer universe --e5` for E5 settings"));
+    }
+    let choice = match (tier, settings) {
+        (Some(_), Some(_)) => {
+            return Err(scanner.error("--tier and --settings are mutually exclusive"));
+        }
+        (Some(tier), None) => E5Settings::Tier(tier),
+        (None, Some(file)) if file.as_os_str().to_string_lossy().trim().is_empty() => {
+            return Err(scanner.error("--settings needs a non-empty path"));
+        }
+        (None, Some(file)) => E5Settings::File(file),
+        (None, None) => E5Settings::Default,
+    };
     if route == Some(RouteName::Edits) {
         return Err(scanner.error(
             "the probes replay camera paths: `edits` stands still while it edits, use \
@@ -1128,7 +1189,7 @@ fn parse_probe<I: Iterator<Item = OsString>>(
         }
     }
     let (width, height) = scanner.size(width, height)?;
-    Ok(Command::Probe(ProbeArgs {
+    let args = ProbeArgs {
         kind,
         route,
         frames,
@@ -1139,7 +1200,12 @@ fn parse_probe<I: Iterator<Item = OsString>>(
         width,
         height,
         no_walls,
-    }))
+    };
+    Ok(if e5 {
+        Command::ProbeE5(args, choice)
+    } else {
+        Command::Probe(args)
+    })
 }
 
 fn parse_record<I: Iterator<Item = OsString>>(
@@ -1537,6 +1603,40 @@ mod tests {
 
     fn parse_strs(args: &[&str]) -> Result<Command, UsageError> {
         parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn e5_dispatch_preserves_explicit_tier_and_rejects_bad_file_before_gpu() {
+        use crate::universe::options::{E5Args, E5Settings};
+        let command = parse_strs(&[
+            "universe", "shot", "--camera", "0", "--out", "a.png", "--e5", "--tier", "low",
+        ])
+        .unwrap();
+        assert!(matches!(
+            command,
+            Command::UniverseE5(E5Args {
+                settings: E5Settings::Tier(cp_render::settings::Tier::Low),
+                ..
+            })
+        ));
+        assert!(usage(Some(Subcommand::Universe)).contains("--e5"));
+        let command = parse_strs(&[
+            "universe",
+            "shot",
+            "--camera",
+            "1",
+            "--out",
+            "b.png",
+            "--e5",
+            "--settings",
+            "absent-e5/invalid.toml",
+        ])
+        .unwrap();
+        let Command::UniverseE5(args) = command else {
+            panic!("E5 option lost")
+        };
+        let error = crate::universe::run_e5(&args, &mut Vec::new()).unwrap_err();
+        assert!(error.to_string().contains("invalid.toml"));
     }
 
     fn error_of(args: &[&str]) -> UsageError {
@@ -2179,6 +2279,99 @@ mod tests {
             .message
             .contains("--generator needs --scene cube")
         );
+    }
+
+    #[test]
+    fn g4_preserves_a9_arguments_and_requires_explicit_renderer_and_e5() {
+        use crate::universe::options::E5Settings;
+        use cp_render::settings::Tier;
+
+        let Command::Probe(defaults) = parse_strs(&["probe", "fade"]).unwrap() else {
+            panic!("legacy A9 invocation");
+        };
+        assert_eq!(
+            parse_strs(&["probe", "fade", "--renderer", "universe", "--e5"]),
+            Ok(Command::ProbeE5(defaults.clone(), E5Settings::Default))
+        );
+        assert!(usage(Some(Subcommand::Probe)).contains("--renderer universe --e5"));
+        let overrides = [
+            "--route",
+            "lowpass",
+            "--frames",
+            "480",
+            "--families",
+            "40",
+            "--width",
+            "641",
+            "--height",
+            "359",
+            "--out",
+            "a.json",
+        ];
+        let legacy = [&["probe", "fade"][..], &overrides].concat();
+        let Command::Probe(args) = parse_strs(&legacy).unwrap() else {
+            panic!("legacy diagnostic invocation");
+        };
+        let g4 = [
+            &legacy[..],
+            &["--e5", "--tier=medium", "--renderer=universe"],
+        ]
+        .concat();
+        assert_eq!(
+            parse_strs(&g4),
+            Ok(Command::ProbeE5(args, E5Settings::Tier(Tier::Medium)))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "probe",
+                "fade",
+                "--settings",
+                "profile.toml",
+                "--e5",
+                "--renderer=universe"
+            ]),
+            Ok(Command::ProbeE5(
+                defaults,
+                E5Settings::File("profile.toml".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn g4_rejects_ambiguous_renderers_and_invalid_or_conflicting_settings() {
+        for options in [
+            "fade --renderer universe",
+            "fade --e5",
+            "fade --renderer legacy --e5",
+            "fade --renderer universe --renderer=universe --e5",
+            "fade --renderer --e5",
+            "fade --renderer universe --e5 --e5",
+            "fade --renderer universe --e5=high",
+            "fade --tier high",
+            "fade --settings config.toml",
+            "fade --renderer universe --e5 --tier unknown",
+            "fade --renderer universe --e5 --tier",
+            "fade --renderer universe --e5 --tier high --tier high",
+            "fade --renderer universe --e5 --settings=",
+            "fade --renderer universe --e5 --settings=a --settings=b",
+            "fade --renderer universe --e5 --settings=a --tier high",
+            "fade --renderer universe --e5 --tier high --settings=a",
+            "fade --renderer universe --e5 --every 5",
+            "fade --renderer universe --e5 --route edits",
+            "holes --renderer universe --e5",
+            "pop --renderer universe --e5",
+            "silhouette --renderer universe --e5",
+        ] {
+            let args = ["probe"]
+                .into_iter()
+                .chain(options.split_whitespace())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                error_of(&args).command,
+                Some(Subcommand::Probe),
+                "{options}"
+            );
+        }
     }
 
     #[test]

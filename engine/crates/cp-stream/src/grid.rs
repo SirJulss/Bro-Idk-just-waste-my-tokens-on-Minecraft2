@@ -1,6 +1,6 @@
 //! Grids, their root sets and the per-frame input (STREAMING.md §2.2 I1, §3.3).
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use cp_core::coords::{CHUNK_SIZE, LodKey, MAX_LOD_LEVEL};
 use cp_core::face::Face;
@@ -247,12 +247,17 @@ pub(crate) struct GridState {
     pub shape: Option<SourceShape>,
     /// The root node per root index ([`RootSet::keys`] order).
     pub roots: Vec<u32>,
+    /// Sink members of this grid, in the key order of Streamer::drawn (L37 (7)).
+    /// Only membership is indexed. Display, upload and mesh state stay on the node.
+    pub held_by_key: BTreeMap<LodKey, u32>,
     /// The core occluder (§7.4).
     pub occluder: Occluder,
     /// This frame's drawing views, sorted by id.
     pub views: Vec<ViewParams>,
     /// The previous frame's views.
     pub memo: Vec<ViewMemo>,
+    /// Eye travel and bias drift are in this grid's coordinates (H-D2).
+    pub odo: crate::octree::Odometer,
     /// True until every cut leaf of the grid has been ready once (§7.6 bootstrap).
     pub bootstrap: bool,
     /// The current skyline nodes.
@@ -268,10 +273,12 @@ impl GridState {
             desc,
             shape,
             roots: vec![NONE; desc.roots.len()],
+            held_by_key: BTreeMap::new(),
             occluder,
             snapshot,
             views: Vec::new(),
             memo: Vec::new(),
+            odo: crate::octree::Odometer::default(),
             bootstrap: true,
             skyline: Vec::new(),
         }

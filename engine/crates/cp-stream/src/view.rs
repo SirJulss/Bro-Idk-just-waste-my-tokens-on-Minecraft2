@@ -103,6 +103,59 @@ pub(crate) fn box_in_frustum(frustum: &Frustum, eye: DVec3, bounds: &DAabb) -> b
     frustum.intersects_aabb(centre, half)
 }
 
+/// The round field stop used by MapOverlay, in camera-relative grid space.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Aperture {
+    forward: DVec3,
+    slope: f64,
+    blend: f64,
+}
+
+impl Aperture {
+    fn new(eye: DVec3, rotation: DQuat, slope: f64, cube: Option<&crate::grid::CubeFrame>) -> Self {
+        // A whole-body image gets the full C10 demand. When the nominal
+        // edge spans two diameters the lens covers at most half an edge:
+        // use the ordinary close-up metric. Smoothstep has zero slope
+        // at both ends, and the original split/merge hysteresis still applies.
+        let blend = cube.map_or(1., |body| {
+            let radius = slope * eye.distance(body.centre);
+            if radius <= 0. {
+                return 0.;
+            }
+            let t = det::clamp(2. - body.half_edge / radius, 0., 1.);
+            t * t * (3. - 2. * t)
+        });
+        Self {
+            forward: rotation.normalize() * DVec3::NEG_Z,
+            slope,
+            blend,
+        }
+    }
+
+    /// The box's support against the cone plane through its radial direction
+    /// conservatively retains edge cells. No centre-only test or screen warp.
+    pub(crate) fn weight(self, eye: DVec3, bounds: &DAabb) -> f64 {
+        if self.blend == 0. {
+            return 0.;
+        }
+        let q = bounds.center() - eye;
+        let half = bounds.half_extent();
+        let z = q.dot(self.forward);
+        if z + self.forward.abs().dot(half) < 0. {
+            return 0.;
+        }
+        let radial = q - self.forward * z;
+        let distance = radial.length();
+        if distance > self.slope * z && distance > 0. {
+            let n = radial / distance - self.forward * self.slope;
+            if distance - self.slope * z > half.dot(n.abs()) {
+                return 0.;
+            }
+        }
+        self.blend
+    }
+}
+
 /// One view's parameters for one grid in the current frame.
 #[derive(Clone, Debug)]
 pub(crate) struct ViewParams {
@@ -128,6 +181,9 @@ pub(crate) struct ViewParams {
     pub aspect: f64,
     /// Focal length, px.
     pub focal: f64,
+    /// Additional LICHT §10 C10 demand. One for every ordinary view.
+    pub eyepiece_gain: f64,
+    aperture: Aperture,
     /// Effective bias `b`.
     pub bias: f64,
     /// Effective bias of level 1 (the level-1 floor).
@@ -201,6 +257,17 @@ impl ViewParams {
             fov_y: desc.fov_y,
             aspect: desc.aspect,
             focal,
+            eyepiece_gain: 1.0,
+            aperture: if desc.kind == ViewKind::Frustum {
+                Aperture::new(
+                    view.eye,
+                    view.view_to_grid,
+                    det::tan(0.5 * desc.fov_y) * det::min(1., desc.aspect),
+                    cube,
+                )
+            } else {
+                Aperture::default()
+            },
             bias,
             bias1,
             weight: desc.priority_weight,
@@ -214,6 +281,38 @@ impl ViewParams {
             eye_side,
             altitude,
         }
+    }
+
+    /// Extra sampling demand for the E5 1° eyepiece. Keep the optical
+    /// focal length and the 5% demand frustum unchanged. The governor's
+    /// bias still applies. Never exceed the 250,000 px telescope budget.
+    pub(crate) fn request_eyepiece_detail(&mut self, tau_px: f64) {
+        if self.kind == ViewKind::Frustum {
+            self.eyepiece_gain = det::max(1., det::min(tau_px / 2., 250_000. / self.focal));
+        }
+    }
+
+    /// The additional demand is confined to the actual visible circle.
+    pub(crate) fn detail_gain(&self, bounds: &DAabb) -> f64 {
+        if self.eyepiece_gain == 1. {
+            return 1.;
+        }
+        1. + (self.eyepiece_gain - 1.) * self.aperture.weight(self.eye, bounds)
+    }
+
+    /// Preserve incremental-walk correctness when the camera moves or turns
+    /// without crossing the rectangular demand frustum.
+    pub(crate) fn aperture_change(
+        &self,
+        eye: DVec3,
+        rotation: DQuat,
+        cube: Option<&crate::grid::CubeFrame>,
+    ) -> Option<[Aperture; 2]> {
+        if self.eyepiece_gain == 1. {
+            return None;
+        }
+        let old = Aperture::new(eye, rotation, self.aperture.slope, cube);
+        (old.blend > 0. || self.aperture.blend > 0.).then_some([old, self.aperture])
     }
 
     /// True for Primary and Omni views (they refine in every direction, get the gains and are

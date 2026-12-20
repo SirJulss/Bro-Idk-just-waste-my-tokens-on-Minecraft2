@@ -17,15 +17,35 @@
             "reference_face": 4,
             "pixels": 1285,
             "expected": 0.9685976256629294,
-            "measured": 1.0579223999176215,
-            "relative_error": 0.09222072394979941
+            "measured": 0.9657969175733544,
+            "relative_error": 0.002891508316116398
           }
         ],
-        "lit_fraction": 0.5301991511589944,
+        "lit_fraction": 0.8739797584067908,
         "reference_lit_fraction": 0.8899208806329549,
-        "lit_fraction_error": 0.3597217294739605,
+        "lit_fraction_error": 0.015941122226164173,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.5301991511589944,
+        "peak_relative_lit_fraction": 0.8730003264773099,
+        "rim_band": {
+          "edge_px": 42.868257487329565,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946258,
+          "rim_weight_zero": {
+            "lit_fraction": 0.8860594188703885,
+            "lit_fraction_error": 0.0038614617625664094,
+            "face_ratios": [
+              {
+                "face": 0,
+                "reference_face": 4,
+                "pixels": 1285,
+                "expected": 0.9685976256629294,
+                "measured": 0.9640060921564391,
+                "relative_error": 0.004740393105287399
+              }
+            ],
+            "face_ratio_error_max": 0.004740393105287399
+          }
+        },
         "phase_deg": 11.25
       },
       {
@@ -41,15 +61,35 @@
             "reference_face": 4,
             "pixels": 1081,
             "expected": 0.9685976256629294,
-            "measured": 1.0250284065083217,
-            "relative_error": 0.05826029235490826
+            "measured": 0.9659973468190255,
+            "relative_error": 0.002684581063394864
           }
         ],
-        "lit_fraction": 0.4164923812369286,
+        "lit_fraction": 0.66985360023902,
         "reference_lit_fraction": 0.6784140969162996,
-        "lit_fraction_error": 0.261921715679371,
+        "lit_fraction_error": 0.00856049667727965,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.4164923812369286,
+        "peak_relative_lit_fraction": 0.6692560501942038,
+        "rim_band": {
+          "edge_px": 42.86825748732979,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946253,
+          "rim_weight_zero": {
+            "lit_fraction": 0.6779205258440394,
+            "lit_fraction_error": 0.0004935710722602238,
+            "face_ratios": [
+              {
+                "face": 0,
+                "reference_face": 4,
+                "pixels": 1081,
+                "expected": 0.9685976256629294,
+                "measured": 0.9600694787044578,
+                "relative_error": 0.008804633350855795
+              }
+            ],
+            "face_ratio_error_max": 0.008804633350855795
+          }
+        },
         "phase_deg": 33.75
       },
       {
@@ -65,15 +105,35 @@
             "reference_face": 4,
             "pixels": 716,
             "expected": 0.9685976256629294,
-            "measured": 0.9966543091450768,
-            "relative_error": 0.02896629388591032
+            "measured": 0.9459397371250028,
+            "relative_error": 0.023392467560943153
           }
         ],
-        "lit_fraction": 0.2895073576455534,
+        "lit_fraction": 0.46225207933461293,
         "reference_lit_fraction": 0.46931894807821983,
-        "lit_fraction_error": 0.17981159043266642,
+        "lit_fraction_error": 0.007066868743606902,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.2895073576455534,
+        "peak_relative_lit_fraction": 0.4616122840690979,
+        "rim_band": {
+          "edge_px": 42.86825748732979,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946253,
+          "rim_weight_zero": {
+            "lit_fraction": 0.4689699296225208,
+            "lit_fraction_error": 0.0003490184556990128,
+            "face_ratios": [
+              {
+                "face": 0,
+                "reference_face": 4,
+                "pixels": 716,
+                "expected": 0.9685976256629294,
+                "measured": 0.9415790192755802,
+                "relative_error": 0.027894561860872913
+              }
+            ],
+            "face_ratio_error_max": 0.027894561860872913
+          }
+        },
         "phase_deg": 56.25
       },
       {
@@ -89,15 +149,35 @@
             "reference_face": 4,
             "pixels": 257,
             "expected": 0.9685976256629294,
-            "measured": 0.9628242956512952,
-            "relative_error": 0.005960503989138721
+            "measured": 0.9003330576612515,
+            "relative_error": 0.07047773625808362
           }
         ],
-        "lit_fraction": 0.11950718685831623,
+        "lit_fraction": 0.17782340862423,
         "reference_lit_fraction": 0.1900647948164147,
-        "lit_fraction_error": 0.07055760795809847,
+        "lit_fraction_error": 0.012241386192184706,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.11950718685831623,
+        "peak_relative_lit_fraction": 0.17741273100616017,
+        "rim_band": {
+          "edge_px": 42.86825748732972,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946254,
+          "rim_weight_zero": {
+            "lit_fraction": 0.17905544147843944,
+            "lit_fraction_error": 0.011009353337975258,
+            "face_ratios": [
+              {
+                "face": 0,
+                "reference_face": 4,
+                "pixels": 257,
+                "expected": 0.9685976256629294,
+                "measured": 0.9006942594038311,
+                "relative_error": 0.07010482419118447
+              }
+            ],
+            "face_ratio_error_max": 0.07010482419118447
+          }
+        },
         "phase_deg": 78.75
       },
       {
@@ -112,7 +192,18 @@
         "reference_lit_fraction": 0,
         "lit_fraction_error": 0,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.38109000825763834,
+        "peak_relative_lit_fraction": 0.0008257638315441783,
+        "rim_band": {
+          "edge_px": 42.86825748732973,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946254,
+          "rim_weight_zero": {
+            "lit_fraction": 0.0008257638315441783,
+            "lit_fraction_error": 0.0008257638315441783,
+            "face_ratios": [],
+            "face_ratio_error_max": null
+          }
+        },
         "phase_deg": 101.25
       },
       {
@@ -127,7 +218,18 @@
         "reference_lit_fraction": 0,
         "lit_fraction_error": 0,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.24431636247198207,
+        "peak_relative_lit_fraction": 0.001601024655779699,
+        "rim_band": {
+          "edge_px": 42.86825748732976,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946253,
+          "rim_weight_zero": {
+            "lit_fraction": 0.001601024655779699,
+            "lit_fraction_error": 0.001601024655779699,
+            "face_ratios": [],
+            "face_ratio_error_max": null
+          }
+        },
         "phase_deg": 123.74999999999999
       },
       {
@@ -142,7 +244,18 @@
         "reference_lit_fraction": 0,
         "lit_fraction_error": 0,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.1492671253365241,
+        "peak_relative_lit_fraction": 0.0011965300628178283,
+        "rim_band": {
+          "edge_px": 42.8682574873296,
+          "root_cells": 42,
+          "rim_weight": 0.9987355759946258,
+          "rim_weight_zero": {
+            "lit_fraction": 0.0011965300628178283,
+            "lit_fraction_error": 0.0011965300628178283,
+            "face_ratios": [],
+            "face_ratio_error_max": null
+          }
+        },
         "phase_deg": 146.25
       },
       {
@@ -157,7 +270,18 @@
         "reference_lit_fraction": 0,
         "lit_fraction_error": 0,
         "threshold_linear_radiance": 0.009943946915316682,
-        "peak_relative_lit_fraction": 0.05431937172774869,
+        "peak_relative_lit_fraction": 0.0022905759162303663,
+        "rim_band": {
+          "edge_px": 42.86825748732986,
+          "root_cells": 42,
+          "rim_weight": 0.998735575994625,
+          "rim_weight_zero": {
+            "lit_fraction": 0.0022905759162303663,
+            "lit_fraction_error": 0.0022905759162303663,
+            "face_ratios": [],
+            "face_ratio_error_max": null
+          }
+        },
         "phase_deg": 168.75
       }
     ],
@@ -165,24 +289,29 @@
       "body": 5,
       "tick": 0,
       "reference_pixels": 257464,
-      "pixels": 259821,
-      "area_relative_error": 0.009154677935556021,
-      "centroid_error_px": 0.3173578920388523,
+      "pixels": 260675,
+      "area_relative_error": 0.012471646521455382,
+      "centroid_error_px": 0.4372645976866987,
       "face_ratios": [
         {
           "face": 2,
           "reference_face": 1,
           "pixels": 29162,
-          "expected": 0.28205386417902145,
-          "measured": 0.2309997906763598,
-          "relative_error": 0.18100823986675563
+          "expected": 0.3221384094990475,
+          "measured": 0.5357447282587924,
+          "relative_error": 0.6630886366264763
         }
       ],
-      "lit_fraction": 0.4860692553719676,
+      "lit_fraction": 0.5476896518653496,
       "reference_lit_fraction": 0.5737384644066743,
-      "lit_fraction_error": 0.08766920903470671,
-      "threshold_linear_radiance": 0.016717208105540334,
-      "peak_relative_lit_fraction": 0.46977726973570266
+      "lit_fraction_error": 0.02604881254132474,
+      "threshold_linear_radiance": 0.013010306832951877,
+      "peak_relative_lit_fraction": 0.47287235062817684,
+      "rim_band": {
+        "edge_px": 404.8568850868083,
+        "root_cells": 37,
+        "rim_weight": 0
+      }
     }
   }
 }

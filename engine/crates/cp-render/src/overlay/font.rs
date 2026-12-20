@@ -236,11 +236,80 @@ pub fn atlas_pixels() -> Vec<u8> {
     pixels
 }
 
+// The menu adds one row to the GPU texture. Keep the ASCII indices and the
+// debug text fallback unchanged, including the original six rows of pixels.
+const MENU: [(char, [u8; 8]); 10] = [
+    ('Ä', [10, 0, 14, 17, 31, 17, 17, 0]),
+    ('Ö', [10, 0, 14, 17, 17, 17, 14, 0]),
+    ('Ü', [10, 0, 17, 17, 17, 17, 14, 0]),
+    ('ä', [10, 0, 14, 1, 15, 17, 15, 0]),
+    ('ö', [0, 10, 0, 14, 17, 17, 14, 0]),
+    ('ü', [0, 10, 0, 17, 17, 19, 13, 0]),
+    ('ß', [12, 18, 18, 28, 18, 17, 22, 16]),
+    ('°', [6, 9, 6, 0, 0, 0, 0, 0]),
+    ('·', [0, 0, 0, 4, 4, 0, 0, 0]),
+    ('–', [0, 0, 0, 0, 31, 0, 0, 0]),
+];
+pub(super) const MENU_ATLAS_HEIGHT: u32 = ATLAS_HEIGHT + ATLAS_CELL;
+
+pub(super) fn menu_glyph_index(ch: char) -> u32 {
+    if ch.is_ascii() {
+        return glyph_index(ch);
+    }
+    MENU.iter()
+        .position(|(glyph, _)| *glyph == ch)
+        .map_or(UNKNOWN_GLYPH, |i| (GLYPH_COUNT + i) as u32)
+}
+
+pub(super) fn menu_atlas_pixels() -> Vec<u8> {
+    let mut atlas = atlas_pixels();
+    atlas.resize((ATLAS_WIDTH * MENU_ATLAS_HEIGHT) as usize, 0);
+    for (i, (_, rows)) in MENU.iter().enumerate() {
+        for (y, bits) in rows.iter().enumerate() {
+            let start =
+                (ATLAS_HEIGHT as usize + y) * ATLAS_WIDTH as usize + i * ATLAS_CELL as usize;
+            for x in 0..GLYPH_WIDTH {
+                if bits & (1 << (GLYPH_WIDTH - 1 - x)) != 0 {
+                    atlas[start + x as usize] = 255;
+                }
+            }
+        }
+    }
+    atlas
+}
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn menu_glyphs_extend_the_ascii_atlas_without_changing_debug_text() {
+        let atlas = menu_atlas_pixels();
+        assert_eq!(atlas.len(), (ATLAS_WIDTH * MENU_ATLAS_HEIGHT) as usize);
+        assert!(atlas.starts_with(&atlas_pixels()));
+        let mut seen: std::collections::BTreeSet<_> = GLYPHS.into_iter().collect();
+        for ch in "ÄÖÜäöüß°·–".chars() {
+            let index = menu_glyph_index(ch);
+            assert!(index > UNKNOWN_GLYPH);
+            let left = index % ATLAS_COLUMNS * ATLAS_CELL;
+            let top = index / ATLAS_COLUMNS * ATLAS_CELL;
+            let mut rows = [0; 8];
+            for y in 0..ATLAS_CELL {
+                for x in 0..ATLAS_CELL {
+                    let pixel = atlas[((top + y) * ATLAS_WIDTH + left + x) as usize];
+                    if pixel != 0 {
+                        assert!(x < GLYPH_WIDTH);
+                        rows[y as usize] |= 1 << (GLYPH_WIDTH - 1 - x);
+                    }
+                }
+            }
+            assert!(seen.insert(rows), "{ch} must have its own glyph");
+        }
+        for ch in "E4é".chars() {
+            assert_eq!(menu_glyph_index(ch), glyph_index(ch));
+        }
+    }
 
     #[test]
     fn every_printable_character_has_its_own_glyph() {

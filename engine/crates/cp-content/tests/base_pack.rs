@@ -32,7 +32,7 @@ const COLOR: &[(&str, Kind)] = &[("color", Kind::Color)];
 /// `cp-content` must not depend on `cp-proctex`, so this table is a copy. It catches a misspelt
 /// recipe, parameter or variant in the base pack here, long before a texture is generated;
 /// the real check against the generator is `cpe content-check`.
-const RECIPES: [(&str, &[(&str, Kind)]); 22] = [
+const RECIPES: [(&str, &[(&str, Kind)]); 23] = [
     ("stone", COLOR),
     ("cobble", COLOR),
     ("gravel", COLOR),
@@ -86,6 +86,7 @@ const RECIPES: [(&str, &[(&str, Kind)]); 22] = [
         ],
     ),
     ("metal", COLOR),
+    ("regolith", COLOR),
 ];
 
 /// The foliage green that `cp-proctex` previews tinted textures with and suggests as a stand-in
@@ -196,6 +197,9 @@ fn loads_with_the_block_list_of_the_contract() {
         "basalt",
         "limestone",
         "slate",
+        "moon_dust",
+        "moon_rock",
+        "mare",
         "core",
         "water",
         "lava",
@@ -214,10 +218,10 @@ fn loads_with_the_block_list_of_the_contract() {
     expected.sort();
     let actual: Vec<&str> = registry.blocks().iter().map(|b| b.key.as_str()).collect();
     assert_eq!(actual, expected);
-    assert_eq!(registry.blocks().len(), 32);
+    assert_eq!(registry.blocks().len(), 35);
 
-    // 32 blocks; grass has six states and each of the four logs three.
-    assert_eq!(registry.state_count(), 32 + 5 + 4 * 2);
+    // 35 blocks; grass has six states and each of the four logs three.
+    assert_eq!(registry.state_count(), 35 + 5 + 4 * 2);
     let tables = registry.tables();
     assert_eq!(tables.flags.len(), registry.state_count());
     assert_eq!(tables.render.len(), registry.state_count());
@@ -576,7 +580,7 @@ fn physical_values_are_plausible() {
 #[test]
 fn all_art_is_own_and_procedural() {
     let registry = base();
-    assert_eq!(registry.textures().len(), 36);
+    assert_eq!(registry.textures().len(), 39);
     for texture in registry.textures() {
         assert_eq!(texture.provenance, Provenance::Own, "{}", texture.key);
         assert!(
@@ -936,7 +940,7 @@ fn tints_mark_what_follows_the_surroundings() {
 #[test]
 fn nothing_is_defined_in_vain() {
     let registry = base();
-    assert_eq!(registry.materials().len(), 36);
+    assert_eq!(registry.materials().len(), 39);
     let mut used_materials = vec![false; registry.materials().len()];
     for block in registry.blocks() {
         for material in block.faces.iter().flatten() {

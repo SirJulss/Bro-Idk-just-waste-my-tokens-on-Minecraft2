@@ -204,17 +204,16 @@ fn building_into_air_inserts_in_the_group() {
     );
 }
 
-#[test]
-fn walls_only_neighbours_are_built_with_the_group() {
-    // A dig in the boundary layer of an opaque level-1 leaf (inside the declared core, never
-    // split) towards a coarser opaque leaf: the level-1 leaf no longer shows cubes on the whole
-    // face they share, so the coarser neighbour must show its wall towards it in the flush that
-    // shows the dig. (A dig in the middle of the leaf leaves its faces solid and turns no wall
-    // on: the solid-face rule of `cp_stream::walls`.) The neighbour is a walls-only chunk
-    // without a mesh (Lazy), and the dig of one level-1 cell does not change the coarser cells
-    // of its halo, so it is not part of the receipt: built through the streaming queue (6
-    // frames behind here), the group waited for it for 7 frames; built with the group, it is
-    // applied when the group's own builds are.
+/// A settled view and a dig of one level-1 cell in the boundary layer of an opaque level-1 leaf,
+/// towards a coarser opaque leaf that is a walls-only chunk without a mesh.
+struct BoundaryDig {
+    h: Harness,
+    leaf: LodKey,
+    coarser: LodKey,
+    cell: IVec3,
+}
+
+fn boundary_dig() -> BoundaryDig {
     let spec = WorldSpec::small();
     let mut h = settled_near(&spec, 0);
     crate::mock::lock(&h.ctl).delay = (6, 6);
@@ -265,6 +264,26 @@ fn walls_only_neighbours_are_built_with_the_group() {
         "the dig must not change the coarser neighbour {coarser:?}: {:?}",
         receipt.dirty
     );
+    BoundaryDig {
+        h,
+        leaf: leaf.key,
+        coarser,
+        cell,
+    }
+}
+
+#[test]
+fn walls_only_neighbours_are_built_with_the_group() {
+    // A dig in the boundary layer of an opaque level-1 leaf (inside the declared core, never
+    // split) towards a coarser opaque leaf: the level-1 leaf no longer shows cubes on the whole
+    // face they share, so the coarser neighbour must show its wall towards it in the flush that
+    // shows the dig. (A dig in the middle of the leaf leaves its faces solid and turns no wall
+    // on: the solid-face rule of `cp_stream::walls`.) The neighbour is a walls-only chunk
+    // without a mesh (Lazy), and the dig of one level-1 cell does not change the coarser cells
+    // of its halo, so it is not part of the receipt: built through the streaming queue (6
+    // frames behind here), the group waited for it for 7 frames; built with the group, it is
+    // applied when the group's own builds are.
+    let BoundaryDig { mut h, coarser, .. } = boundary_dig();
     let start = h.sink.log.len();
     for _ in 0..10 {
         h.step();
@@ -298,6 +317,60 @@ fn walls_only_neighbours_are_built_with_the_group() {
         stats.group_frames_max <= 1,
         "the group waited {} frames (I11: at most 2; its builds take 0)",
         stats.group_frames_max
+    );
+}
+
+#[test]
+fn a_group_takes_the_last_wall_of_a_neighbour_away_without_a_false_alarm() {
+    // The dig is closed again: no wall of the coarser neighbour is needed any more, and the group
+    // that closes the hole removes it. Its mesh holds nothing but walls, so it shows nothing once
+    // its mask is empty, and the removal is that mask change (I9, I10). Until the sink accepts
+    // the group the neighbour keeps its wall: the hole is still open (I11).
+    let BoundaryDig {
+        mut h,
+        leaf,
+        coarser,
+        cell,
+    } = boundary_dig();
+    for _ in 0..10 {
+        h.step();
+    }
+    let display = |h: &Harness| h.held(GRID).get(&coarser).map(|item| item.display);
+    let open = display(&h).expect("the dig shows the coarser neighbour's wall");
+    assert!(!open.walls.is_empty());
+    let receipt = h.edit(GRID, &edits(cell, IVec3::splat(2), STONE));
+    assert!(receipt.class_changes.iter().any(|c| c.key == leaf));
+    assert!(!receipt.dirty.contains(&coarser));
+    let start = h.sink.log.len();
+    let groups = |h: &Harness| -> Vec<Op> {
+        let ops = h.sink.log[start..].iter();
+        ops.filter(|op| matches!(op, Op::Group { .. }))
+            .cloned()
+            .collect()
+    };
+    // A sink without room refuses the group: the frame shows what it showed before.
+    let (room, refusals) = (h.sink.max_items, h.sink.refusals);
+    h.sink.max_items = 0;
+    h.step();
+    h.step();
+    assert!(h.sink.refusals > refusals, "the sink refused the group");
+    assert!(groups(&h).is_empty());
+    assert_eq!(display(&h), Some(open), "the wall stays with the open hole");
+    h.sink.max_items = room;
+    for _ in 0..3 {
+        h.step();
+    }
+    let groups = groups(&h);
+    assert_eq!(groups.len(), 1, "one group");
+    let Op::Group { removes, .. } = &groups[0] else {
+        unreachable!()
+    };
+    assert!(removes.iter().any(|k| k.lod == coarser));
+    assert_eq!(display(&h), None);
+    assert_eq!(
+        h.streamer.stats().removed_while_drawn,
+        0,
+        "the streamer reports a hole that nobody can see"
     );
 }
 
@@ -350,6 +423,7 @@ fn a_failed_build_in_a_group_is_retried() {
 
 #[test]
 fn edit_groups_keep_the_resident_cap() {
+    const CAVES: usize = 48;
     // Caves dug into opaque leaves inside the core (walls only, not held) make each of them
     // meshed and turn on the walls of its walls-only neighbours: one receipt inserts many
     // chunks at once. A group whose inserts would carry the resident count over its hard cap
@@ -357,10 +431,12 @@ fn edit_groups_keep_the_resident_cap() {
     let spec = WorldSpec::small();
     let config = cp_stream::StreamConfig {
         max_resident: 150,
-        ..crate::mock::test_config(StreamMode::Settle)
+        // A fixed result order gives the dig the same starting cut under load.
+        ..crate::mock::test_config(StreamMode::DETERMINISTIC)
     };
     let mut h = Harness::new(config, &[(GRID, spec)], Setup::default());
-    let eye = spec.above(100.0, 50.0, 3.0);
+    // At this camera the settled cut has 48 diggable leaves and their group needs merges.
+    let eye = spec.above(-600.0, -400.0, 3.0);
     h.camera(eye, DVec3::new(1.0, 0.0, -0.6), DVec3::ZERO);
     h.settle(3000);
     h.streamer.set_mode(StreamMode::Realtime);
@@ -380,11 +456,11 @@ fn edit_groups_keep_the_resident_cap() {
         let centre = (b.min + b.max) / 2;
         caves.extend(edits(centre, IVec3::splat(cell), BlockStateId::AIR));
         dug += 1;
-        if dug == 48 {
+        if dug == CAVES {
             break;
         }
     }
-    assert!(dug >= 20, "{dug} opaque leaves to dig into");
+    assert_eq!(dug, CAVES, "{dug} opaque leaves to dig into");
     h.edit(GRID, &caves);
     let before = h.streamer.stats().groups_applied;
     let mut applied = None;

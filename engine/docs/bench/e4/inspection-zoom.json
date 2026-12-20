@@ -1,4 +1,284 @@
 {
+  "method": "consecutive frames; raw (reported): any RGB channel changes by more than 48 codes at the same pixel, over all pixels; residual (gated, L20, L27): each pixel reprojected into the previous frame with the displayed cameras and its scene depth, geometry at rest in the render frame at its depth-buffer depth; a pixel without geometry at infinity in the system frame, else at the distance of what the frame draws there without depth (map lines, markers and labels, sun, catalogue stars) or of the nearest geometry within 24 px (limb glow); compared on the pixels visible in both frames, a channel more than 48 codes outside the range of the previous frame's pixels around the reprojected position; depth_buffer_residual (reported, L27): the same with every pixel without geometry at infinity; disoccluded: outside the previous view, behind nearer geometry that has moved away, or background where the previous frame drew such depth-less content that has moved away (vacated), counted separately",
+  "frames": 3901,
+  "over_limit_share": 0.3399128428608049,
+  "max_changed_share": 0.24930796682098766,
+  "depth_buffer_residual_over_limit_share": 0.10099974365547296,
+  "depth_buffer_residual_max_share": 0.024598283179012345,
+  "residual_over_limit_share": 0,
+  "residual_max_share": 0.0031524946120501016,
+  "worst_frames": {
+    "raw": {
+      "frame": 3884,
+      "distance_m": 3.073949031870538,
+      "share": 0.24930796682098766
+    },
+    "depth_buffer_residual": {
+      "frame": 604,
+      "distance_m": 22268792.181247182,
+      "share": 0.024598283179012345
+    },
+    "residual": {
+      "frame": 346,
+      "distance_m": 21761.892585244525,
+      "share": 0.0031524946120501016
+    }
+  },
+  "bilinear_residual_over_limit_share": 0,
+  "disoccluded_share_max": 0.09382474922839507,
+  "disoccluded_share_mean": 0.007269625067448673,
+  "out_of_view_share_max": 0.08755111882716049,
+  "occluded_share_max": 0.016255787037037037,
+  "vacated_share_max": 0.011851369598765432,
+  "visible_share_min": 0.906175250771605,
+  "hidden_but_compared_pixels": 1193541,
+  "explained_at_content_depth_pixels": 13573146,
+  "explained_at_limb_depth_pixels": 1598791,
+  "residual_frames_over_limit": [],
+  "distance_bins": [
+    {
+      "from_m": 2,
+      "frames": 172,
+      "over_limit": 170,
+      "max_changed_share": 0.24930796682098766,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.00561187019464165,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.002868234688291333,
+      "disoccluded_max_share": 0.09382474922839507
+    },
+    {
+      "from_m": 20,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.06583188657407407,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0018991228898029588,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0018991228898029588,
+      "disoccluded_max_share": 0.05498649691358024
+    },
+    {
+      "from_m": 200,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.05134934413580247,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0018475115740740741,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0018475115740740741,
+      "disoccluded_max_share": 0.05253038194444445
+    },
+    {
+      "from_m": 2000,
+      "frames": 170,
+      "over_limit": 170,
+      "max_changed_share": 0.1527956211419753,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.007635269512942235,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0013687053520188277,
+      "disoccluded_max_share": 0.05342062114197531
+    },
+    {
+      "from_m": 20000,
+      "frames": 172,
+      "over_limit": 169,
+      "max_changed_share": 0.14092978395061728,
+      "depth_buffer_residual_over_limit": 30,
+      "depth_buffer_residual_max_share": 0.01808691447708648,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0031524946120501016,
+      "disoccluded_max_share": 0.04060474537037037
+    },
+    {
+      "from_m": 200000,
+      "frames": 172,
+      "over_limit": 16,
+      "max_changed_share": 0.01122974537037037,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.006383215842536589,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0012959868660362935,
+      "disoccluded_max_share": 0.015041956018518519
+    },
+    {
+      "from_m": 2000000,
+      "frames": 172,
+      "over_limit": 172,
+      "max_changed_share": 0.024343171296296297,
+      "depth_buffer_residual_over_limit": 79,
+      "depth_buffer_residual_max_share": 0.024342206790123458,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0009326045277235572,
+      "disoccluded_max_share": 0.0658077739197531
+    },
+    {
+      "from_m": 20000000,
+      "frames": 170,
+      "over_limit": 87,
+      "max_changed_share": 0.024598283179012345,
+      "depth_buffer_residual_over_limit": 87,
+      "depth_buffer_residual_max_share": 0.024598283179012345,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0007444062214018252,
+      "disoccluded_max_share": 0.01160252700617284
+    },
+    {
+      "from_m": 200000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0025496720679012348,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0025496720679012348,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.000269130967424542,
+      "disoccluded_max_share": 0.0002845293209876543
+    },
+    {
+      "from_m": 2000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0004243827160493827,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0004243827160493827,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00033662986244474303,
+      "disoccluded_max_share": 0.00007860725308641976
+    },
+    {
+      "from_m": 20000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.00021412037037037038,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.00021412037037037038,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00021412037037037038,
+      "disoccluded_max_share": 0.000059799382716049385
+    },
+    {
+      "from_m": 200000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0016705246913580247,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0016705246913580247,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0012970437628064381,
+      "disoccluded_max_share": 0.0002044753086419753
+    },
+    {
+      "from_m": 2000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.00021315586419753087,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.00021315586419753087,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00021315586419753087,
+      "disoccluded_max_share": 0.0000004822530864197531
+    },
+    {
+      "from_m": 20000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.00021508487654320989,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.00021508487654320989,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00021508487654320989,
+      "disoccluded_max_share": 0.0000014467592592592592
+    },
+    {
+      "from_m": 200000000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.0002719907407407407,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0002719907407407407,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00027054437289405803,
+      "disoccluded_max_share": 0.0000014467592592592592
+    },
+    {
+      "from_m": 2000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0002623456790123457,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0002623456790123457,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00019868865487780648,
+      "disoccluded_max_share": 0.000010127314814814815
+    },
+    {
+      "from_m": 20000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.006187307098765432,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.006187307098765432,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00019193959786242945,
+      "disoccluded_max_share": 0.00043933256172839504
+    },
+    {
+      "from_m": 200000000000000000,
+      "frames": 170,
+      "over_limit": 109,
+      "max_changed_share": 0.018813175154320988,
+      "depth_buffer_residual_over_limit": 109,
+      "depth_buffer_residual_max_share": 0.018813175154320988,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.000908203930858061,
+      "disoccluded_max_share": 0.0068658371913580245
+    },
+    {
+      "from_m": 2000000000000000000,
+      "frames": 172,
+      "over_limit": 89,
+      "max_changed_share": 0.022769097222222222,
+      "depth_buffer_residual_over_limit": 89,
+      "depth_buffer_residual_max_share": 0.022769097222222222,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0013596027899554605,
+      "disoccluded_max_share": 0.008893711419753087
+    },
+    {
+      "from_m": 20000000000000000000,
+      "frames": 172,
+      "over_limit": 0,
+      "max_changed_share": 0.0006751543209876543,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0006751543209876543,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00019436008509402832,
+      "disoccluded_max_share": 0.0003462577160493827
+    },
+    {
+      "from_m": 200000000000000000000,
+      "frames": 170,
+      "over_limit": 0,
+      "max_changed_share": 0.0006066743827160494,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0006066743827160494,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.0002454741605892923,
+      "disoccluded_max_share": 0.0002488425925925926
+    },
+    {
+      "from_m": 2000000000000000000000,
+      "frames": 301,
+      "over_limit": 0,
+      "max_changed_share": 0.0003949652777777778,
+      "depth_buffer_residual_over_limit": 0,
+      "depth_buffer_residual_max_share": 0.0003949652777777778,
+      "residual_over_limit": 0,
+      "residual_max_share": 0.00011236897921704381,
+      "disoccluded_max_share": 0.00003568672839506173
+    }
+  ],
   "catalogue": [
     {
       "distance_pc": 1000,
@@ -17,142 +297,6 @@
   "distance_min_m": 2,
   "distance_max_m": 1999999999999996600000,
   "distance_end_m": 2,
-  "max_changed_share": 0.2504451195987654,
-  "over_limit_share": 0.33940015380671623,
-  "distance_bins": [
-    {
-      "from_m": 2,
-      "frames": 172,
-      "over_limit": 170,
-      "max_changed_share": 0.2504451195987654
-    },
-    {
-      "from_m": 20,
-      "frames": 172,
-      "over_limit": 172,
-      "max_changed_share": 0.06719810956790123
-    },
-    {
-      "from_m": 200,
-      "frames": 172,
-      "over_limit": 172,
-      "max_changed_share": 0.0517578125
-    },
-    {
-      "from_m": 2000,
-      "frames": 170,
-      "over_limit": 170,
-      "max_changed_share": 0.13556037808641974
-    },
-    {
-      "from_m": 20000,
-      "frames": 172,
-      "over_limit": 166,
-      "max_changed_share": 0.13175009645061728
-    },
-    {
-      "from_m": 200000,
-      "frames": 172,
-      "over_limit": 22,
-      "max_changed_share": 0.01236400462962963
-    },
-    {
-      "from_m": 2000000,
-      "frames": 172,
-      "over_limit": 172,
-      "max_changed_share": 0.02427420910493827
-    },
-    {
-      "from_m": 20000000,
-      "frames": 170,
-      "over_limit": 81,
-      "max_changed_share": 0.024107349537037037
-    },
-    {
-      "from_m": 200000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.0022940779320987656
-    },
-    {
-      "from_m": 2000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.00014515817901234569
-    },
-    {
-      "from_m": 20000000000,
-      "frames": 170,
-      "over_limit": 0,
-      "max_changed_share": 0.0001470871913580247
-    },
-    {
-      "from_m": 200000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.0001461226851851852
-    },
-    {
-      "from_m": 2000000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.0002406442901234568
-    },
-    {
-      "from_m": 20000000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.0001480516975308642
-    },
-    {
-      "from_m": 200000000000000,
-      "frames": 170,
-      "over_limit": 0,
-      "max_changed_share": 0.0002425733024691358
-    },
-    {
-      "from_m": 2000000000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.0002888695987654321
-    },
-    {
-      "from_m": 20000000000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.006205150462962963
-    },
-    {
-      "from_m": 200000000000000000,
-      "frames": 170,
-      "over_limit": 110,
-      "max_changed_share": 0.019185956790123457
-    },
-    {
-      "from_m": 2000000000000000000,
-      "frames": 172,
-      "over_limit": 89,
-      "max_changed_share": 0.02240596064814815
-    },
-    {
-      "from_m": 20000000000000000000,
-      "frames": 172,
-      "over_limit": 0,
-      "max_changed_share": 0.00016493055555555556
-    },
-    {
-      "from_m": 200000000000000000000,
-      "frames": 170,
-      "over_limit": 0,
-      "max_changed_share": 0.00030574845679012347
-    },
-    {
-      "from_m": 2000000000000000000000,
-      "frames": 301,
-      "over_limit": 0,
-      "max_changed_share": 0.00020736882716049384
-    }
-  ],
   "checkpoints": [
     {
       "distance_m": 2,
@@ -161,7 +305,7 @@
       "stars": 4527,
       "markers": 0,
       "lines": 14,
-      "label_instances": 6,
+      "label_instances": 5,
       "volume_weight": 0,
       "representation_present": true,
       "orbit_samples": 755,
@@ -175,7 +319,7 @@
       "stars": 5440,
       "markers": 8,
       "lines": 15,
-      "label_instances": 45,
+      "label_instances": 65,
       "volume_weight": 0,
       "representation_present": true,
       "orbit_samples": 7943,
@@ -189,7 +333,7 @@
       "stars": 5440,
       "markers": 8,
       "lines": 1,
-      "label_instances": 20,
+      "label_instances": 284,
       "volume_weight": 0,
       "representation_present": true,
       "orbit_samples": 0,
@@ -203,7 +347,7 @@
       "stars": 5441,
       "markers": 1,
       "lines": 0,
-      "label_instances": 29,
+      "label_instances": 41,
       "volume_weight": 0,
       "representation_present": true,
       "orbit_samples": 0,
@@ -217,7 +361,7 @@
       "stars": 15249,
       "markers": 1,
       "lines": 0,
-      "label_instances": 32,
+      "label_instances": 42,
       "volume_weight": 0,
       "representation_present": true,
       "orbit_samples": 0,
@@ -231,7 +375,7 @@
       "stars": 75334,
       "markers": 1,
       "lines": 0,
-      "label_instances": 20,
+      "label_instances": 41,
       "volume_weight": 0.16680623590946198,
       "representation_present": true,
       "orbit_samples": 0,
@@ -245,7 +389,7 @@
       "stars": 0,
       "markers": 1,
       "lines": 0,
-      "label_instances": 21,
+      "label_instances": 39,
       "volume_weight": 1,
       "representation_present": true,
       "orbit_samples": 0,

@@ -40,16 +40,16 @@
     "warm_up_frames": 60,
     "frame_hz": 60,
     "max_in_flight": 2,
-    "disk_cache": "fresh target\\repair-tmp\\cpe-mesh-cache-8028-1796162821634243800"
+    "disk_cache": "fresh <lokal>"
   },
   "method": "untimed replay in Deterministic mode (results of frame n applied at n + 4, clock floor(n * 1000 / 60) ms) after a deterministic settle at the route's start, without temporal anti-aliasing; cp-stream validates its invariants after every update of the settle and of the replay (invariant_failures counts both, first_error names the first with its stream frame) and compares the incremental walk with a full walk every 64th frame; every 30th frame is rendered and its full depth read back: background pixels not connected to the image border through background pixels (4-neighbourhood) are enclosed. While a family fades the frame is rendered once per dither threshold, all pixels using that threshold, and a pixel counts once when it is a hole in at least one of the sixteen images. An enclosed pixel is a hole unless its line of sight passed through cutout (leaf) geometry (STREAMING.md 14 K3): the same frame and threshold rendered in the Overdraw view, which counts every front face without the alpha test, covers it (a depth-0 pixel has no opaque front face, so what covers it there is an alpha-tested cutout fragment); those are reported as enclosed_cutout_pixels",
   "settle": {
     "deterministic_updates": 57,
     "settled": true,
-    "seconds": 6.7874209,
+    "seconds": 6.3520227,
     "resident": 2913
   },
-  "wall_seconds": 96.1014511,
+  "wall_seconds": 79.7057157,
   "frames": {
     "count": 5401
   },
@@ -66,24 +66,24 @@
   },
   "background": {
     "frames_checked": 181,
-    "enclosed_pixels": 381,
+    "enclosed_pixels": 382,
     "enclosed_cutout_pixels": 53,
-    "frames_with_holes": 119,
+    "frames_with_holes": 120,
     "worst_frame": 3240,
     "worst_t": 54,
     "worst_pixels": 20,
     "sight": {
       "method": "the ray through the centre of each hole pixel (at most 64 a checked frame) followed through the cut, cell by cell of the finest chunk at each point, until it leaves the root box: solid = a cube, fluid or level >= 2 leaf cell of a shown chunk first (the pixel should show it: a crack in a drawn surface), unsealed = matter of a cut leaf that is not shown (an Opaque leaf, or a cell that is not air of a Mixed one: nothing seals it, a crack of residency or walls), cutout = a level 0-1 leaf cell first, clear = no matter (the sky through a gap); of the clear ones, clear_near_leaf = the ray passed a leaf cell (a face neighbour of a cell it crossed), clear_under_leaf = it passed under a leaf cell (the upper neighbour, along the up of the cube face, of a cell it crossed: sky under or through crowns), clear_under_other = under other matter only (an overhang or arch), clear_no_lid = under no matter (a notch whose sides lie at different depths, enclosed only in the image); a diagnosis, the gate counts every hole",
-      "traced": 381,
+      "traced": 382,
       "solid": 0,
       "unsealed": 0,
       "cutout": 0,
-      "clear": 381,
+      "clear": 382,
       "clear_near_leaf": 183,
-      "clear_other": 198,
+      "clear_other": 199,
       "clear_under_leaf": 10,
       "clear_under_other": 2,
-      "clear_no_lid": 369,
+      "clear_no_lid": 370,
       "solid_examples": [],
       "unsealed_examples": [],
       "clear_examples": [
@@ -201,8 +201,8 @@
   "stream": {
     "resident_max": 3737,
     "in_frustum_max": 1313,
-    "completed": 187564,
-    "non_empty": 88744,
+    "completed": 187588,
+    "non_empty": 88760,
     "failed": 0,
     "refusals": 0,
     "receipts": 0,

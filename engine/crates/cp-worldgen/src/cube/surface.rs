@@ -7,10 +7,12 @@
 //! have different `Z_F`, and only the exact form keeps their cells bit-identical where both
 //! evaluate the same `H'`.
 
+use cp_core::det;
 use cp_core::ids::BlockStateId;
 use cp_core::math::DVec3;
+use cp_core::noise::Fbm;
 
-use super::field::CubeField;
+use super::field::{CubeField, Ground};
 use crate::palette::TerrainPalette;
 use crate::region::{cell_size, centre};
 
@@ -38,6 +40,43 @@ pub(crate) const EDGE_STONE: f64 = 20.0;
 /// The deepest layer of any surface kind (m): every cell whose centre lies deeper below the
 /// surface (and that is not a column's top ground cell) is stone.
 pub(crate) const DEEPEST_LAYER: f64 = 4.0;
+
+/// Solid mare rock follows the plains before excavation. Convert the vertical distance
+/// to the boundary to roughly four metres either side using the local plain gradient.
+/// At a shared point the two charts have different neighbours, so use one common slope.
+pub(crate) fn dry_material(
+    seed: u64,
+    p: DVec3,
+    delta: f64,
+    ground: Ground,
+    (plain_slope, slope): (f64, f64),
+    palette: &TerrainPalette,
+) -> BlockStateId {
+    if ground.boulder {
+        return palette.stone;
+    }
+    let gradient = if delta == 0.0 {
+        0.08
+    } else {
+        det::max(plain_slope, 0.01)
+    };
+    let width = 4.0 * gradient;
+    let mare = if ground.plain.abs() < width {
+        let noise = Fbm::new(1, 2.0, 0.5).sample3(seed ^ 0x4d41_5245, p * 0.6);
+        ground.plain < width * noise
+    } else {
+        ground.plain < 0.0
+    };
+    if mare {
+        palette.water
+    } else if ground.rock || (delta > 0.0 && slope > 0.45) {
+        // The shared regolith recipe uses #6a6968 here versus #7f7d7a on the plains
+        // (16% less sRGB luma). Deep highland bowls never become pools of mare.
+        palette.stone
+    } else {
+        palette.grass
+    }
+}
 
 /// What the top of a ground column is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +356,36 @@ pub(crate) fn reference_state(spec: &ColumnSpec, h: i64) -> BlockStateId {
 mod tests {
     use super::*;
     use cp_core::hash::Rng;
+
+    #[test]
+    fn mare_mixes_over_eight_metres_and_does_not_flood_highland_floors() {
+        let palette = crate::palette::numbered_palette();
+        let state = |x: f64, y: f64, rock: bool| {
+            let ground = Ground {
+                height: -30.0,
+                plain: x * 0.1,
+                rock,
+                boulder: false,
+            };
+            dry_material(
+                13,
+                DVec3::new(x, y, 2750.0),
+                300.0,
+                ground,
+                (0.1, 0.0),
+                &palette,
+            )
+        };
+        let mut dark = 0;
+        for i in 0..256 {
+            let y = f64::from(i);
+            assert_eq!(state(-4.0, y, false), palette.water);
+            assert_eq!(state(4.0, y, false), palette.grass);
+            assert_eq!(state(4.0, y, true), palette.stone);
+            dark += usize::from(state(0.0, y, false) == palette.water);
+        }
+        assert!((80..180).contains(&dark));
+    }
 
     #[test]
     fn row_thresholds_match_the_exact_predicate() {

@@ -11,8 +11,13 @@
           "first_error": null,
           "depth_frames": 176,
           "magenta_pixels": 0,
-          "enclosed_pixels": 33,
-          "enclosed_cutout_pixels": 44385,
+          "enclosed_pixels": 16,
+          "enclosed_cutout_pixels": 44290,
+          "crack_pixels": 0,
+          "aperture_pixels": 16,
+          "crack_pixels_in_shown_data": 0,
+          "crack_pixels_lod_only": 0,
+          "crack_samples": [],
           "stream_invariant_failures": 0,
           "walk_mismatches": 0
         }
@@ -27,6 +32,11 @@
           "magenta_pixels": 0,
           "enclosed_pixels": 0,
           "enclosed_cutout_pixels": 0,
+          "crack_pixels": 0,
+          "aperture_pixels": 0,
+          "crack_pixels_in_shown_data": 0,
+          "crack_pixels_lod_only": 0,
+          "crack_samples": [],
           "stream_invariant_failures": 0,
           "walk_mismatches": 0
         }

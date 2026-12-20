@@ -14,7 +14,7 @@
     "tests": 12,
     "status": "pass",
     "output": [
-      "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 0.17s"
+      "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 0.17s"
     ]
   }
 ]

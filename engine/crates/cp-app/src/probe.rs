@@ -102,12 +102,37 @@ impl fmt::Display for ProbeInfo {
 /// # Errors
 /// A [`Failure`] for GPU, world or file problems.
 pub fn run(args: &ProbeArgs) -> Result<ProbeInfo, Failure> {
-    let mut info = match args.kind {
+    let info = match args.kind {
         ProbeKind::Holes => holes::run(args)?,
         ProbeKind::Pop => pop::run(args)?,
         ProbeKind::Silhouette => silhouette::run(args)?,
         ProbeKind::Fade => fade::run(args)?,
     };
+    finish(args, info)
+}
+
+/// Run G4 with the same four-session replay and measurement settings as the
+/// universe commands. Validate the settings before opening any GPU session.
+///
+/// # Errors
+/// A [`Failure`] for an unsupported probe, invalid settings or a replay or output error.
+pub fn run_e5(
+    args: &ProbeArgs,
+    choice: &crate::universe::options::E5Settings,
+) -> Result<ProbeInfo, Failure> {
+    if args.kind != ProbeKind::Fade {
+        return Err(Failure::new("the E5 probe renderer requires probe fade"));
+    }
+    let settings = crate::universe::measurement_settings(choice, Default::default())?;
+    if settings.ray_tracing.enabled {
+        return Err(Failure::new(
+            "the E5 fade probe requires the raster renderer",
+        ));
+    }
+    finish(args, fade::run_with_settings(args, Some(&settings))?)
+}
+
+fn finish(args: &ProbeArgs, mut info: ProbeInfo) -> Result<ProbeInfo, Failure> {
     if let Some(out) = &args.out {
         write_file(out, info.report.render().as_bytes())?;
         info.path = Some(out.clone());

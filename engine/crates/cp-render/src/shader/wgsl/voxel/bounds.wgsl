@@ -21,7 +21,7 @@ fn vs_bounds(
 ) -> BoundsVertex {
     let item = items[instance];
     let object = objects[item.object];
-    let bounds = item_bounds(item, object.anchor);
+    let bounds = item_bounds(item, object);
     var out: BoundsVertex;
     out.color = lod_color(item_level(item));
     if !bounds_in_frustum(object.local_to_clip, bounds) {

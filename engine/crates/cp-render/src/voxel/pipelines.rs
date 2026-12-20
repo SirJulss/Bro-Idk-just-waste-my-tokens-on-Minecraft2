@@ -2,6 +2,12 @@
 //! the per-frame buffers, the static index buffer and the frame graph declaration (contract
 //! §5.3 "No shader stutter").
 
+pub(crate) mod e5;
+pub(crate) mod lighting;
+pub(crate) mod resolve;
+
+pub(crate) use e5::{E5GraphOptions, graph_desc_e5};
+
 use cp_core::quad::{QUAD_INDEX_PATTERN, QUAD_VERTICES};
 
 use super::hiz::HiZLayouts;
@@ -57,7 +63,7 @@ pub const PASS_OVERLAY: &str = "overlay";
 /// Render and compute pipelines of the renderer, the overlay's included; all are created by
 /// [`VoxelRenderer::new`](super::VoxelRenderer::new) and none later (contract §5.3 "No shader
 /// stutter"; fewer than 64, docs/STREAMING.md §6.1).
-pub const PIPELINE_COUNT: usize = 23;
+pub const PIPELINE_COUNT: usize = 23 + super::far_body::FAR_BODY_PIPELINES;
 
 const _: () = assert!(PIPELINE_COUNT < 64);
 
@@ -83,6 +89,7 @@ pub(crate) struct GraphIds {
     pub(crate) after_lighting: Option<PassId>,
     pub(crate) taa: PassId,
     pub(crate) sky_layer: Option<PassId>,
+    pub(crate) far_terrain: Option<PassId>,
     pub(crate) composite: PassId,
     pub(crate) bounds: PassId,
     pub(crate) overlay_3d: Option<PassId>,
@@ -308,6 +315,7 @@ pub(crate) struct Modules<'a> {
     pub(crate) hiz: &'a wgpu::ShaderModule,
     pub(crate) gbuffer: &'a wgpu::ShaderModule,
     pub(crate) lighting: &'a wgpu::ShaderModule,
+    pub(crate) inactive_lighting: &'a wgpu::ShaderModule,
     pub(crate) taa: &'a wgpu::ShaderModule,
     pub(crate) composite: &'a wgpu::ShaderModule,
     pub(crate) bounds: &'a wgpu::ShaderModule,
@@ -610,7 +618,11 @@ pub(crate) fn create_pipelines(
         operation: wgpu::BlendOperation::Add,
     };
     let overdraw_targets = [Some(wgpu::ColorTargetState {
-        format: OVERDRAW_FORMAT,
+        format: if universe {
+            wgpu::TextureFormat::Rg16Float
+        } else {
+            OVERDRAW_FORMAT
+        },
         blend: Some(wgpu::BlendState {
             color: additive,
             alpha: additive,
@@ -719,8 +731,12 @@ pub(crate) fn create_pipelines(
     };
     let lighting = |label, mode: u8, simple: bool| {
         let eclipse = mode == 2;
+        let constants = [
+            ("lighting_mode", f64::from(mode)),
+            ("simple_surface", f64::from(simple)),
+        ];
         let coverage = (mode != 0).then_some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth16Unorm,
+            format: DEPTH_FORMAT,
             depth_write_enabled: Some(simple),
             depth_compare: Some(if simple {
                 wgpu::CompareFunction::Always
@@ -732,20 +748,29 @@ pub(crate) fn create_pipelines(
         });
         screen_with_options(
             label,
-            modules.lighting,
+            if mode == 0 {
+                modules.inactive_lighting
+            } else {
+                modules.lighting
+            },
             if eclipse {
                 &eclipse_render_layout
             } else {
                 &lighting_pipeline_layout
             },
-            "vs_fullscreen",
-            if eclipse { "fs_eclipse" } else { "fs_lighting" },
+            if mode == 0 {
+                "vs_fullscreen"
+            } else {
+                "vs_universe"
+            },
+            match mode {
+                0 => "fs_lighting",
+                2 => "fs_eclipse",
+                _ => "fs_universe",
+            },
             wgpu::PrimitiveTopology::TriangleList,
             &[Some(hdr_target.clone())],
-            &[
-                ("lighting_mode", f64::from(mode)),
-                ("simple_surface", f64::from(simple)),
-            ],
+            if mode == 0 { &[] } else { &constants },
             coverage,
         )
     };
@@ -918,11 +943,12 @@ pub(crate) fn graph_desc(universe: bool) -> (FrameGraphDesc, GraphIds) {
     let material = transient("voxel.material", MATERIAL_FORMAT, probe);
     // The depth can be read back for the probes (docs/STREAMING.md §6.10).
     let depth = transient("voxel.depth", DEPTH_FORMAT, wgpu::TextureUsages::COPY_SRC);
-    let overdraw = transient("voxel.overdraw", OVERDRAW_FORMAT, none);
-    let hdr = transient("voxel.hdr", HDR_FORMAT, probe);
-    let sky = universe.then(|| transient("sky", HDR_FORMAT, probe));
+    // Motion is consumed by TAA before E4 draws the optional overdraw view.
     let velocity =
         universe.then(|| transient("voxel.velocity", wgpu::TextureFormat::Rg16Float, probe));
+    let overdraw = velocity.unwrap_or_else(|| transient("voxel.overdraw", OVERDRAW_FORMAT, none));
+    let hdr = transient("voxel.hdr", HDR_FORMAT, probe);
+    let sky = universe.then(|| transient("sky", HDR_FORMAT, probe));
     let cull = desc.compute_pass(PASS_CULL, &[], &[]);
     let mut gbuffer_targets = vec![albedo, normal, material, depth];
     gbuffer_targets.extend(velocity);
@@ -932,7 +958,7 @@ pub(crate) fn graph_desc(universe: bool) -> (FrameGraphDesc, GraphIds) {
     let hiz = desc.compute_pass(PASS_HIZ, &[depth], &[]);
     let cull_late = desc.compute_pass(PASS_CULL_LATE, &[], &[]);
     let gbuffer_late = desc.render_pass(PASS_GBUFFER_LATE, &gbuffer_targets, &gbuffer_targets);
-    let overdraw_pass = desc.render_pass(PASS_OVERDRAW, &[], &[overdraw]);
+    let legacy_overdraw = (!universe).then(|| desc.render_pass(PASS_OVERDRAW, &[], &[overdraw]));
     let eclipse = universe.then(|| desc.compute_pass("eclipse_tiles", &[material, depth], &[]));
     let lighting = desc.render_pass(PASS_LIGHTING, &[albedo, normal, material, depth], &[hdr]);
     // The history textures of temporal anti-aliasing live outside the transient pool.
@@ -941,7 +967,10 @@ pub(crate) fn graph_desc(universe: bool) -> (FrameGraphDesc, GraphIds) {
     let mut taa_inputs = vec![hdr, depth];
     taa_inputs.extend(velocity);
     let taa = desc.render_pass(PASS_TAA, &taa_inputs, &[]);
-    let sky_layer = sky.map(|sky| desc.render_pass("sky_layer", &[depth], &[sky]));
+    let overdraw_pass =
+        legacy_overdraw.unwrap_or_else(|| desc.render_pass(PASS_OVERDRAW, &[], &[overdraw]));
+    let far_terrain = universe.then(|| desc.render_pass("far_terrain", &[depth, material], &[hdr]));
+    let sky_layer = sky.map(|sky| desc.render_pass("sky_layer", &[depth, material, hdr], &[sky]));
     let mut composite_inputs = vec![hdr, albedo, normal, depth, overdraw];
     composite_inputs.extend(sky);
     let composite = desc.render_pass(PASS_COMPOSITE, &composite_inputs, &[]);
@@ -959,6 +988,7 @@ pub(crate) fn graph_desc(universe: bool) -> (FrameGraphDesc, GraphIds) {
         sky,
         velocity,
         sky_layer,
+        far_terrain,
         after_lighting,
         overlay_3d,
         cull,
@@ -1070,7 +1100,7 @@ mod tests {
         assert_eq!(legacy.passes().len(), 11);
         let (desc, ids) = graph_desc(true);
         desc.validate().unwrap();
-        assert_eq!(desc.passes().len(), 15);
+        assert_eq!(desc.passes().len(), 16);
         assert!(ids.cull < ids.gbuffer && ids.gbuffer < ids.hiz && ids.hiz < ids.cull_late);
         assert!(ids.cull_late < ids.gbuffer_late && ids.gbuffer_late < ids.lighting);
         assert!(ids.lighting < ids.taa && ids.taa < ids.composite && ids.composite < ids.bounds);
@@ -1091,11 +1121,12 @@ mod tests {
                 PASS_HIZ,
                 PASS_CULL_LATE,
                 PASS_GBUFFER_LATE,
-                PASS_OVERDRAW,
                 "eclipse_tiles",
                 PASS_LIGHTING,
                 "after_lighting",
                 PASS_TAA,
+                PASS_OVERDRAW,
+                "far_terrain",
                 "sky_layer",
                 PASS_COMPOSITE,
                 PASS_BOUNDS,

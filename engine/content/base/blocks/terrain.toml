@@ -97,6 +97,27 @@ density = 2950.0
 tags = ["rock"]
 
 [[block]]
+key = "cubeplanet:moon_dust"
+faces = { all = "cubeplanet:moon_dust" }
+hardness = 0.8
+density = 1500.0
+tags = ["granular"]
+
+[[block]]
+key = "cubeplanet:moon_rock"
+faces = { all = "cubeplanet:moon_rock" }
+hardness = 5.0
+density = 2800.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:mare"
+faces = { all = "cubeplanet:mare" }
+hardness = 7.0
+density = 3100.0
+tags = ["rock"]
+
+[[block]]
 key = "cubeplanet:limestone"
 faces = { all = "cubeplanet:limestone" }
 hardness = 4.5

@@ -92,6 +92,23 @@ key = "cubeplanet:slate"
 provenance = "own"
 procedural = { recipe = "slate", seed = 113, params = { color = "#77797e" } }
 
+# The Moon-like ground of airless Kiesel: neutral greys (owner's reference, 19 December 2026).
+# Gravel and basalt read as cream land and lilac sea there (look round 1 of 20 December 2026).
+[[texture]]
+key = "cubeplanet:moon_dust"
+provenance = "own"
+procedural = { recipe = "regolith", seed = 120, params = { color = "#7f7d7a" } }
+
+[[texture]]
+key = "cubeplanet:moon_rock"
+provenance = "own"
+procedural = { recipe = "regolith", seed = 121, params = { color = "#6a6968" } }
+
+[[texture]]
+key = "cubeplanet:mare"
+provenance = "own"
+procedural = { recipe = "regolith", seed = 122, params = { color = "#545454" } }
+
 # The planet core: the columns of basalt in the dark red of cooled magma, so that it cannot be
 # mistaken for the blue-grey basalt above it.
 [[texture]]

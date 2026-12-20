@@ -191,6 +191,53 @@ fn caps_hold_under_a_one_pixel_stress_test_with_slow_drains() {
 }
 
 #[test]
+fn drawn_stays_sorted_and_matches_the_sink_across_grid_changes() {
+    let first = GridId::Body(BodyId(1));
+    let second = GridId::Body(BodyId(2));
+    let spec = WorldSpec::small();
+    let mut h = Harness::new(
+        test_config(StreamMode::Settle),
+        &[(second, spec)],
+        Setup::default(),
+    );
+    // The second grid changes slots twice. Compare to the independent sink, even
+    // while a cut is changing and uploads are pending.
+    let check = |h: &Harness| {
+        for id in [first, second] {
+            let actual = h.streamer.drawn(id);
+            let expected = h.held(id);
+            assert_eq!(actual.len(), expected.len(), "grid {id:?}");
+            for (chunk, (key, item)) in actual.iter().zip(expected) {
+                assert_eq!(chunk.key, key);
+                assert_eq!(chunk.display, item.display);
+                assert_eq!(chunk.regular_quads, item.mesh.regular);
+                assert_eq!(chunk.resident, item.resident_at < h.sink.flushes);
+            }
+        }
+    };
+    for (stage, height) in [(0, 2500.), (1, 150.), (2, 650.), (3, 2500.)] {
+        if stage == 1 || stage == 3 {
+            h.add(first, spec);
+        } else if stage == 2 {
+            h.streamer.remove_grid(first, &mut h.sink);
+            h.grids.retain(|g| g.grid != first);
+        }
+        check(&h);
+        h.camera(spec.above(0., 0., height), DVec3::NEG_Z, DVec3::ZERO);
+        for _ in 0..3000 {
+            let report = h.step();
+            check(&h);
+            if report.settled {
+                break;
+            }
+        }
+        assert!(h.streamer.is_settled());
+        assert!(!h.held(second).is_empty());
+        assert_eq!(!h.held(first).is_empty(), stage == 1 || stage == 3);
+    }
+}
+
+#[test]
 fn a_regrown_grid_id_shows_only_its_new_world() {
     // Revisions are session-local counters that start at 0 in every world, and the memory
     // cache is keyed by (chunk, revision). A grid removed and added again under the same id

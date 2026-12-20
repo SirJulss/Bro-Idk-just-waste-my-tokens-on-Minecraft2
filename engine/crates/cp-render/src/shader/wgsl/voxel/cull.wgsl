@@ -154,7 +154,7 @@ fn cull_count(
 const PUSH_REACH: f32 = 1.4143;
 
 fn hiz_occluded(item: DrawItem, object: Object) -> bool {
-    let bounds = item_bounds(item, object.anchor);
+    let bounds = item_bounds(item, object);
     var lo = vec2<f32>(1e30);
     var hi = vec2<f32>(-1e30);
     var w_min = 1e30;

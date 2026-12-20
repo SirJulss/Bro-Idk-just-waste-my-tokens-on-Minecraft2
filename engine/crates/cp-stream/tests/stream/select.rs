@@ -7,6 +7,7 @@
 
 use cp_core::coords::LodKey;
 use cp_core::det;
+use cp_core::face::Face;
 use cp_core::hash::Rng;
 use cp_core::math::{DAabb, DVec3, Frustum, Mat3};
 use cp_stream::{FadeCmd, Governor, StreamConfig, StreamMode, ViewDesc, ViewId, ViewKind};
@@ -267,6 +268,73 @@ fn incremental_walk_equals_a_full_walk() {
     assert_eq!(paths, 1000);
 }
 
+#[test]
+fn an_opaque_class_from_a_rebuilt_group_wakes_the_neighbours() {
+    // One build fails, so a chunk deep in the rock has no class and the chunk beside it towards
+    // the eye is not buried: it splits. A second later the failed chunk is rebuilt as a group
+    // (§5.4) and turns out Opaque. The shell is closed now, and a full walk merges the split
+    // neighbour again; so must the incremental walk of an eye that stands still (§7.5).
+    let spec = WorldSpec {
+        declare_shape: false,
+        cube_frame: false,
+        ..WorldSpec::small()
+    };
+    let tau = 12.0;
+    let config = StreamConfig {
+        tau_px: tau,
+        skyline_gain: 1.0,
+        ..test_config(StreamMode::Inline)
+    };
+    let eye = spec.above(100.0, -50.0, 20.0);
+    let start = || {
+        let mut h = Harness::new(config.clone(), &[(GRID, spec)], Setup::default());
+        h.camera(eye, DVec3::new(1.0, 0.2, -0.1), DVec3::ZERO);
+        h
+    };
+    let mut h = start();
+    h.settle(3000);
+    let cut = h.streamer.cut(GRID);
+    let buried = |key: LodKey| {
+        let leaf = cut.iter().find(|leaf| leaf.key == key);
+        leaf.is_some_and(|leaf| leaf.class == Some(NodeClass::Opaque))
+    };
+    // A buried leaf that only its shell keeps from splitting, and a neighbour of its level that
+    // is too far away to split itself.
+    let (near, far) = cut
+        .iter()
+        .filter(|l| l.key.level > 0 && l.never_split && reference_e(l.key, eye, tau) > 1.2)
+        .find_map(|leaf| {
+            Face::ALL
+                .map(|f| LodKey::new(leaf.key.level, leaf.key.pos + f.normal()))
+                .into_iter()
+                .find(|&key| buried(key) && reference_e(key, eye, tau) < 0.95)
+                .map(|far| (leaf.key, far))
+        })
+        .expect("a buried leaf at the refinement distance");
+    let mut h = start();
+    crate::mock::lock(&h.ctl).fail_once.push(far);
+    let leaf = |h: &Harness, key: LodKey| h.streamer.cut(GRID).into_iter().find(|l| l.key == key);
+    let (mut shown, mut split, mut rebuilt) = (false, None, None);
+    for frame in 0..600 {
+        h.step();
+        h.streamer
+            .check_walk()
+            .unwrap_or_else(|error| panic!("frame {frame}: {error}"));
+        let class = leaf(&h, far).and_then(|l| l.class);
+        let near_is_leaf = leaf(&h, near).is_some();
+        shown |= near_is_leaf;
+        if shown && !near_is_leaf {
+            split.get_or_insert(frame);
+        }
+        if split.is_some() && class == Some(NodeClass::Opaque) {
+            rebuilt.get_or_insert(frame);
+        }
+    }
+    println!("{near:?} split in frame {split:?}, {far:?} rebuilt in frame {rebuilt:?}");
+    assert!(split.is_some() && rebuilt.is_some());
+    assert!(leaf(&h, near).is_some_and(|l| l.never_split));
+}
+
 /// The test config with a walk budget of 64 visits per frame (the smallest allowed): a walk of
 /// the few hundred nodes of the test cuts takes several frames, as one of Heimat's 12,000–15,000
 /// nodes does with 6,000 visits.
@@ -394,6 +462,54 @@ fn a_moving_telescope_does_not_starve_the_walk() {
         complete >= 10,
         "{complete} complete walks in 300 frames of a moving telescope"
     );
+}
+
+#[test]
+fn a_telescope_opened_again_voids_the_remembered_thresholds() {
+    // After a telescope closes, the nodes the eye had split keep the merge threshold and their
+    // skyline flag for 20 s. Opened again within that time, the ordinary rule applies at once,
+    // and a resting eye brings no drift that would wake those nodes (§7.5).
+    let spec = WorldSpec::small();
+    // Without the silhouette band, only the skyline gain holds the split nodes at the horizon.
+    let config = StreamConfig {
+        silhouette_gain: 1.0,
+        skyline_max_altitude_m: 30.0,
+        ..test_config(StreamMode::Settle)
+    };
+    let setup = Setup {
+        job_delay: (6, 6),
+        ..Setup::default()
+    };
+    let mut h = Harness::new(config, &[(GRID, spec)], setup);
+    let eye = spec.above(60.0, -30.0, 25.0);
+    let forward = DVec3::new(1.0, 0.2, -0.3);
+    h.camera(eye, forward, DVec3::ZERO);
+    h.settle(5000);
+    h.streamer.set_mode(StreamMode::Realtime);
+    let leaves = |h: &Harness| -> Vec<LodKey> {
+        let mut keys: Vec<_> = h.streamer.cut(GRID).iter().map(|l| l.key).collect();
+        keys.sort_unstable();
+        keys
+    };
+    let before = leaves(&h);
+    let mut short = 0;
+    for frames in 1..=8 {
+        // An open telescope's pressure turns the skyline gain off and the eye's cut gets
+        // coarser. Here an eye above the skyline altitude does the same.
+        h.streamer.set_primary_aside(true);
+        h.camera(spec.above(60.0, -30.0, 35.0), forward, DVec3::ZERO);
+        complete_walks(&mut h, 300, &mut |_, _| {});
+        h.streamer.set_primary_aside(false);
+        h.camera(eye, forward, DVec3::ZERO);
+        complete_walks(&mut h, frames, &mut |_, _| {});
+        short += u32::from(leaves(&h) != before);
+        h.streamer.set_primary_aside(true);
+        let complete = complete_walks(&mut h, 30, &mut |_, _| {});
+        assert!(complete > 0, "{frames} frames: no complete walk");
+        h.streamer.set_primary_aside(false);
+        complete_walks(&mut h, 300, &mut |_, _| {});
+    }
+    assert!(short > 0, "the eye had its cut back before every reopening");
 }
 
 /// The Primary frustum of the harness at `eye` looking along `forward`, built as the streamer

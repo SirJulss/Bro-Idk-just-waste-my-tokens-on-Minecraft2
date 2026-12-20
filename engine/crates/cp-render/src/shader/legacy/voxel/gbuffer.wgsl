@@ -1,0 +1,1203 @@
+// The G-buffer pass of the voxel pipeline (contract §5.3): indexed four-vertex quads pulled
+// from the quad pool, one shader set for draw path A, path B and direct draws.
+//
+// Vertex buffer 0 is the bucket (draw item, first quad) of the draw, an instance-step
+// Uint32x2 attribute addressed by the draw's first_instance. The shader never reads
+// @builtin(instance_index) and never relies on a base vertex: vertex_index is the index from
+// the static index buffer, 4 * quad + corner.
+//
+// Corners are placed on their lattice points exactly and then moved outward by a fraction of a
+// pixel along the quad's edges (edge_push), so that the T-junctions of greedy meshes leave no
+// cracks.
+//
+// Targets: albedo (Rgba8UnormSrgb, linear values in), normal and roughness (Rgb10a2Unorm,
+// octahedral render-space normal in rg, roughness in b, 0 in a for natural ground and 1 for
+// everything else), material (Rgba8Unorm: metallic in r, emissive e stored as e / (1 + e) in
+// g, translucency in b, openness to the sky in a). Depth32Float, reversed Z, compare Greater.
+
+#include "voxel/common.wgsl"
+#include "common/material.wgsl"
+#include "common/noise.wgsl"
+#include "common/octahedral.wgsl"
+#include "voxel/land.wgsl"
+#include "common/debug_view.wgsl"
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var<storage, read> items: array<DrawItem>;
+@group(0) @binding(2) var<storage, read> objects: array<Object>;
+@group(0) @binding(3) var<storage, read> quads: array<vec2<u32>>;
+@group(0) @binding(4) var<storage, read> materials: array<Material>;
+@group(1) @binding(0) var albedo_array: texture_2d_array<f32>;
+@group(1) @binding(1) var albedo_sampler: sampler;
+// The ground map (cp_render::voxel::GroundMap, one layer) or the face ground maps
+// (cp_render::voxel::FaceGroundMaps, one layer per face): r dryness, g canopy, b alpine,
+// a weight.
+@group(1) @binding(2) var ground_map: texture_2d_array<f32>;
+@group(1) @binding(3) var ground_sampler: sampler;
+
+// What the vertex shader hands the fragments: 11 components. The far levels draw quads of a
+// pixel or two, whose fragments cost little but their interpolants a lot (four more components
+// made the G-buffer pass a sixth slower at 1.0 M triangles), so the per-quad values travel as
+// few components as they can without losing a bit: the integers are packed into bit fields
+// (read them with the accessors below), the distance from the eye comes from the fragment's
+// depth, and what the material table holds (layers, tint class, variation, colour, roughness,
+// metallic, emission) the fragment reads from the table itself by the quad's material id
+// instead of an interpolant (its table is small and its entries are cached).
+//
+// Precision (docs/STREAMING.md §6.7): legacy items (up mode 0, the E2 scenes) interpolate their
+// absolute grid position in f32, as in E2, bit for bit; every other item interpolates the
+// offset from its quad's min cell corner (at most 32 cells, exact enough at any level) and
+// passes that corner relative to its object's lattice centre as integers, so that every floor,
+// cell hash, texel index and owner face is computed in integers wherever the item lies.
+struct VoxelVertex {
+    @builtin(position) position: vec4<f32>,
+    // Texture coordinates in tiles (one tile per metre): x image right, y image down.
+    @location(0) tex: vec2<f32>,
+    // Legacy items: the position in the grid in metres (exact at the corners, which are those
+    // before the edge push); other items: the offset from the quad's min cell corner (m, also
+    // before the edge push).
+    @location(1) grid: vec3<f32>,
+    // The face's render-space normal, octahedrally encoded as the G-buffer stores it
+    // ([`encoded_normal`]; once per quad here rather than in every fragment).
+    @location(2) @interpolate(flat) normal: vec2<f32>,
+    // Bit fields. x: the quad's material (bits 0-15), face index (bits 16-18), textured (bit 19),
+    // two-sided (bit 20: foliage of the cutout layer), the grid axis along which the texture's
+    // image up runs (bits 21-22), the item's fade level at the frame clock (bits 23-27), its
+    // fade role (bit 28: parent), its up mode (bits 29-31); y: LOD level (bits 0-4), fading
+    // (bit 5: a ramp or a static fade that does not keep every threshold), the debug colour
+    // that replaces the material's (bits 6-7: 0 none, 1 the colour of the LOD level, 2 the
+    // colour of the draw path, both exact as in E2, 3 the RGB8 colour of bits 8-31; tint class
+    // and variation then count as 0).
+    @location(3) @interpolate(flat) bits: vec2<u32>,
+    // Items other than legacy ones: the quad's min cell corner relative to the object's lattice
+    // centre (level-0 voxels), 21 bits per axis two's complement, x in bits 0-20 of the first
+    // word, y in bits 21-31 of the first and 0-9 of the second, z in bits 10-30 of the second.
+    // Zero for legacy items.
+    @location(4) @interpolate(flat) place: vec2<u32>,
+}
+
+// The packed `place` of a corner relative to the lattice centre (|each axis| < 2^20).
+fn pack_place(p: vec3<i32>) -> vec2<u32> {
+    let x = bitcast<u32>(p.x) & 0x1fffffu;
+    let y = bitcast<u32>(p.y) & 0x1fffffu;
+    let z = bitcast<u32>(p.z) & 0x1fffffu;
+    return vec2<u32>(x | (y << 21u), (y >> 11u) | (z << 10u));
+}
+
+fn unpack_place(w: vec2<u32>) -> vec3<i32> {
+    let x = w.x & 0x1fffffu;
+    let y = (w.x >> 21u) | ((w.y & 0x3ffu) << 11u);
+    let z = (w.y >> 10u) & 0x1fffffu;
+    // Sign-extend the 21-bit fields.
+    return (bitcast<vec3<i32>>(vec3<u32>(x, y, z) << vec3<u32>(11u))) >> vec3<u32>(11u);
+}
+
+// The material of the fragment's quad. The fragment entry points read it once and hand it to
+// the helpers below: one read per field instead cost the G-buffer pass 2-3.5 % in the
+// calibration bench.
+fn material_of(v: VoxelVertex) -> Material {
+    return materials[v.bits.x & 0xffffu];
+}
+
+// Which debug colour replaces the material's: 0 none, 1 LOD level, 2 draw path, 3 RGB8.
+fn debug_colour_kind(v: VoxelVertex) -> u32 {
+    return (v.bits.y >> 6u) & 3u;
+}
+
+// Whether a debug view replaced the material's colour.
+fn is_debug_coloured(v: VoxelVertex) -> bool {
+    return debug_colour_kind(v) != 0u;
+}
+
+fn texture_layer(m: Material) -> u32 {
+    return m.texture_layer & 0xffffu;
+}
+
+fn top_layer(m: Material) -> u32 {
+    return m.top_layer & 0xffffu;
+}
+
+fn variant_layer(m: Material) -> u32 {
+    return m.variant_layer & 0xffffu;
+}
+
+// The item's fade level at the frame clock, 0..16.
+fn fade_level_of(v: VoxelVertex) -> u32 {
+    return (v.bits.x >> 23u) & 31u;
+}
+
+// Whether the item's fade is a parent's (keeps the thresholds at or above its level).
+fn fade_parent_of(v: VoxelVertex) -> bool {
+    return ((v.bits.x >> 28u) & 1u) != 0u;
+}
+
+// The item's up mode: 0 legacy, 1-6 face index + 1, 7 per cell.
+fn up_code_of(v: VoxelVertex) -> u32 {
+    return v.bits.x >> 29u;
+}
+
+// Whether the item fades (a ramp, or a static fade that does not keep every threshold).
+fn is_fading(v: VoxelVertex) -> bool {
+    return ((v.bits.y >> 5u) & 1u) != 0u;
+}
+
+// The distance (m) from the eye along the view direction: clip w, which the fragment's depth
+// d = near / w gives back (reversed Z, contract §2.4).
+fn view_depth(v: VoxelVertex) -> f32 {
+    return frame.light.w / v.position.z;
+}
+
+fn face_of(v: VoxelVertex) -> u32 {
+    return (v.bits.x >> 16u) & 7u;
+}
+
+fn is_textured(v: VoxelVertex) -> bool {
+    return ((v.bits.x >> 19u) & 1u) != 0u;
+}
+
+fn is_two_sided(v: VoxelVertex) -> bool {
+    return ((v.bits.x >> 20u) & 1u) != 0u;
+}
+
+fn up_axis_of(v: VoxelVertex) -> u32 {
+    return (v.bits.x >> 21u) & 3u;
+}
+
+// The material's variation bits (0 in the debug views that colour items).
+fn variation_of(v: VoxelVertex, m: Material) -> u32 {
+    return select(m.variation & 0xfffu, 0u, is_debug_coloured(v));
+}
+
+// The material's tint class (0 in the debug views that colour items).
+fn tint_class_of(v: VoxelVertex, m: Material) -> u32 {
+    return select(m.tint_class & 3u, 0u, is_debug_coloured(v));
+}
+
+fn level_of(v: VoxelVertex) -> u32 {
+    return v.bits.y & 31u;
+}
+
+fn encoded_normal(v: VoxelVertex) -> vec2<f32> {
+    return v.normal;
+}
+
+// The colour of the fragment's quad before the variation of the land: textured quads the tint
+// of the material's class, untextured ones the material's average colour times it, or the
+// colour of a debug view.
+fn base_color(v: VoxelVertex, m: Material) -> vec3<f32> {
+    switch debug_colour_kind(v) {
+        case 1u: {
+            return lod_color(level_of(v));
+        }
+        case 2u: {
+            return draw_mode_color(frame.mode.y);
+        }
+        case 3u: {
+            return unpack4x8unorm(v.bits.y).yzw;
+        }
+        default: {}
+    }
+    let tint = frame.tints[m.tint_class & 3u].rgb;
+    return select(m.average_color * tint, tint, is_textured(v));
+}
+
+// The G-buffer's roughness and metallic of the fragment's material (each clamped to 0..1)
+// and its emissive code e / (1 + e) of the material's emission e >= 0.
+fn surface_terms(m: Material) -> vec3<f32> {
+    let emissive = max(m.emissive, 0.0);
+    return vec3<f32>(
+        clamp(m.roughness, 0.0, 1.0),
+        clamp(m.metallic, 0.0, 1.0),
+        emissive / (1.0 + emissive),
+    );
+}
+
+// The sides of grass cells (tint class grass, x and z faces, materials with
+// VARIATION_TOP_LAYER) turn into grass with distance: from GRASS_SIDE_NEAR on more and more of
+// their pixels show the block's top texture at the face's own coordinates instead of the side
+// texture (an ordered dither that temporal anti-aliasing averages into a fade, so that each
+// pixel samples one texture), GRASS_BANK_SHADE as bright and darker towards the foot of the
+// face by up to GRASS_BANK_FOOT, and from GRASS_SIDE_FAR on the face shows that bank of grass
+// alone. The one-metre steps of a hillside then read as grassy banks from a few metres on
+// instead of drawing brown contour lines and orange shards, while the soil of the steps at
+// one's feet stays. Not a squeeze of the texture: a squeeze that follows the depth moved the
+// edge of the soil along a long face and cut it into triangles, and the fringe stretched over
+// the face drew vertical stripes repeated in every block (beauty review E2, round 6). The far
+// LOD levels draw these faces in the colour of the top (cp-app's material table).
+const GRASS_SIDE_NEAR: f32 = 3.0;
+const GRASS_SIDE_FAR: f32 = 18.0;
+const GRASS_BANK_SHADE: f32 = 0.95;
+const GRASS_BANK_FOOT: f32 = 0.12;
+// The bank's shade fades out between these distances (m).
+const GRASS_BANK_FLAT: vec2<f32> = vec2<f32>(30.0, 70.0);
+// The most anisotropy foliage is sampled with (see surface_color).
+const FOLIAGE_ANISOTROPY: f32 = 4.0;
+
+// Edge overlap, a recorded deviation from the exact lattice positions of contract §5.3.
+// Greedy meshing leaves T-junctions everywhere: corners of one quad that lie on an edge of
+// another, inside a chunk, across chunk borders (each chunk is meshed alone) and against LOD
+// walls. After the f32 transform and the rasteriser's subpixel snapping such a corner sits a
+// few thousandths of a pixel off that edge, and pixel centres in the sliver between the two
+// belong to neither quad: the background shows through, and the holes flicker as the camera
+// moves. Every corner therefore moves outward along both edges of its quad, far enough that
+// each edge of the quad moves frame.raster.w pixels away from its old line on screen.
+// Neighbouring quads overlap by that much instead, which the depth test hides (a common plane,
+// or a face behind its neighbour), and silhouettes grow by the same fraction of a pixel.
+//
+// Returns the moves in metres along u and v of a corner at `clip`, where `u_dir` and `v_dir`
+// are the clip-space images of the unit vectors of u and v. A move along u shifts the edges
+// along v sideways by |s_u x s_v| / |s_v| pixels per metre (s: pixels per metre on screen),
+// which is small for a quad seen at a grazing angle even where s_u is not, because all its
+// directions then project onto nearly one screen line. Rates below 1 / OVERLAP_STRETCH_MAX of
+// the rate across the view ray count as that much, which bounds a move to OVERLAP_STRETCH_MAX
+// overlaps at the corner's depth (overlap * depth / focal length metres). On top of that a
+// corner never slides more than OVERLAP_SLIDE_MAX_PX pixels along an edge on screen: the
+// sides of terraces seen obliquely from far above would otherwise grow into flags and spikes.
+fn edge_push(clip: vec4<f32>, u_dir: vec4<f32>, v_dir: vec4<f32>) -> vec2<f32> {
+    // Depth in metres. Corners in front of the near plane are clipped away; they only need a
+    // finite push.
+    let depth = max(clip.w, frame.light.w);
+    // Pixels per metre along u and v: the derivatives of the pixel position.
+    let to_pixels = frame.viewport.xy * (0.5 / (depth * depth));
+    let su = (u_dir.xy * depth - clip.xy * u_dir.w) * to_pixels;
+    let sv = (v_dir.xy * depth - clip.xy * v_dir.w) * to_pixels;
+    // Screen area per square metre of the quad's plane, over the length of the edge direction
+    // that each move pushes sideways.
+    let area = abs(su.x * sv.y - su.y * sv.x);
+    let rates = area / max(vec2<f32>(length(sv), length(su)), vec2<f32>(1e-30));
+    let least = max(frame.raster.z / (depth * OVERLAP_STRETCH_MAX), 1e-30);
+    let push = frame.raster.w / max(rates, vec2<f32>(least));
+    // The slide of the corner along u is |s_u| pixels per metre of the move along u.
+    let slide = OVERLAP_SLIDE_MAX_PX / max(vec2<f32>(length(su), length(sv)), vec2<f32>(1e-30));
+    return min(push, slide);
+}
+
+// Debug colours of the views that colour items (docs/STREAMING.md §6.10).
+const FADE_CHILD_COLOR: vec3<f32> = vec3<f32>(0.2, 0.9, 0.25);
+const FADE_PARENT_COLOR: vec3<f32> = vec3<f32>(0.9, 0.2, 0.85);
+const WALL_COLOR: vec3<f32> = vec3<f32>(0.95, 0.55, 0.1);
+const REGULAR_COLOR: vec3<f32> = vec3<f32>(0.5, 0.5, 0.5);
+const LATE_COLOR: vec3<f32> = vec3<f32>(0.1, 0.9, 0.95);
+const HOLE_COLOR: vec3<f32> = vec3<f32>(1.0, 0.0, 1.0);
+// How far behind its plane a back face is drawn in the Holes view, relative to its distance
+// from the eye (1 cm at 100 m).
+const HOLES_BACK_BIAS: f32 = 1e-4;
+// VoxelVertex.bits.y of a wall quad of a streamed chunk that carries no debug colour.
+const WALL_BIT: u32 = 256u;
+
+// The colour of an item in the LodLag view by its heat byte min(255, 64 e_eye): green up to 64,
+// yellow up to 80, red from 96, orange between.
+fn lag_color(heat: u32) -> vec3<f32> {
+    if heat <= 64u {
+        return vec3<f32>(0.2, 0.85, 0.25);
+    }
+    if heat <= 80u {
+        return vec3<f32>(0.95, 0.85, 0.15);
+    }
+    if heat >= 96u {
+        return vec3<f32>(0.95, 0.15, 0.1);
+    }
+    return vec3<f32>(0.95, 0.5, 0.1);
+}
+
+// The colour of an item in the Residency view by the milliseconds since its mesh became
+// resident: red below 250, yellow below 1000, then the colour of its LOD level, dimmed.
+fn residency_color(age_ms: u32, level: u32) -> vec3<f32> {
+    if age_ms < 250u {
+        return vec3<f32>(0.95, 0.15, 0.1);
+    }
+    if age_ms < 1000u {
+        return vec3<f32>(0.95, 0.85, 0.15);
+    }
+    return lod_color(level) * 0.5;
+}
+
+@vertex
+fn vs_voxel(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2<u32>) -> VoxelVertex {
+    // Bit 31 of the item index marks the draws of the late phase of Hi-Z culling.
+    let late = (bucket.x >> 31u) != 0u;
+    let item = items[bucket.x & 0x7fffffffu];
+    let object = objects[item.object];
+    let quad_index = bucket.y + (vertex >> 2u);
+    let quad = quads[quad_index];
+
+    // Corner of the quad: vertex k is corner CORNER_MAP[negative][k], [0,1,2,3] or [0,3,2,1].
+    let face = (quad.x >> 25u) & 7u;
+    let axis = face >> 1u;
+    let negative = (face & 1u) == 1u;
+    let k = vertex & 3u;
+    let corner = select(k, (4u - k) & 3u, negative);
+    let width = ((quad.x >> 15u) & 31u) + 1u;
+    let height = ((quad.x >> 20u) & 31u) + 1u;
+    let du = select(0u, width, corner == 1u || corner == 2u);
+    let dv = select(0u, height, corner >= 2u);
+    let cell = vec3<i32>(vec3<u32>(quad.x & 31u, (quad.x >> 5u) & 31u, (quad.x >> 10u) & 31u));
+    let normal_axis = axis_unit(axis);
+    let u_axis = (axis + 1u) % 3u;
+    let v_axis = (axis + 2u) % 3u;
+    let plane = select(normal_axis, vec3<i32>(0i), negative);
+    let lattice = cell + plane + axis_unit(u_axis) * i32(du) + axis_unit(v_axis) * i32(dv);
+
+    // Position: integer offset from the anchor first, then the matrix with the fraction.
+    let cell_size = item_cell_size(item);
+    let local = (item.origin - object.anchor) + lattice * cell_size;
+    var clip = object.local_to_clip * vec4<f32>(vec3<f32>(local), 1.0);
+    // How far the corner moves from its lattice place (object axes, m), see below.
+    var moved = vec3<f32>(0.0);
+    // The sea of a cube body never stands above its sea level. A coarse column's water top is
+    // the top of the last cell whose centre lies below the sea level, up to half a cell off
+    // it (+3, -5, +11, -21, +43 m on Heimat's levels 3 to 7), so neighbouring levels' seas
+    // differed by 8 to 128 m and every level border was a step with a wall on open water
+    // (beauty review E3, round 2). A corner of a fluid quad up to half a cell above its
+    // face's sea level moves down to it along the face's axis: the seas of the levels that
+    // stood too high (3, 5, 7) lie at the sea level, and the steps to the others shrink to
+    // 5, 21 and 85 m. The land beside a lowered sea shows its side, which the mesher emits
+    // against water.
+    //
+    // The levels that stand too low are not raised: beside a raised sea a coarse column of
+    // land whose top lies below the sea level (its surface lies above it, its last cell
+    // centre below) left the sea open from the side, and raising those tops as well opened
+    // the crests of the body's edges, whose cells reach above the neighbouring face (the
+    // Holes view found both; a recorded limit until the generator puts every level's sea at
+    // the sea level).
+    if frame.body.w > 0.0 && item_layer(item) == LAYER_FLUID && cell_size > 1i && item_up_mode(item) != UP_LEGACY {
+        let centre = vec3<i32>(bitcast<i32>(object.reserved));
+        let from_centre = vec3<f32>(item.origin + lattice * cell_size - centre);
+        let half_cell = 0.5 * f32(cell_size);
+        let altitude = abs(from_centre) - vec3<f32>(frame.body.w);
+        // The face is the owner of the quad's cell (the item's up mode; per cell: the dominant
+        // axis of the cell's centre). Nothing moves within a cell of an edge of the body,
+        // where the cells of the crest belong to one face and reach above the other's sea.
+        var sea_face = item_up_mode(item) - 1u;
+        if item_up_mode(item) == UP_PER_CELL {
+            sea_face = dominant_face(2i * (item.origin + cell * cell_size - centre) + vec3<i32>(cell_size));
+        }
+        let sea_axis = sea_face >> 1u;
+        let own = select(select(altitude.x, altitude.y, sea_axis == 1u), altitude.z, sea_axis == 2u);
+        let others = select(select(altitude.yz, altitude.zx, sea_axis == 1u), altitude.xy, sea_axis == 2u);
+        let inner = max(others.x, others.y) <= -f32(cell_size);
+        let reach = own > 0.0 && own <= half_cell;
+        if inner && reach {
+            let sea_sign = select(1.0, -1.0, (sea_face & 1u) == 1u);
+            moved = -vec3<f32>(axis_unit(sea_axis)) * (own * sea_sign);
+        }
+        clip += object.local_to_clip[0] * moved.x + object.local_to_clip[1] * moved.y
+            + object.local_to_clip[2] * moved.z;
+    }
+    // Then outward along both edges by the edge overlap, in clip space so that no precision
+    // of the integer position is lost: (outward sign along u, along v) * metres.
+    let u_clip = axis_column(object.local_to_clip, u_axis);
+    let v_clip = axis_column(object.local_to_clip, v_axis);
+    let outward = vec2<f32>(select(-1.0, 1.0, du != 0u), select(-1.0, 1.0, dv != 0u));
+    var push = outward * edge_push(clip, u_clip, v_clip);
+    let normal = vec3<f32>(normal_axis) * select(1.0, -1.0, negative);
+    let view = frame.mode.x;
+    // In the Holes view back-facing quads shrink by the edge overlap instead of growing: what
+    // shows through a crack must be the crack, not the edge of a back face. A back face shares
+    // its edges with the front faces of its own cells (the riser of a water wall with the
+    // water's top, both ending in one line), and on that line the depths of the two are equal:
+    // where the line runs along a pixel row, the back face won the row and drew a magenta
+    // line across a watertight sea (every one of the 7,500 magenta pixels of the flight was
+    // such a row). Shrunk, it stays inside the front faces that cover it; a back face seen
+    // through a real crack still shows all but that rim.
+    let holes_back = view == DEBUG_VIEW_HOLES
+        && dot(normal, object.camera_local - (vec3<f32>(local) + moved)) <= 0.0;
+    if holes_back {
+        // At most to half its size along each edge: shrunk further, a face seen edge-on
+        // turned inside out and stuck out of the far side of its cells by the capped slide.
+        let half = 0.5 * vec2<f32>(f32(width), f32(height)) * f32(cell_size);
+        push = -outward * min(abs(push), half);
+    }
+    var out: VoxelVertex;
+    out.position = clip + u_clip * push.x + v_clip * push.y;
+    // And it loses every depth tie: where two seas meet on an edge of a cube body, the
+    // collapsed sides of one lie in the plane of the other's top. HOLES_BACK_BIAS of the view
+    // distance behind (reversed Z: a smaller depth), a back face is hidden only by a front
+    // face at its own depth, never in a crack.
+    if holes_back {
+        out.position.z *= 1.0 - HOLES_BACK_BIAS;
+    }
+
+    // A wall quad on the side of a streamed chunk closes the step between two LOD levels of
+    // one surface. It is lit like that surface, with the up normal of its place, not like a
+    // cliff: lit by its own side normal, every level border drew a line across the land (a
+    // riser glowing on a face turned away from the sun) and across the sea (a dark vertical
+    // water face beside the mirror of the surface; beauty review E3, round 1). Items in the
+    // legacy up mode (the E2 scenes) keep their own normals.
+    var shading_normal = normal;
+    var wall_quad = false;
+    let wall_up_code = item_up_mode(item);
+    if wall_up_code != UP_LEGACY {
+        var regular = 0u;
+        for (var slot = 0u; slot < 6u; slot += 1u) {
+            regular += slot_quads(item.counts, slot);
+        }
+        if quad_index - item.quad_base >= regular {
+            wall_quad = true;
+            var wall_up = wall_up_code - 1u;
+            if wall_up_code == UP_PER_CELL {
+                let base = item.origin + cell * cell_size - vec3<i32>(bitcast<i32>(object.reserved));
+                wall_up = dominant_face(2i * base + vec3<i32>(cell_size));
+            }
+            if (wall_up >> 1u) != axis {
+                shading_normal = face_normal(wall_up);
+            }
+        }
+    }
+    let encoded = octahedral_encode(normalize((object.local_to_render * vec4<f32>(shading_normal, 0.0)).xyz));
+
+    // Texturing frame (a, b) = (u, v) on positive faces, (v, u) on negative faces, rotated by
+    // uv_rot (cp_core::face::Face::uv_to_tex); image y runs down, so it is -t. The coordinates
+    // are those of the moved corner, so the texture stays fixed to the lattice.
+    let u_metres = f32(du) * f32(cell_size) + push.x;
+    let v_metres = f32(dv) * f32(cell_size) + push.y;
+    let a = select(u_metres, v_metres, negative);
+    let b = select(v_metres, u_metres, negative);
+    // The grid axes of a and b, and the one along which the image's up (t) runs: b unrotated
+    // and after a half turn, a after a quarter turn either way.
+    let a_axis = select(u_axis, v_axis, negative);
+    let b_axis = select(v_axis, u_axis, negative);
+    let rotation = (quad.y >> 16u) & 3u;
+    let up_axis = select(b_axis, a_axis, (rotation & 1u) == 1u);
+    var st = vec2<f32>(a, b);
+    switch rotation {
+        case 1u: {
+            st = vec2<f32>(b, -a);
+        }
+        case 2u: {
+            st = vec2<f32>(-a, -b);
+        }
+        case 3u: {
+            st = vec2<f32>(-b, a);
+        }
+        default: {}
+    }
+    out.tex = vec2<f32>(st.x, -st.y);
+
+    let level = item_level(item);
+    var textured = level < TEXTURED_LEVELS;
+    // The fade: its level at the frame clock, once per vertex (docs/STREAMING.md §6.3).
+    let fade_parent = fade_is_parent(item.fade);
+    let fade_level = item_fade_level(item, frame.scratch.w);
+    let fading = !fade_is_full(item.fade);
+    // Debug views that colour items replace the albedo; the lighting pass lights it. The LOD
+    // and draw-path colours the fragments compute themselves, the others travel as RGB8.
+    var debug = vec3<f32>(-1.0);
+    var debug_kind = 3u;
+    switch view {
+        case DEBUG_VIEW_LOD_LEVEL: {
+            debug = vec3<f32>(0.0);
+            debug_kind = 1u;
+        }
+        case DEBUG_VIEW_DRAW_PATH: {
+            debug = vec3<f32>(0.0);
+            debug_kind = 2u;
+        }
+        case DEBUG_VIEW_FADE: {
+            let shade = f32(fade_level) / f32(FADE_LEVELS);
+            debug = select(
+                select(FADE_CHILD_COLOR, FADE_PARENT_COLOR, fade_parent) * shade,
+                vec3<f32>(1.0),
+                fade_ramp(item.fade) == 0u,
+            );
+        }
+        case DEBUG_VIEW_RESIDENCY: {
+            debug = residency_color(frame.scratch.w - item.reserved[1], level);
+        }
+        case DEBUG_VIEW_WALLS: {
+            var regular = 0u;
+            for (var slot = 0u; slot < 6u; slot += 1u) {
+                regular += slot_quads(item.counts, slot);
+            }
+            debug = select(REGULAR_COLOR, WALL_COLOR, quad_index - item.quad_base >= regular);
+        }
+        case DEBUG_VIEW_OCCLUSION: {
+            if late {
+                debug = LATE_COLOR;
+            }
+        }
+        case DEBUG_VIEW_LOD_LAG: {
+            debug = lag_color((item.fade >> 8u) & 255u);
+        }
+        case DEBUG_VIEW_HOLES: {
+            // Front or back is decided here, from the eye's side of the quad's plane, not by
+            // the rasteriser: the sign of the screen area of a quad seen edge-on is noise,
+            // and one fragment of a front-facing riser came out as a back face (flight,
+            // frame 6720: the eye 0.16 m beside the riser's plane at 6.3 km). Foliage of the
+            // cutout layer has two sides and no back.
+            if holes_back && item_layer(item) != LAYER_CUTOUT {
+                debug = HOLE_COLOR;
+            }
+        }
+        default: {}
+    }
+    let debug_coloured = debug.x >= 0.0;
+    var debug_bits = 0u;
+    if debug_coloured {
+        textured = false;
+        debug_bits = (debug_kind << 6u) | (pack4x8unorm(vec4<f32>(0.0, debug)) & 0xffffff00u);
+    } else if wall_quad {
+        // Without a debug colour, bit 8 marks the wall quads of streamed chunks for the
+        // lighting pass (see `gbuffer`).
+        debug_bits = WALL_BIT;
+    }
+    out.normal = encoded;
+    // The cutout layer is drawn from both sides (see fs_cutout).
+    let two_sided = item_layer(item) == LAYER_CUTOUT;
+    let up_code = item_up_mode(item);
+    out.bits = vec2<u32>(
+        (quad.y & 0xffffu)
+            | (face << 16u)
+            | (select(0u, 1u, textured) << 19u)
+            | (select(0u, 1u, two_sided) << 20u)
+            | (up_axis << 21u)
+            | (fade_level << 23u)
+            | (select(0u, 1u, fade_parent) << 28u)
+            | (up_code << 29u),
+        level | (select(0u, 1u, fading) << 5u) | debug_bits,
+    );
+    if up_code == UP_LEGACY {
+        // Grid coordinates of the corner, exact in integers (f32 holds them exactly up to
+        // 16,000 km), interpolated in f32: the E2 shading.
+        let grid = item.origin + lattice * cell_size;
+        out.grid = vec3<f32>(grid);
+        out.place = vec2<u32>(0u);
+    } else {
+        // The quad's min cell corner relative to the object's lattice centre, and the corner's
+        // offset from it (docs/STREAMING.md §6.7).
+        let base = item.origin + cell * cell_size;
+        out.place = pack_place(base - vec3<i32>(bitcast<i32>(object.reserved)));
+        out.grid = vec3<f32>((lattice - cell) * cell_size);
+    }
+    return out;
+}
+
+// How much of a biome tint a texel takes: 1 for near-neutral texels, 0 for coloured ones, by
+// the saturation of its linear colour (the convention of cp_proctex::tint_weight). Tinted
+// textures paint their tintable parts in near-neutral tones and the rest (the soil under the
+// grass fringe of grass_side) in its own colour, which must not take the tint.
+fn tint_weight(color: vec3<f32>) -> f32 {
+    let high = max(max(color.r, color.g), color.b);
+    let low = min(min(color.r, color.g), color.b);
+    if high <= 0.0 {
+        return 1.0;
+    }
+    return 1.0 - smoothstep(0.45, 0.6, (high - low) / high);
+}
+
+// The land under a point of the grid plane (voxel/land.wgsl), from a plane ground map.
+fn land_at(position: vec2<f32>) -> Land {
+    let uv = (position - frame.ground_map.xy) * frame.ground_map.z;
+    return land_from_texel(textureSampleLevel(ground_map, ground_sampler, uv, 0, 0.0));
+}
+
+// The land of a place without map data, as the empty plane map gives it everywhere
+// (cp_render::voxel::GroundMap::NO_DATA: weight 0, so the shader keeps its defaults).
+fn no_land() -> Land {
+    return land_from_texel(vec4<f32>(128.0 / 255.0, 0.0, 0.0, 0.0));
+}
+
+// The land of the face ground map of `face` at the chart point `chart` (a = q_u, b = q_v in
+// metres relative to the cube centre, contract §2.3), docs/STREAMING.md §6.8.
+fn land_on_face(face: u32, chart: vec2<f32>) -> Land {
+    let uv = (chart + vec2<f32>(frame.ground_map.x)) * frame.ground_map.y;
+    return land_from_texel(textureSampleLevel(ground_map, ground_sampler, uv, face, 0.0));
+}
+
+// The tint of grass (class 1) and foliage (class 2) varies across the land like the biomes of
+// a real landscape, so that meadows and forests are not one flat colour: by the meadow's
+// dryness ([`meadow_colour`] of voxel/land.wgsl), a grey sage near the snow line, a darker,
+// bluer green on the forest floor (the ground map's canopy), and on top brightness patches of
+// 23 m (18 percent either way), tufts of 6 m (about 15 percent, darker and bluer or lighter and
+// yellower) and clumps of 2.5 m (12 percent). The large-scale variation of a meadow at one's
+// feet is then about as strong as the grain of its texels (beauty review E2, round 5: the
+// grain was ten times stronger and hid the patches); the heather of the driest heaths is a
+// ground cover ([`ground_cover`]), the fine grain at mid distance the lighting pass's
+// (voxel/land.wgsl). Foliage follows the
+// hue of its meadow at a third of its strength and adds a field of its own at the size of a
+// crown (7 m), so neighbouring trees differ. The tint classes are a global table (contract
+// §5.3); the land comes from the ground map, the rest is the shader's, smooth at the scale of
+// chunks and the same on every LOD level.
+//
+// The colour shift of untinted foliage (birch, spruce, cherry keep their own colour): a field
+// at the size of a crown makes neighbouring trees of one species a little lighter or darker,
+// warmer or cooler, so that a stand is not one colour repeated.
+//
+// `tint` is the factor on the tint of grass and tinted foliage, `shift` the factor on the
+// colour of untinted foliage (`foliage`: the material is foliage), 1 where they do not apply.
+// The noise fields of the three kinds share three slots, each lane taking the field of its own
+// kind: a warp in which the kinds meet (tiny far quads of mixed materials, where most lanes
+// are helpers for the derivatives) evaluates six fields instead of nine, every lane the same
+// values as with one branch per kind.
+struct LandTint {
+    tint: vec3<f32>,
+    shift: vec3<f32>,
+}
+
+fn land_tint(position: vec2<f32>, tint_class: u32, foliage: bool, land: Land) -> LandTint {
+    var out = LandTint(vec3<f32>(1.0), vec3<f32>(1.0));
+    let grass = tint_class == TINT_GRASS;
+    let tinted_leaves = tint_class == TINT_FOLIAGE;
+    let plain_leaves = foliage && tint_class == TINT_NONE;
+    if !(grass || tinted_leaves || plain_leaves) {
+        return out;
+    }
+    // Slot a: the brightness of a meadow (23 m), the crown of tinted (7 m) or untinted foliage
+    // (7 m, another field); slot b: the tufts of a meadow (6 m), the tone of untinted foliage
+    // (11 m); slot c: the clumps of a meadow (2.5 m).
+    let scale_a = select(1.0 / 7.0, 1.0 / 23.0, grass);
+    let offset_a = select(
+        select(vec2<f32>(41.3, 8.9), vec2<f32>(3.3, 91.1), tinted_leaves),
+        vec2<f32>(7.1, 3.9),
+        grass,
+    );
+    let a = value_noise(position * scale_a + offset_a);
+    var b = 0.0;
+    if grass || plain_leaves {
+        let scale_b = select(1.0 / 11.0, 1.0 / 6.0, grass);
+        let offset_b = select(vec2<f32>(2.7, 63.1), vec2<f32>(53.1, 9.7), grass);
+        b = value_noise(position * scale_b + offset_b);
+    }
+    if plain_leaves {
+        let hue = mix(vec3<f32>(0.94, 0.99, 1.06), vec3<f32>(1.06, 1.01, 0.92), b);
+        out.shift = hue * (0.88 + 0.24 * a);
+        return out;
+    }
+    var c = 0.0;
+    if grass {
+        c = value_noise(position * (1.0 / 2.5) + vec2<f32>(19.3, 71.9));
+    }
+    let dryness = meadow_dryness(position, land);
+    var meadow = meadow_colour(dryness);
+    // Sage on the high pastures, a shaded, bluer green under the trees.
+    meadow = mix(meadow, GRASS_SAGE, 0.8 * land.alpine * land.weight);
+    let forest = smoothstep(0.45, 0.85, land.wood) * land.weight;
+    if tinted_leaves {
+        let crown = a;
+        let own = mix(vec3<f32>(0.86, 0.98, 1.1), vec3<f32>(1.14, 1.03, 0.82), crown);
+        let hue = meadow / max(meadow.g, 1e-3);
+        out.tint = mix(vec3<f32>(1.0), hue, 0.35) * own * (0.9 + 0.2 * crown);
+        return out;
+    }
+    meadow = mix(meadow, meadow * vec3<f32>(0.8, 0.86, 0.92), forest);
+    let brightness = 0.82 + 0.36 * a;
+    // Tufts of a few metres: darker, bluer ones and lighter, yellower ones, and smaller clumps
+    // inside them, so that the meadow at one's feet is not an even carpet.
+    let tuft = mix(vec3<f32>(0.82, 0.88, 1.04), vec3<f32>(1.14, 1.1, 0.86), b);
+    let clump = 0.88 + 0.24 * c;
+    out.tint = meadow * brightness * tuft * clump;
+    return out;
+}
+
+// The ground cover of the grass top texel that contains `position` (grid x and z, m): 0 none,
+// else COVER_*. Each texel compares a threshold, three fifths a 0.75 m noise and two fifths a
+// hash of the texel, with the shares of the covers at the place, so that covers lie in ragged
+// patches of a metre or less that cross the cells' borders, sharp to the texel: fallen leaves
+// under the canopy (their share follows an 8 m noise); clumps of heather in the driest heaths
+// ([`heather_share`] of voxel/land.wgsl); straw blades in the driest meadows (at most three
+// tenths); and patches of 20 to 60 m of flowers on some meadows (about one in four), yellow
+// and red ones or violet and pink ones by a field of a few hundred metres. `span` is the
+// texels per pixel: where texels are smaller than a pixel the hash fades out (a pixel would
+// pick a different texel's answer from frame to frame) and the patches follow the noise alone.
+// Nothing without a ground map.
+//
+// `cell` is the index of the texel (`floor(16 · position)` in integers) and `p` the position
+// of its centre in the plane (for the noise).
+fn ground_cover(cell: vec2<i32>, p: vec2<f32>, land: Land, span: f32) -> u32 {
+    if land.weight < 0.5 {
+        return 0u;
+    }
+    let hash = f32(cell_hash(vec3<i32>(cell.x, 0, cell.y), 7u) & 1023u) / 1023.0;
+    let grain = mix(hash, 0.5, smoothstep(0.5, 1.0, span));
+    let pick = 0.6 * value_noise(p * (1.0 / 0.75) + vec2<f32>(13.7, 3.1)) + 0.4 * grain;
+    let litter = smoothstep(0.45, 0.8, land.wood)
+        * (0.3 + 0.6 * value_noise(p * (1.0 / 8.0) + vec2<f32>(17.9, 4.2)));
+    if pick < litter {
+        return COVER_LITTER;
+    }
+    let dryness = meadow_dryness(p, land);
+    let heather = heather_share(p, dryness);
+    if pick < litter + heather {
+        return COVER_HEATHER;
+    }
+    let straw = smoothstep(0.8, 1.0, dryness)
+        * (0.15 + 0.35 * value_noise(p * (1.0 / 30.0) + vec2<f32>(5.5, 61.3)));
+    let covered = litter + heather + straw;
+    if pick < covered {
+        return COVER_STRAW;
+    }
+    let open = (1.0 - smoothstep(0.15, 0.4, land.wood)) * (1.0 - land.alpine)
+        * (1.0 - smoothstep(0.8, 0.95, dryness));
+    if open <= 0.0 {
+        return 0u;
+    }
+    // Large flowery meadows, and tufts of two to four metres everywhere in the open (a 5.5 m
+    // noise above 0.77: a few in the foreground of an eye-level view), so that the view has
+    // something to rest on between its trees (beauty review E2, rounds 6 and 7: the tufts of a
+    // square metre of round 6 vanished from ten metres on).
+    let flowery = smoothstep(0.55, 0.7, value_noise(p * (1.0 / 40.0) + vec2<f32>(91.7, 33.1)));
+    let tuft = smoothstep(0.77, 0.83, value_noise(p * (1.0 / 5.5) + vec2<f32>(23.9, 48.1)));
+    if pick < covered + max(0.4 * flowery, 0.8 * tuft) * open {
+        let kind = value_noise(p * (1.0 / 300.0) + vec2<f32>(2.9, 7.7))
+            + 0.6 * (value_noise(p * (1.0 / 25.0) + vec2<f32>(8.3, 1.9)) - 0.5);
+        return select(COVER_FLOWERS, COVER_BLOSSOMS, kind > 0.5);
+    }
+    return 0u;
+}
+
+// How open the place at `position` is to the sky, for surfaces other than leaves: 1 in the
+// open, down to 1 - CANOPY_SHADE under the closed canopy of a forest (the ground map's canopy,
+// see CANOPY_SHADE in voxel/common.wgsl), so that the floor of a wood lies in the shade of its
+// crowns while the sun still falls through their gaps. Written to the G-buffer for the
+// lighting pass, which also takes the sun's share under the canopy from it. The ramp starts
+// late (0.6) so that the shade stays under the crowns, not in a halo around a wood.
+fn sky_openness(land: Land) -> f32 {
+    return 1.0 - CANOPY_SHADE * smoothstep(0.6, 0.95, land.wood) * land.weight;
+}
+
+// A 32-bit hash of an integer cell and a face, for the per-cell choices of the texture.
+fn cell_hash(cell: vec3<i32>, face: u32) -> u32 {
+    var h = bitcast<u32>(cell.x) * 0x8da6b343u ^ bitcast<u32>(cell.y) * 0xd8163841u
+        ^ bitcast<u32>(cell.z) * 0xcb1ab31fu ^ face * 0x165667b1u;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return h ^ (h >> 16u);
+}
+
+// The transform of a cell's texture as two columns of a 2x2 matrix acting on coordinates
+// centred in the tile (x right, y down): quarter turns and mirror images, as many as `turn`
+// allows, picked by `hash`.
+fn tile_transform(turn: u32, hash: u32) -> mat2x2<f32> {
+    // TURN_FREE: any of the eight; TURN_AXIAL: identity, mirror x (1), a half turn (4) and
+    // mirror y (mirror x, then a half turn: 5), from the two low bits of the hash; TURN_UPRIGHT:
+    // identity or mirror x. Selects instead of branches: materials of every kind meet in one
+    // warp where far quads are tiny.
+    let axial = (hash & 1u) | ((hash & 2u) << 1u);
+    let pick = select(
+        select(select(0u, hash & 1u, turn == TURN_UPRIGHT), axial, turn == TURN_AXIAL),
+        hash & 7u,
+        turn == TURN_FREE,
+    );
+    // Bit 0 mirrors x first, bits 1-2 then turn by quarter turns: the turn maps x to (c, s) and
+    // y to (-s, c).
+    let mirror = select(1.0, -1.0, (pick & 1u) == 1u);
+    let quarter = (pick >> 1u) & 3u;
+    let c = select(select(0.0, -1.0, quarter == 2u), 1.0, quarter == 0u);
+    let s = select(select(0.0, -1.0, quarter == 3u), 1.0, quarter == 1u);
+    let minus_s = select(select(0.0, 1.0, quarter == 3u), -1.0, quarter == 1u);
+    return mat2x2<f32>(vec2<f32>(mirror * c, mirror * s), vec2<f32>(minus_s, c));
+}
+
+// The unit normal of a face index in grid space.
+fn face_normal(face: u32) -> vec3<f32> {
+    return vec3<f32>(axis_unit(face >> 1u)) * select(1.0, -1.0, (face & 1u) == 1u);
+}
+
+// Pixel-art sampling coordinates of the tile coordinates `tex` (tiles, image y down) whose
+// derivatives are `dx` and `dy`, on layers of `size` texels: the centre of the nearest texel,
+// with an analytic edge ramp one pixel wide (no wider than the texel) at its borders.
+fn pixel_art_uv(tex: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
+    let texels = tex * size;
+    let footprint = min((abs(dx) + abs(dy)) * size, vec2<f32>(1.0));
+    let seam = floor(texels + 0.5);
+    let ramp = clamp(
+        (texels - seam) / max(footprint, vec2<f32>(1e-6)),
+        vec2<f32>(-0.5),
+        vec2<f32>(0.5),
+    );
+    return (seam + ramp) / size;
+}
+
+// Albedo (linear) and alpha of the fragment. Pixel-art sampling: texel centres with an
+// analytic edge ramp one pixel wide, sampled with the gradients of the unsnapped coordinates.
+// The layers may be rectangular: x snaps to the texel columns, y to the texel rows. The tint
+// (white for untinted materials; varied for grass and foliage) is multiplied in by each
+// texel's tint weight.
+//
+// Each 1 m cell of a textured surface turns its tile by a transform its material allows and
+// shows one of the material's texture variants, both picked by a hash of the cell, so that a
+// meadow is not one tile repeated in one orientation. Textures that run on along their up axis
+// (VARIATION_COLUMN: the bark of a log) hash the column of cells along that axis instead and
+// shift the tile along it by a whole number of texels, so that a trunk keeps one bark from
+// root to crown, its furrows unbroken, and neighbouring trunks do not line up. Untextured far
+// levels vary the brightness of their cells a little instead, so that far meadows do not look
+// like vinyl. Untinted foliage shifts its colour from crown to crown ([`land_tint`]).
+//
+// Also returns the openness of the place to the sky ([`sky_openness`], 1 for foliage), from
+// the same sample of the ground map.
+struct Surface {
+    color: vec4<f32>,
+    openness: f32,
+}
+
+// Where a fragment lies on the lattice: what the per-cell, per-texel and noise patterns of its
+// surface read (docs/STREAMING.md §6.7, §6.8).
+struct Place {
+    // The level-0 voxel whose face the fragment shows (the textured levels hash it).
+    voxel: vec3<i32>,
+    // The cell of the item's level whose face the fragment shows: for legacy items its index,
+    // for the others its min corner relative to the lattice centre (the untextured levels hash
+    // it).
+    cell: vec3<i32>,
+    // The up face (face index): +Y for legacy items.
+    up: u32,
+    // The position in the up face's plane, its two tangent axes in ascending order (m): the
+    // smooth noise of the tints and the ground cover.
+    plane: vec2<f32>,
+    // The ground-cover texel of the fragment in that plane, floor(16 · plane) in integers.
+    texel: vec2<i32>,
+    // True on a crest of the cube: the fragment's face is no top of its own cell, but the
+    // cell beyond it belongs to the cube face it looks out of, so the fragment is ground of
+    // that face (`up` is then that face).
+    crest: bool,
+    // The land under the fragment.
+    land: Land,
+}
+
+// The two tangent axes of normal axis `axis` in ascending order: (y, z) for x, (x, z) for y,
+// (x, y) for z.
+fn plane_axes(axis: u32) -> vec2<u32> {
+    return vec2<u32>(select(0u, 1u, axis == 0u), select(2u, 1u, axis == 2u));
+}
+
+fn axis_component_i(v: vec3<i32>, axis: u32) -> i32 {
+    return select(select(v.x, v.y, axis == 1u), v.z, axis == 2u);
+}
+
+// The face index of the dominant axis of `q`, ties to the smaller axis, a zero component
+// positive (cp_core::face::Face::from_dominant_axis, contract §2.3), in integers.
+fn dominant_face(q: vec3<i32>) -> u32 {
+    let m = abs(q);
+    var axis = 2u;
+    if m.x >= m.y && m.x >= m.z {
+        axis = 0u;
+    } else if m.y >= m.z {
+        axis = 1u;
+    }
+    return axis * 2u + select(0u, 1u, axis_component_i(q, axis) < 0i);
+}
+
+// The place of a fragment on `face`. Legacy items compute it as E2 did, from their absolute
+// grid position in f32 (and find no map while face maps are bound, whose uniforms and layer 0
+// are no plane map); the others from the integer corner of their quad relative to the lattice
+// centre plus the interpolated offset, the up face from their up mode (per cell: the owner of
+// the item-level cell, the dominant axis of its centre relative to the lattice centre), the
+// land from the face map of the up face (face mode) or the plane map at the plane position
+// (plane mode).
+fn place_of(v: VoxelVertex, face: u32) -> Place {
+    var out: Place;
+    let up_code = up_code_of(v);
+    let inside = v.grid - face_normal(face) * 0.5;
+    if up_code == UP_LEGACY {
+        out.voxel = vec3<i32>(floor(inside));
+        let cell_metres = f32(1u << level_of(v));
+        out.cell = vec3<i32>(floor(inside / cell_metres));
+        out.up = 2u;
+        out.plane = v.grid.xz;
+        out.texel = vec2<i32>(floor(v.grid.xz * 16.0));
+        if frame.mode.w == 1u {
+            out.land = no_land();
+        } else {
+            out.land = land_at(v.grid.xz);
+        }
+        return out;
+    }
+    let base = unpack_place(v.place);
+    let size = 1i << level_of(v);
+    out.voxel = base + vec3<i32>(floor(inside));
+    out.cell = base + vec3<i32>(floor(inside / f32(size))) * size;
+    var up = up_code - 1u;
+    out.crest = false;
+    if up_code == UP_PER_CELL {
+        up = dominant_face(2i * out.cell + vec3<i32>(size));
+        // Along an edge of the cube the cells on the diagonal between two faces belong to
+        // one of them and show a side to the other face's sky: that side is the other
+        // face's ground. (Drawn as a side it was a strip of soil one cell wide along the
+        // whole crest of every edge; beauty review E3, round 4.)
+        if up != face {
+            let sign = select(1i, -1i, (face & 1u) == 1u);
+            let beyond = 2i * out.cell + vec3<i32>(size) + axis_unit(face >> 1u) * (2i * size * sign);
+            if dominant_face(beyond) == face {
+                up = face;
+                out.crest = true;
+            }
+        }
+    }
+    out.up = up;
+    let position = vec3<f32>(base) + v.grid;
+    let axes = plane_axes(up >> 1u);
+    out.plane = vec2<f32>(axis_component(position, axes.x), axis_component(position, axes.y));
+    let offset = vec2<f32>(axis_component(v.grid, axes.x), axis_component(v.grid, axes.y));
+    out.texel = 16i * vec2<i32>(axis_component_i(base, axes.x), axis_component_i(base, axes.y))
+        + vec2<i32>(floor(offset * 16.0));
+    if frame.mode.w == 1u {
+        let n = up >> 1u;
+        let chart = vec2<f32>(
+            axis_component(position, (n + 1u) % 3u),
+            axis_component(position, (n + 2u) % 3u),
+        );
+        out.land = land_on_face(up, chart);
+    } else {
+        out.land = land_at(out.plane);
+    }
+    return out;
+}
+
+fn surface_color(v: VoxelVertex, m: Material) -> Surface {
+    // Derivatives first, in uniform control flow.
+    let size = frame.raster.xy;
+    let raw_dx = dpdx(v.tex);
+    let raw_dy = dpdy(v.tex);
+    let face = face_of(v);
+    let variation = variation_of(v, m);
+    let place = place_of(v, face);
+    let land = place.land;
+    let tint_class = tint_class_of(v, m);
+    let varied = land_tint(place.plane, tint_class, (variation & VARIATION_FOLIAGE) != 0u, land);
+    let tint = base_color(v, m) * varied.tint;
+    let shift = varied.shift;
+    var color = vec4<f32>(tint, 1.0);
+    if is_textured(v) {
+        var cell = place.voxel;
+        let column = (variation & VARIATION_COLUMN) != 0u;
+        if column {
+            // The whole column of cells along the texture's up axis shares one hash.
+            cell *= vec3<i32>(1i) - axis_unit(up_axis_of(v));
+        }
+        let hash = cell_hash(cell, face);
+        let turn = tile_transform(variation & 3u, hash);
+        let tile = floor(v.tex);
+        var tex = tile + vec2<f32>(0.5) + turn * (v.tex - tile - vec2<f32>(0.5));
+        if column {
+            // Down the tile by a whole number of texels: the tile repeats along its up axis.
+            tex.y += floor(f32((hash >> 12u) & 255u) * (1.0 / 256.0) * size.y) / size.y;
+        }
+        let dx = turn * raw_dx;
+        let dy = turn * raw_dy;
+        let uv = pixel_art_uv(tex, dx, dy, size);
+        let span = (abs(dx) + abs(dy)) * size;
+        let variants = (variation >> VARIANT_SHIFT) & 15u;
+        var layer = texture_layer(m);
+        if variants > 0u {
+            let pick = (hash >> 8u) % (variants + 1u);
+            layer = select(layer, variant_layer(m) + pick - 1u, pick > 0u);
+        }
+        // Ground cover on the tops of covered ground (faces equal to the up face), texel by
+        // texel: its layers follow the variants.
+        if (variation & VARIATION_GROUND_COVER) != 0u && face == place.up {
+            let p = (vec2<f32>(place.texel) + vec2<f32>(0.5)) * (1.0 / 16.0);
+            let cover = ground_cover(place.texel, p, land, max(span.x, span.y));
+            if cover > 0u {
+                layer = variant_layer(m) + variants + cover - 1u;
+            }
+        }
+        // The side of a grass cell shows its top's grass with distance (GRASS_SIDE_NEAR) on
+        // more and more of its pixels, darker towards its foot: image y runs down from the top
+        // of the tile (grass_side turns by mirror images only, which keep it). The shade of the
+        // bank fades out farther away, where the lighting pass shades a hillside as one slope
+        // and the bank would draw a line along every step.
+        let grass_side = tint_class == TINT_GRASS && (face >> 1u) != (place.up >> 1u)
+            && (variation & VARIATION_TOP_LAYER) != 0u;
+        let distance = view_depth(v);
+        let far = select(0.0, smoothstep(GRASS_SIDE_NEAR, GRASS_SIDE_FAR, distance), grass_side);
+        let banked = far > 0.0 && (f32(dither_threshold(v.position.xy)) + 0.5) / 16.0 < far;
+        // The side of a crest cell is the ground of the face it looks out of: its top's
+        // layer (or ground cover), without the bank's shade.
+        let crest_top = place.crest && tint_class == TINT_GRASS
+            && (variation & VARIATION_TOP_LAYER) != 0u;
+        if crest_top {
+            layer = top_layer(m);
+        }
+        let top = banked && !crest_top;
+        // Foliage seen at a grazing angle (the underside of a canopy from below): the
+        // anisotropic filter averaged the coverage of the leaves along the long axis of the
+        // footprint, and the alpha test cut that average into streaks like brushed paint
+        // (beauty review E2, round 7). The long gradient is held to FOLIAGE_ANISOTROPY times
+        // the short one: the texels stay sharp and blocky, and temporal anti-aliasing
+        // averages the cut coverage over the frames' jitter instead.
+        var grad_x = dx;
+        var grad_y = dy;
+        if (variation & VARIATION_FOLIAGE) != 0u {
+            let lengths = vec2<f32>(length(dx), length(dy));
+            let cap = FOLIAGE_ANISOTROPY * min(lengths.x, lengths.y);
+            grad_x *= min(1.0, cap / max(lengths.x, 1e-12));
+            grad_y *= min(1.0, cap / max(lengths.y, 1e-12));
+        }
+        let texel = textureSampleGrad(
+            albedo_array,
+            albedo_sampler,
+            uv,
+            select(layer, top_layer(m), top),
+            grad_x,
+            grad_y,
+        );
+        var rgb = texel.rgb * mix(vec3<f32>(1.0), tint, tint_weight(texel.rgb));
+        if top {
+            let foot = clamp(tex.y - tile.y, 0.0, 1.0);
+            rgb *= mix(
+                GRASS_BANK_SHADE * (1.0 - GRASS_BANK_FOOT * foot),
+                1.0,
+                smoothstep(GRASS_BANK_FLAT.x, GRASS_BANK_FLAT.y, distance),
+            );
+        }
+        let alpha = texel.a;
+        color = vec4<f32>(rgb * shift, alpha);
+    } else if variation != 0u {
+        // One brightness per cell of the level, within 3 percent (5 percent drew a patchwork
+        // of 8 m squares on the coarse levels; beauty review E2, round 5).
+        let shade = f32(cell_hash(place.cell, face) & 255u) / 255.0;
+        color = vec4<f32>(tint * shift * (0.97 + 0.06 * shade), 1.0);
+    }
+    let openness = select(1.0, sky_openness(land), translucency(v, m) < 0.9);
+    return Surface(color, openness);
+}
+
+// 4x4 ordered dither threshold in 0..16 at `pixel`. Rotated by the frame index while temporal
+// anti-aliasing accumulates the frames (the pattern then averages out); fixed otherwise, so
+// that a cross-fade does not crawl.
+// The matrix (0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5) is computed from the bits of x ^ y
+// and y instead of read from a local array, which cost the G-buffer pass registers.
+fn dither_threshold(pixel: vec2<f32>) -> u32 {
+    let shift = select(0u, frame.scratch.z, frame.anchor.w > 0.5);
+    let p = (vec2<u32>(pixel) + vec2<u32>(shift, shift >> 2u)) & vec2<u32>(3u);
+    let a = p.x ^ p.y;
+    let pattern = ((a & 1u) << 3u) | ((p.y & 1u) << 2u) | (a & 2u) | ((p.y >> 1u) & 1u);
+    // The crack checks' switch (VoxelRenderer::set_uniform_dither): one threshold for every
+    // pixel, stored plus one.
+    let uniform_threshold = u32(frame.ground_view.w);
+    return select(pattern, uniform_threshold - 1u, uniform_threshold > 0u);
+}
+
+// Whether the fade of the fragment's item keeps the pixel (docs/STREAMING.md §6.3): a child
+// keeps the thresholds below its level, a parent those at or above it, in integers, so that
+// the members of a family keep every threshold exactly once.
+fn fade_keeps(v: VoxelVertex, pixel: vec2<f32>) -> bool {
+    let threshold = dither_threshold(pixel);
+    let level = fade_level_of(v);
+    return select((threshold < level), (threshold >= level), fade_parent_of(v));
+}
+
+struct GBuffer {
+    @location(0) albedo: vec4<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) material: vec4<f32>,
+}
+
+// The G-buffer texels of a fragment. `inside` marks a back face of foliage: the inside of a
+// crown seen through a gap in its near side; its normal is turned towards the eye and the
+// material's alpha (0) tells the lighting pass that the sun and most of the sky do not reach
+// it. Every other fragment stores its openness to the sky there (`openness`, see
+// [`sky_openness`]: 1 for leaves, at least 1 - CANOPY_SHADE otherwise). The alpha of the
+// normal target is 0 for natural ground (VARIATION_TERRAIN), 1 for everything else.
+fn gbuffer(
+    v: VoxelVertex,
+    m: Material,
+    albedo: vec3<f32>,
+    inside: bool,
+    openness: f32,
+) -> GBuffer {
+    var out: GBuffer;
+    // The albedo's alpha is the pixel's fade code for the lighting pass, in 255ths
+    // (FADE_CODE_FULL and fade_code_* in voxel/common.wgsl): 255 an item that keeps every
+    // threshold, 1 + level for a fading child and 18 + level for a fading parent (level
+    // 0..16 at the frame clock), 0 no geometry. The members of a fading family lie
+    // interleaved pixel by pixel at different heights (up to half a coarse cell apart, 21 m
+    // between the seas of levels 5 and 6): the screen-space marches must not take the other
+    // member's pixels for occluders (`fade_foreign` in lighting.wgsl).
+    var fade_code = FADE_CODE_FULL;
+    if is_fading(v) {
+        fade_code = 1u + fade_level_of(v) + select(0u, FADE_CODE_ROLE, fade_parent_of(v));
+    }
+    out.albedo = vec4<f32>(albedo, f32(fade_code) / 255.0);
+    // The vertex shader encoded the front face's normal; a back face turns it round.
+    var normal = encoded_normal(v);
+    if inside {
+        normal = octahedral_encode(-octahedral_decode(normal));
+    }
+    let terrain = (variation_of(v, m) & VARIATION_TERRAIN) != 0u;
+    let terms = surface_terms(m);
+    // The two bits of the normal target's alpha: 0 natural ground, 1 everything else, 1/3 and
+    // 2/3 the same for the wall quads of streamed chunks. A wall stands in for the top it
+    // closes a step of, and the lighting pass must not start the sun's march at its foot
+    // below the lip of the higher level nor darken the crease it stands in: both drew every
+    // level border as a dark line across the land (beauty review E3, round 2).
+    let wall = debug_colour_kind(v) == 0u && (v.bits.y & WALL_BIT) != 0u;
+    let flag = select(select(1.0, 0.0, terrain), select(2.0 / 3.0, 1.0 / 3.0, terrain), wall);
+    out.normal = vec4<f32>(normal, terms.x, flag);
+    out.material = vec4<f32>(terms.y, terms.z, translucency(v, m), select(openness, 0.0, inside));
+    return out;
+}
+
+// How much light passes through the surface, 0..1 (material.b of the G-buffer; the lighting
+// pass wraps the sun's light around such surfaces and gives them no sky reflection): 1 for
+// foliage (leaves, opaque leaf blocks of the far levels included, everything tinted like
+// foliage), 0.6 for grass (its blades stand up, so a low sun still lights a meadow), 0 for
+// the rest.
+fn translucency(v: VoxelVertex, m: Material) -> f32 {
+    let tint_class = tint_class_of(v, m);
+    if (variation_of(v, m) & VARIATION_FOLIAGE) != 0u || tint_class == TINT_FOLIAGE {
+        return 1.0;
+    }
+    return select(0.0, 0.6, tint_class == TINT_GRASS);
+}
+
+@fragment
+fn fs_opaque(v: VoxelVertex) -> GBuffer {
+    let m = material_of(v);
+    let surface = surface_color(v, m);
+    return gbuffer(v, m, surface.color.rgb, false, surface.openness);
+}
+
+// The cutout pipeline rasterises both sides of its quads (a recorded deviation from "back
+// faces are culled", contract §2.3). Leaves of one crown share a cull group, so a crown is a
+// single shell of faces (contract §5.2); seen from one side only, every gap in its leaves
+// showed the sky through the whole crown. Drawn from both sides, a gap in the near side shows
+// the far side's leaves from within, which the lighting pass shades as the dark inside of the
+// crown. Back faces of everything else the pipeline draws (fading opaque items) are discarded,
+// except in the Holes view, which writes them magenta (docs/STREAMING.md §6.10).
+@fragment
+fn fs_cutout(v: VoxelVertex, @builtin(front_facing) front: bool) -> GBuffer {
+    let hole = !front && !is_two_sided(v);
+    if hole && frame.mode.x != DEBUG_VIEW_HOLES {
+        discard;
+    }
+    let m = material_of(v);
+    let surface = surface_color(v, m);
+    if surface.color.a < 0.5 || !fade_keeps(v, v.position.xy) {
+        discard;
+    }
+    if frame.mode.x == DEBUG_VIEW_HOLES && !is_two_sided(v) {
+        // The vertex stage coloured the back faces (see vs_voxel).
+        return gbuffer(v, m, surface.color.rgb, false, 1.0);
+    }
+    var albedo = surface.color.rgb;
+    // The LOD view hatches fading items with diagonal stripes.
+    if frame.mode.x == DEBUG_VIEW_LOD_LEVEL && is_fading(v) {
+        let p = vec2<u32>(v.position.xy);
+        albedo *= select(1.0, 0.35, ((p.x + p.y) >> 2u) % 2u == 0u);
+    }
+    return gbuffer(v, m, albedo, !front, surface.openness);
+}
+
+// The Holes view's pipeline for opaque and fluid items (docs/STREAMING.md §6.10): both sides
+// are rasterised; a back face that wins the depth test is written pure magenta (the vertex
+// stage gave it that colour, see vs_voxel), a front face as its unlit albedo (the composite
+// pass shows the albedo), so that every pixel where the inside of a surface shows through a
+// crack is magenta.
+@fragment
+fn fs_holes(v: VoxelVertex) -> GBuffer {
+    // The surface first: its derivatives need uniform control flow.
+    let m = material_of(v);
+    let surface = surface_color(v, m);
+    return gbuffer(v, m, surface.color.rgb, false, surface.openness);
+}
+
+// Overdraw debug view: every fragment the fade of its item keeps adds one (additive blending,
+// no depth test), so a parent and a child of one family add up to exactly one everywhere.
+@fragment
+fn fs_overdraw(v: VoxelVertex) -> @location(0) vec4<f32> {
+    if !fade_keeps(v, v.position.xy) {
+        discard;
+    }
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}

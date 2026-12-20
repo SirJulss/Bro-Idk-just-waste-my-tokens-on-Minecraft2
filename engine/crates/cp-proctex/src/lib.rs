@@ -86,6 +86,7 @@
 //! | `lava` | glowing flows between dark crust (emissive) | `color` |
 //! | `ore` | pieces of ore in stone | `ore`, `accent`, `rock`, `style` (`nuggets`, `lumps`, `flecks`, `crystals`) |
 //! | `metal` | riveted plate with a bevelled edge | `color` |
+//! | `regolith` | calm grey dust of an airless body with pebbles and tiny pits | `color` |
 //!
 //! # Tinted recipes
 //! Four recipes are meant to be multiplied by a biome tint and are therefore authored in

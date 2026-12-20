@@ -61,18 +61,27 @@
 //!
 //! [`PackedQuad`]: cp_core::quad::PackedQuad
 
+#[cfg(test)]
+mod air_filter_tests;
 mod calibration;
 mod camera;
+pub mod clipmap;
+mod coarse;
 mod cull;
 mod depth;
+mod far_body;
 mod ground;
+pub mod gtao;
 mod hiz;
+pub mod inspection;
 mod layout;
+pub mod light_frame;
 mod memory;
 mod pipelines;
 mod pool;
 mod renderer;
 mod scene;
+pub mod shadow;
 mod state;
 mod stats;
 mod taa;
@@ -84,7 +93,9 @@ pub use camera::{
     ANCHOR_MARGIN_VOXELS, CLOUD_ANCHOR_PERIOD, Camera, GridPose, Lighting, anchor_voxel,
     cloud_anchor,
 };
+pub use coarse::CoarseCorners;
 pub use depth::DepthImage;
+pub use far_body::FarTerrainReach;
 pub use ground::{FaceGroundMaps, GroundMap};
 pub use hiz::{HIZ_FORMAT, hiz_base_size, hiz_cover, hiz_level_sizes, hiz_reference};
 pub use layout::{

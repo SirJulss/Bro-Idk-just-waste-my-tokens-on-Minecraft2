@@ -218,6 +218,7 @@ fn textures_are_pinned() {
 // shoulder of the tone map), fourteen flowers per tile instead of nine (a tuft was a thin sprinkle; flowers and
 // blossoms), and heather joined the ground covers (a new preset, a mauve shrub cover instead of
 // the grey-khaki multiplier that read as mud); the larger sizes and the sheet with them.
+// 2026-12-20: the regolith joined (a new row); the larger sizes and the sheet with it.
 const PINNED: &[(&str, u64)] = &[
     ("stone", 0x3f10c8070d2ae413),
     ("cobble", 0x676aeeed5536e4ec),
@@ -241,6 +242,7 @@ const PINNED: &[(&str, u64)] = &[
     ("lava", 0xc9ab5df7989cc0ea),
     ("ore", 0x039e1bb08731ec53),
     ("metal", 0xd7ab504b67c52e06),
+    ("regolith", 0x66f59987eb178082),
     ("oak_log_side", 0x5ae1b7cac7063fdb),
     ("oak_log_top", 0x9aeb436ff52f4610),
     ("oak_planks", 0x1e5ff25249153ffc),
@@ -267,5 +269,5 @@ const PINNED: &[(&str, u64)] = &[
     ("straw_grass_top", 0x9fbf7e4526fc26fb),
     ("heather_grass_top", 0xd51c1e7775b33710),
 ];
-const PINNED_LARGER: u64 = 0xc5f3a6e11873f84e;
-const PINNED_SHEET: (u32, u32, u64) = (520, 535, 0x25dba618b7e41587);
+const PINNED_LARGER: u64 = 0x5521c3ecafdbfecf;
+const PINNED_SHEET: (u32, u32, u64) = (520, 535, 0xd4f3f6af57abf0bc);

@@ -123,9 +123,17 @@ impl LevelBounds {
                 (-share(&field.mountains), share(&field.mountains)),
                 (-share(&field.detail), share(&field.detail)),
             );
+            let (h_lo, h_hi) = with_impacts(
+                field,
+                (level, level),
+                DVec3::ZERO,
+                f64::INFINITY,
+                (h_lo, h_hi),
+            );
             let index = usize::from(level);
             // Every edge distance occurs somewhere.
-            let (s_lo, s_hi) = field.edge_interval(level, (h_lo, h_hi), 0.0, f64::INFINITY);
+            let (s_lo, s_hi) =
+                field.edge_interval((level, level), (h_lo, h_hi), 0.0, f64::INFINITY);
             lo[index] = s_lo - ROUNDING_MARGIN;
             hi[index] = s_hi + ROUNDING_MARGIN;
         }
@@ -184,6 +192,23 @@ fn combine(
     (lo, hi)
 }
 
+/// The same monotone shaping and additive displacement as `CubeField::sample`.
+fn with_impacts(
+    field: &CubeField,
+    levels: (u8, u8),
+    centre: DVec3,
+    radius: f64,
+    (lo, hi): Interval,
+) -> Interval {
+    if field.dry_impacts {
+        let (a, b) = field.craters.dry_interval(levels, centre, radius);
+        (CubeField::dry_height(lo) + a, CubeField::dry_height(hi) + b)
+    } else {
+        let (a, b) = field.craters.interval(levels, centre, radius);
+        (lo + a, hi + b)
+    }
+}
+
 /// The smallest `|x|` over `[lo, hi]`.
 fn min_abs(lo: f64, hi: f64) -> f64 {
     if lo <= 0.0 && hi >= 0.0 {
@@ -237,7 +262,8 @@ pub(crate) fn surface_interval(
         ((0.0, 0.0), (0.0, 0.0))
     };
     let (h_lo, h_hi) = combine(field, continents, hills, mask, ridged, detail);
-    let (lo, hi) = field.edge_interval(coarse, (h_lo, h_hi), delta_lo, delta_hi);
+    let (h_lo, h_hi) = with_impacts(field, levels, centre, radius, (h_lo, h_hi));
+    let (lo, hi) = field.edge_interval(levels, (h_lo, h_hi), delta_lo, delta_hi);
     (lo - ROUNDING_MARGIN, hi + ROUNDING_MARGIN)
 }
 

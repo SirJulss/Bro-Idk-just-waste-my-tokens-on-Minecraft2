@@ -87,11 +87,10 @@ impl<B: MeshBackend> Streamer<B> {
         let Some(g) = core.grid_slot(grid) else {
             return Vec::new();
         };
-        let mut out: Vec<DrawnChunk> = core
-            .held
-            .iter()
+        core.grids[g]
+            .held_by_key
+            .values()
             .map(|&n| core.tree.node(n))
-            .filter(|node| usize::from(node.grid) == g)
             .map(|node| DrawnChunk {
                 key: node.key,
                 display: node.shown,
@@ -99,9 +98,7 @@ impl<B: MeshBackend> Streamer<B> {
                 class: node.class,
                 regular_quads: node.summary().map_or(0, |s| s.regular_quads),
             })
-            .collect();
-        out.sort_by_key(|chunk| chunk.key);
-        out
+            .collect()
     }
 
     /// Every family whose ramp runs, in the order they were opened.
@@ -185,6 +182,8 @@ pub struct Forecast {
     pub by_level: [u32; 21],
     /// Nodes evaluated.
     pub nodes: u32,
+    /// The drawn leaves, in key order.
+    pub keys: Vec<LodKey>,
 }
 
 /// Selection only (gate A17): the desired cut of one grid for the views. Where the snapshot's
@@ -203,13 +202,42 @@ pub fn forecast(
     classify: &dyn Fn(LodKey) -> NodeClass,
     subtree_empty: &dyn Fn(LodKey) -> bool,
 ) -> Forecast {
+    forecast_with_eyepiece(
+        config,
+        desc,
+        snapshot,
+        views,
+        grid_views,
+        classify,
+        subtree_empty,
+        None,
+    )
+}
+
+/// Run the same independent selection walk as [`forecast`] with the optional
+/// LICHT C10 detail demand. The target must match both the grid and the view.
+#[allow(clippy::too_many_arguments)] // A17 inputs plus the live eyepiece target
+pub fn forecast_with_eyepiece(
+    config: &StreamConfig,
+    desc: &GridDesc,
+    snapshot: &VoxelSnapshot,
+    views: &[ViewDesc],
+    grid_views: &[GridView],
+    classify: &dyn Fn(LodKey) -> NodeClass,
+    subtree_empty: &dyn Fn(LodKey) -> bool,
+    target: Option<(GridId, crate::ViewId)>,
+) -> Forecast {
     let params: Vec<ViewParams> = grid_views
         .iter()
         .filter(|v| v.draw)
         .filter_map(|v| {
             let d = views.iter().find(|d| d.id == v.view)?;
             let bias = cp_core::det::clamp(d.lod_bias, 1.0, 1.5);
-            Some(ViewParams::new(d, v, config, bias, desc.cube.as_ref()))
+            let mut params = ViewParams::new(d, v, config, bias, desc.cube.as_ref());
+            if target == Some((desc.grid, d.id)) {
+                params.request_eyepiece_detail(config.tau_px);
+            }
+            Some(params)
         })
         .collect();
     let shape = snapshot.shape();
@@ -312,6 +340,7 @@ pub fn forecast(
             continue;
         }
         out.drawn += 1;
+        out.keys.push(key);
         out.by_level[usize::from(key.level).min(20)] += 1;
         if primary.is_some_and(|v| {
             v.frustum

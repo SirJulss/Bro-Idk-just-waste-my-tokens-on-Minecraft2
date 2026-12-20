@@ -1,5 +1,6 @@
 //! Independent checkpoints for map, telescope, transfer and observer routes.
-use super::{SIZE, Session, failure, metrics};
+use super::{SIZE, Session, Settings, failure, metrics};
+use crate::universe::options::E5Instrument;
 use crate::{
     Failure,
     json::Json,
@@ -13,9 +14,76 @@ use cp_stream::{FadeCmd, StreamMode};
 use cp_universe::{Conic, RefFrame, SoiTable};
 use std::collections::BTreeSet;
 
+/// Run each original measurement in its own session. The caller wraps this
+/// result in the common E5 report with the effective settings and hash.
+pub(super) fn inspect(name: E5Instrument, settings: Settings) -> Result<Json, Failure> {
+    let data = match name {
+        E5Instrument::Transfer => transfer_with(Some(settings)),
+        E5Instrument::Zoom => super::map_checks::zoom_e5(settings),
+        E5Instrument::Telescope => telescope_with(Some(settings)),
+        E5Instrument::Observer => observer_with(Some(settings)),
+        E5Instrument::Resources => resources_with(Some(settings)),
+    }?;
+    Ok(data
+        .with("inspection", name.id())
+        .with("schema", super::REPORT_SCHEMA))
+}
+
+fn open(mode: StreamMode, settings: Option<Settings>) -> Result<Session, Failure> {
+    match settings {
+        None => Session::open(mode),
+        Some(settings) => Session::open_render(mode, None, false, Some(settings)),
+    }
+}
+
+fn allocations(
+    report: Json,
+    legacy: u64,
+    universe: u64,
+    lighting: u64,
+    original: impl Into<Json>,
+    current: impl Into<Json>,
+) -> Json {
+    report
+        .with("legacy_allocated_bytes", legacy)
+        .with("universe_allocated_bytes", universe)
+        .with("e4_extra_allocated_bytes", universe.checked_sub(legacy))
+        .with("e5_allocated_bytes", lighting)
+        .with("e5_extra_allocated_bytes", lighting.checked_sub(universe))
+        .with("e4_live_pipelines", original)
+        .with("live_pipelines", current)
+}
+
+#[test]
+fn e5_g6_inspection_keeps_all_three_allocator_reports_separate() {
+    let report = allocations(Json::object(), 111, 150, 209, 43, 59);
+    for (name, count) in [
+        ("legacy_allocated_bytes", 111),
+        ("universe_allocated_bytes", 150),
+        ("e4_extra_allocated_bytes", 39),
+        ("e5_allocated_bytes", 209),
+        ("e5_extra_allocated_bytes", 59),
+        ("e4_live_pipelines", 43),
+        ("live_pipelines", 59),
+    ] {
+        assert_eq!(
+            report.get(name).and_then(Json::as_i64),
+            Some(count),
+            "{name}"
+        );
+    }
+    let smaller = allocations(Json::object(), 111, 108, 97, 43, 59);
+    assert_eq!(smaller.get("e5_extra_allocated_bytes"), Some(&Json::Null));
+    assert_eq!(smaller.get("e4_extra_allocated_bytes"), Some(&Json::Null));
+}
+
 /// Device allocations at 1080p on the same device, first with the actual E3 renderer,
 /// then with the loaded universe. Both frames materialize their respective targets.
 pub(super) fn resources() -> Result<Json, Failure> {
+    resources_with(None)
+}
+
+fn resources_with(settings: Option<Settings>) -> Result<Json, Failure> {
     use crate::{
         shot::SHOT_FORMAT,
         stage,
@@ -25,7 +93,15 @@ pub(super) fn resources() -> Result<Json, Failure> {
         headless::HeadlessTarget,
         voxel::{Camera, FrameInput, Lighting},
     };
-    let gpu = stage::open_headless()?;
+    let gpu = if settings.is_some_and(|s| s.ray_tracing.enabled) {
+        let options = cp_render::gpu::GpuOptions {
+            ray_query: true,
+            ..Default::default()
+        };
+        cp_render::gpu::GpuContext::new_blocking(&options, None).map_err(failure)?
+    } else {
+        stage::open_headless()?
+    };
     let engine = stage::Engine::new()?;
     let cfg = stage::renderer_config(&gpu, SHOT_FORMAT);
     let mut renderer = stage::make_legacy_renderer(&gpu, &engine.assets, &cfg)?;
@@ -70,31 +146,96 @@ pub(super) fn resources() -> Result<Json, Failure> {
         float_target: None,
         settles: 0,
     };
-    let pose = s.scene.route(RouteName::Kiesel)?.sample(0.);
-    s.settle(&pose)?;
-    s.warm(&pose, 2)?;
+    let route = s.scene.route(RouteName::Kiesel)?;
+    let time = route.sample(0.).time;
+    let sys = s.scene.system();
+    let body = sys.frames_at(time)[route.moon.index()].position;
+    let focal = 0.5 * f64::from(SIZE.1) / 30f64.to_radians().tan();
+    let distance = focal * 2. * sys.body(route.moon).reference_radius() / 12.;
+    let pose = super::silhouette::aimed(body + DVec3::Z * distance, body, 60., time);
+    let capture = |s: &mut Session| -> Result<f64, Failure> {
+        s.settle(&pose)?;
+        s.warm(&pose, 2)?;
+        let frame = s.frame(pose.clone())?.render.frame;
+        s.wait()?;
+        // L32 (8): the pose fails without the far body's pass, its timestamp or either allocator
+        // report, instead of reporting a vacuous measurement.
+        if !s.renderer.far_terrain_recorded() {
+            return Err(failure(
+                "the resources frame did not record the far-body pass",
+            ));
+        }
+        s.renderer
+            .latest_timings()
+            .filter(|t| t.frame == frame)
+            .and_then(|t| t.pass("far_terrain"))
+            .map(|p| p.gpu_ms)
+            .ok_or_else(|| failure("no GPU timestamp of the far-body pass in the resources frame"))
+    };
+    let far_terrain_ms = capture(&mut s)?;
     let after = s
         .gpu
         .device
         .generate_allocator_report()
         .map(|r| r.total_allocated_bytes);
+    let (Some(before), Some(after)) = (before, after) else {
+        return Err(failure("the device gave no allocator report"));
+    };
     let pipelines = s.gpu.instance.generate_report().map(|r| {
         r.hub.render_pipelines.num_kept_from_user + r.hub.compute_pipelines.num_kept_from_user
     });
+    let report = Json::object()
+        .with("body_edge_px", 12.)
+        .with("far_terrain_drawn", true);
+    let report = if let Some(settings) = settings {
+        // Keep the original U22 allocation delta. Activate the E5 renderer
+        // only after its E4 baseline, on the same device, scene and target.
+        s.scene.configure_e5(
+            &mut s.renderer,
+            &s.gpu,
+            settings,
+            crate::universe::governor::Mode::Deterministic,
+        )?;
+        s.scene.prepare_catalogue(&s.gpu, SIZE)?;
+        s.renderer.reset_temporal_history();
+        let current = capture(&mut s)?;
+        let actual = s
+            .gpu
+            .device
+            .generate_allocator_report()
+            .map(|r| r.total_allocated_bytes)
+            .ok_or_else(|| failure("missing E5 device allocator report"))?;
+        let count = s
+            .gpu
+            .instance
+            .generate_report()
+            .map(|r| {
+                r.hub.render_pipelines.num_kept_from_user
+                    + r.hub.compute_pipelines.num_kept_from_user
+            })
+            .ok_or_else(|| failure("missing E5 pipeline report"))?;
+        let (bins, additional) = s.scene.catalogue_resources();
+        allocations(report, before, after, actual, pipelines, count)
+            .with("e4_far_terrain_gpu_ms", far_terrain_ms)
+            .with("far_terrain_gpu_ms", current)
+            .with("e5_catalogue_bytes", bins)
+            .with("e5_catalogue_pipelines", additional)
+            .with("e5_clipmap_bytes", s.renderer.clipmap_bytes())
+    } else {
+        report
+            .with("far_terrain_gpu_ms", far_terrain_ms)
+            .with("legacy_allocated_bytes", before)
+            .with("universe_allocated_bytes", after)
+            .with("e4_extra_allocated_bytes", after.checked_sub(before))
+            .with("live_pipelines", pipelines)
+    };
     let world = s.reference_world()?;
     let budgets: Vec<_> = world
         .worlds
         .iter()
         .map(|w| w.snapshot.cache_usage().budget)
         .collect();
-    Ok(Json::object()
-        .with("legacy_allocated_bytes", before)
-        .with("universe_allocated_bytes", after)
-        .with(
-            "e4_extra_allocated_bytes",
-            before.zip(after).and_then(|(a, b)| b.checked_sub(a)),
-        )
-        .with("live_pipelines", pipelines)
+    Ok(report
         .with("base_cache_bytes", budgets.iter().sum::<usize>())
         .with(
             "body_edges_m",
@@ -111,8 +252,27 @@ pub(super) fn resources() -> Result<Json, Failure> {
         .with("ground_maps_bytes", s.renderer.memory().ground_maps))
 }
 
+#[test]
+fn u22_resources_with_projected_body() {
+    use std::io::Write;
+    let report = resources().expect("U22 device allocation report");
+    writeln!(std::io::stdout().lock(), "{}", report.render()).unwrap();
+    assert_eq!(
+        report.get("far_terrain_drawn").and_then(Json::as_bool),
+        Some(true)
+    );
+    let bytes = report
+        .get("e4_extra_allocated_bytes")
+        .and_then(Json::as_f64)
+        .expect("allocator reports before and after");
+    assert!(bytes <= 96_000_000., "U22 E4 allocations: {bytes} B");
+}
+
 pub(super) fn transfer() -> Result<Json, Failure> {
-    let s = Session::open(StreamMode::DETERMINISTIC)?;
+    transfer_with(None)
+}
+fn transfer_with(settings: Option<Settings>) -> Result<Json, Failure> {
+    let s = open(StreamMode::DETERMINISTIC, settings)?;
     let r = s.scene.route(RouteName::Transfer)?;
     let transfer = r
         .transfer
@@ -149,7 +309,7 @@ pub(super) fn transfer() -> Result<Json, Failure> {
                 tick,
                 kind: cp_universe::SoiEventKind::EnterSoi { child },
             } if child == r.moon => break tick,
-            _ => return Err(failure("transfer burn has no subsequent Kiesel encounter")),
+            _ => return Err(failure("transfer burn has no subsequent Pebble encounter")),
         }
     };
     let conic = Conic::from_state(
@@ -178,7 +338,10 @@ pub(super) fn transfer() -> Result<Json, Failure> {
         ))
 }
 pub(super) fn observer() -> Result<Json, Failure> {
-    let mut s = Session::open(StreamMode::DETERMINISTIC)?;
+    observer_with(None)
+}
+fn observer_with(settings: Option<Settings>) -> Result<Json, Failure> {
+    let mut s = open(StreamMode::DETERMINISTIC, settings)?;
     let route = s.scene.route(RouteName::Observer)?;
     let sample = route.sample(0.0);
     s.settle(&sample)?;
@@ -225,102 +388,9 @@ pub(super) fn observer() -> Result<Json, Failure> {
         .with("observer_max_level", u32::from(highest))
         .with("primary_lag_share_max", max_lag))
 }
+/// U19's map zoom: the raw and the reprojected image change live with the map checks (L20).
 pub(super) fn zoom() -> Result<Json, Failure> {
-    let mut s = Session::with_target(StreamMode::DETERMINISTIC, None, true)?;
-    let route = s.scene.route(RouteName::Zoom)?;
-    let first = route.sample(0.0);
-    s.settle(&first)?;
-    s.warm(&first, 32)?;
-    let mut last = s.image()?;
-    let mut bad = 0u32;
-    let mut by_decade = [(0u32, 0u32, 0.0f64); 22];
-    let mut nonfinite = 0u64;
-    let mut checkpoints = Vec::new();
-    let world = s.reference_world()?;
-    let checkpoints_at = [
-        2.,
-        2e7,
-        2e10,
-        2e13,
-        cp_universe::PARSEC,
-        100. * cp_universe::PARSEC,
-        30000. * cp_universe::PARSEC,
-    ]
-    .map(|distance| (1800. * (distance / 2.).log10() / 21.).round() as u32);
-    let mut max_share = 0.0_f64;
-    let mut range = [f64::INFINITY, 0.0_f64];
-    let mut end = 0.0;
-    let frames = (route.duration_s() * 60.0) as u32 + 1;
-    for i in 0..frames {
-        let pose = route.sample(f64::from(i) / 60.0);
-        let ViewMode::Map(m) = &pose.view else {
-            return Err(failure("zoom lost map"));
-        };
-        end = m.distance_m;
-        range[0] = range[0].min(end);
-        range[1] = range[1].max(end);
-        let frame = s.frame(pose.clone())?;
-        let im = s.image()?;
-        nonfinite += im
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|p| p[3] == 0)
-            .count() as u64;
-        let changed = im
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(last.pixels.as_chunks::<4>().0)
-            .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 48))
-            .count();
-        let share = changed as f64 / f64::from(SIZE.0 * SIZE.1);
-        bad += u32::from(share > 0.01);
-        let decade = (end / 2.).log10().floor().clamp(0., 21.) as usize;
-        let bin = &mut by_decade[decade];
-        bin.0 += 1;
-        bin.1 += u32::from(share > 0.01);
-        bin.2 = bin.2.max(share);
-        max_share = max_share.max(share);
-        last = im;
-        if checkpoints_at.contains(&i) {
-            checkpoints
-                .push(super::map_checks::checkpoint(&s, &world, &pose, &frame)?.with("frame", i));
-        }
-    }
-    let mut catalogue = Vec::new();
-    for distance in [1000., 30000.] {
-        catalogue.push(super::map_checks::catalogue(
-            &mut s,
-            &route.sample(30.),
-            distance,
-        )?);
-    }
-    Ok(Json::object()
-        .with("catalogue", catalogue)
-        .with("nonfinite_pixels", nonfinite)
-        .with("distance_min_m", range[0])
-        .with("distance_max_m", range[1])
-        .with("distance_end_m", end)
-        .with("max_changed_share", max_share)
-        .with("over_limit_share", f64::from(bad) / f64::from(frames))
-        .with(
-            "distance_bins",
-            by_decade
-                .into_iter()
-                .enumerate()
-                .map(|(i, (frames, bad, peak))| {
-                    Json::object()
-                        .with("from_m", 2. * 10f64.powi(i as i32))
-                        .with("frames", frames)
-                        .with("over_limit", bad)
-                        .with("max_changed_share", peak)
-                })
-                .collect::<Vec<_>>(),
-        )
-        .with("checkpoints", checkpoints))
+    super::map_checks::zoom()
 }
 fn slab(origin: DVec3, dir: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
     let mut near = 0.0_f64;
@@ -340,7 +410,10 @@ fn slab(origin: DVec3, dir: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
     (near <= far).then_some(near)
 }
 pub(super) fn telescope() -> Result<Json, Failure> {
-    let mut s = Session::open(StreamMode::Realtime)?;
+    telescope_with(None)
+}
+fn telescope_with(settings: Option<Settings>) -> Result<Json, Failure> {
+    let mut s = open(StreamMode::Realtime, settings)?;
     let route = s.scene.route(RouteName::Telescope)?;
     let start = route.sample(0.0);
     s.settle(&start)?;
@@ -355,6 +428,7 @@ pub(super) fn telescope() -> Result<Json, Failure> {
             .collect::<BTreeSet<_>>()
     };
     let mut initial = BTreeSet::new();
+    let mut held = Vec::new();
     let mut levels = Vec::new();
     let mut retained = None;
     let mut lag = None;
@@ -375,6 +449,17 @@ pub(super) fn telescope() -> Result<Json, Failure> {
         s.wait()?;
         if i == 299 {
             initial = keys(&s);
+        }
+        // E5 only: what stands behind U20's share, read before and after the telescope.
+        if settings.is_some() && [299, 4199, 4260].contains(&i) {
+            let now = keys(&s);
+            held.push(
+                Json::object()
+                    .with("frame", i)
+                    .with("primary_bias", report.stream.bias)
+                    .with("keys", now.len())
+                    .with("kept", initial.intersection(&now).count()),
+            );
         }
         if let ViewMode::Telescope(desc) = &pose.view
             && let Some(Target::Body(body)) = desc.target
@@ -481,8 +566,13 @@ pub(super) fn telescope() -> Result<Json, Failure> {
         }
     }
     drop(s);
-    let mut tracking_scene = Session::open(StreamMode::DETERMINISTIC)?;
-    Ok(Json::object()
+    let mut tracking_scene = open(StreamMode::DETERMINISTIC, settings)?;
+    let data = if settings.is_some() {
+        Json::object().with("primary_keys", held)
+    } else {
+        Json::object()
+    };
+    Ok(data
         .with("tracking", super::tracking::measure(&mut tracking_scene)?)
         .with("levels", levels)
         .with("primary_retained_share", retained)

@@ -121,6 +121,12 @@ impl MapOverlay {
         })
     }
 
+    /// Allocated GPU bytes of the growing instance buffer, including unused capacity.
+    #[must_use]
+    pub fn resident_bytes(&self) -> u64 {
+        self.buffer.size()
+    }
+
     /// Replace the geometry for the next prepare on the displayed camera.
     pub fn set_frame(&mut self, frame: &MapFrame) {
         self.frame.clone_from(frame);

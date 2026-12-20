@@ -1,5 +1,4 @@
-#include "sky/common.wgsl"
-#include "sky/solar_face.wgsl"
+#include "sky/solar_e5.wgsl"
 
 // Evaluate the projected face planes at this pixel before the shared filter.
 fn solar_footprint(face: u32, p: vec2f, integrate: bool) -> vec4f {
@@ -57,12 +56,49 @@ fn solar_mask(pixel: vec2f, point_depth: f32) -> f32 {
     return clamp(1. - covered, 0., 1.);
 }
 
+// The surface view of face `i` at pixel `p`.
+fn solar_surface(i: u32, p: vec2f, ray: vec3f) -> vec3f {
+    let face = sky.solar.faces[i];
+    let screen = vec3f(p, 1);
+    let denominator = dot(screen, face.rows[2].xyz);
+    let uv = vec2f(dot(screen, face.rows[0].xyz), dot(screen, face.rows[1].xyz)) / denominator;
+    let dx = (vec2f(face.rows[0].x, face.rows[1].x) - uv * face.rows[2].x) / denominator;
+    let dy = (vec2f(face.rows[0].y, face.rows[1].y) - uv * face.rows[2].y) / denominator;
+    let footprint = sqrt(max(dot(dx, dx), dot(dy, dy)));
+    return e5_sun_surface(abs(dot(ray, face.normal.xyz)), uv, face.normal.w, footprint);
+}
+
 fn solar_profile(i: u32, p: vec2f, ray: vec3f) -> f32 {
     let face = sky.solar.faces[i];
     let screen = vec3f(p, 1);
-    let uv = vec2f(dot(screen, face.rows[0].xyz), dot(screen, face.rows[1].xyz)) / dot(screen, face.rows[2].xyz);
+    let denominator = dot(screen, face.rows[2].xyz);
+    let uv = vec2f(dot(screen, face.rows[0].xyz), dot(screen, face.rows[1].xyz)) / denominator;
     let mu = abs(dot(ray, face.normal.xyz));
-    return solar_face_profile(mu, uv, face.normal.w);
+    let texture = sky.solar.texture.x;
+    var granules = 0.;
+    if texture > 0. {
+        // Differentiate the perspective quotient analytically: this also works at
+        // the quadrature nodes and in the non-uniform, clipped-face path. The
+        // largest singular value of dUV/dPixel is the least resolved direction,
+        // even on diagonal or highly foreshortened faces. There are 20 cells/UV.
+        let dx = (vec2f(face.rows[0].x, face.rows[1].x) - uv * face.rows[2].x) / denominator;
+        let dy = (vec2f(face.rows[0].y, face.rows[1].y) - uv * face.rows[2].y) / denominator;
+        let a = dot(dx, dx);
+        let b = dot(dx, dy);
+        let c = dot(dy, dy);
+        // Past this bound the largest singular value is necessarily too large.
+        // In particular, avoid squaring extreme grazing-angle derivatives.
+        if max(a, c) < 1. / 3600. {
+            let footprint = 20. * sqrt(0.5 * (a + c + sqrt((a - c) * (a - c) + 4. * b * b)));
+            // Keep the mean-free pattern only where its smallest projected cells
+            // have 3–6 pixels. Spots, limb profile and flux normalisation stay intact.
+            granules = texture * (1. - smoothstep(1. / 6., 1. / 3., footprint));
+        }
+    }
+    if sky.solar.texture.y > 0. {
+        return e5_solar_profile(mu, uv, face.normal.w, texture, granules);
+    }
+    return solar_face_profile(mu, uv, face.normal.w, texture, granules);
 }
 
 // Angular distance to the finite great-circle arcs, including vertex Voronoi regions.

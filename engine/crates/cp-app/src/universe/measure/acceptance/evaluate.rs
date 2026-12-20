@@ -1,7 +1,10 @@
 use super::{Json, Records};
 use std::collections::BTreeMap;
 const CONTRACT: &str = include_str!("../../../../../../docs/UNIVERSUM.md");
+mod conditions;
 mod legacy;
+pub(in crate::universe::measure) use conditions::with_conditions;
+mod shimmer;
 
 #[derive(Default)]
 struct Gate {
@@ -155,10 +158,22 @@ fn seamless(g: &mut Gate, r: &Records, name: &str) {
         "checks.stream_invariant_failures",
         "checks.walk_mismatches",
         "checks.magenta_pixels",
-        "checks.enclosed_pixels",
+        "checks.crack_pixels",
     ] {
         g.upper(name, j, p, 0.);
     }
+    g.diagnostic(
+        name,
+        j,
+        "checks.enclosed_pixels",
+        "raw enclosed background pixels (L19)",
+    );
+    g.diagnostic(
+        name,
+        j,
+        "checks.aperture_pixels",
+        "enclosed pixels with a free ray (L19)",
+    );
     let validated = j.at("checks.validated_frames").and_then(Json::as_i64);
     g.flag(
         "validated every frame",
@@ -185,12 +200,26 @@ fn probe<'a>(r: &'a Records, key: &str) -> &'a Json {
         .get("data")
         .unwrap_or(&Json::Null)
 }
-fn e3_images(g: &mut Gate, r: &Records) {
-    let suite = get(r, "u11-tests");
-    for (scene, count) in [("hills", 8), ("structures", 3)] {
+fn legacy_images(g: &mut Gate, backend: &str, suite: &Json) {
+    let rows = array(suite, "");
+    let mut matching = rows
+        .iter()
+        .filter(|row| row.at("backend").and_then(Json::as_str) == Some(backend));
+    let Some(row) = matching.next() else {
+        g.missing(&format!("U11 {backend} showcase suite"));
+        return;
+    };
+    if matching.next().is_some() {
+        g.missing(&format!("U11 requires one {backend} showcase suite"));
+        return;
+    }
+    if row.at("status").and_then(Json::as_str) == Some("not_measurable") {
+        return; // Gate::suite records the runner's reason.
+    }
+    for (scene, count) in [("hills", 8), ("structures", 3), ("cube", 20)] {
         for i in 0..count {
             let prefix = format!("{scene}-{i}: ");
-            let pixels = array(suite, "0.output")
+            let pixels = array(row, "output")
                 .iter()
                 .filter_map(Json::as_str)
                 .find_map(|line| line.strip_prefix(&prefix))
@@ -200,7 +229,7 @@ fn e3_images(g: &mut Gate, r: &Records) {
                 .filter(|&(_, total)| total > 0);
             let share = pixels.map(|(a, b)| a as f64 / b as f64);
             g.check(
-                &format!("A18 {scene}-{i} differing fraction"),
+                &format!("{backend} {scene}-{i} differing fraction"),
                 share.into(),
                 "<= 0.0005",
                 share.map(|v| v <= 0.0005),
@@ -208,6 +237,12 @@ fn e3_images(g: &mut Gate, r: &Records) {
         }
     }
 }
+// U22's time lines on guarded runs (L36 (7)–(11), L37 (5)) and U15's chain (L32 (9)).
+mod budgets;
+pub(super) use budgets::e5::read as read_e5;
+mod handover;
+pub(super) use budgets::{GUARDED, load as load_guarded};
+
 fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
     let mut g = Gate::default();
     match n {
@@ -226,8 +261,17 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
             }
         }
         11 => {
-            g.test_gate(r, 11);
-            e3_images(&mut g, r);
+            let suite = get(r, "u11-tests");
+            if array(suite, "").len() != 2 {
+                g.missing("U11 requires two backend results");
+            }
+            g.suite(suite);
+            for backend in ["vulkan", "dx12"] {
+                legacy_images(&mut g, backend, suite);
+            }
+            if array(get(r, "e3-baseline-tests"), "").is_empty() {
+                g.missing("L15 E3 reference external suites at d4f65059");
+            }
             legacy::check(&mut g, r);
         }
         12 => {
@@ -278,59 +322,13 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
             // Fixed-exposure sky-layer and lunar body-light readbacks at the first two eclipses.
             g.test_gate(r, 14);
         }
-        15 => {
-            let j = probe(r, "handover");
-            g.check(
-                "receding bodies",
-                array(j, "bodies").len().into(),
-                "3 x 300 frames",
-                j.get("bodies").map(|_| {
-                    array(j, "bodies").len() == 3
-                        && array(j, "bodies")
-                            .iter()
-                            .all(|b| array(b, "samples").len() == 300)
-                }),
-            );
-            for b in array(j, "bodies") {
-                g.upper("flux", b, "zero_to_nonzero_steps", 0.);
-                g.upper("flux", b, "relative_flux_error_max", 0.15);
-                g.upper("flux", b, "relative_step_max", 0.03);
-            }
-        }
+        15 => handover::gate(&mut g, probe(r, "handover")),
         16 => {
             let j = probe(r, "shimmer");
-            g.upper("night", j, "still_std_max", 1.0 / 255.0);
-            // §9 measures the per-star 5 x 5 sum in the shot. Measuring isolated
-            // linear star renders instead is an open lead decision (proposed L25).
-            g.upper("pan", j, "pan_display_relative_std_max", 0.02);
-            g.diagnostic(
-                "pan",
-                j,
-                "pan_relative_std_max",
-                "isolated linear star renders, not the shot; not gated (proposed L25)",
-            );
-            g.upper("noon", j, "noon_detections", 0.0);
-            between(&mut g, j, "night_detections", 300., f64::from(1920 * 1080));
-            g.upper("night", j, "zenith_radiance", 1e-8);
-            g.diagnostic(
-                "night",
-                j,
-                "planet_free_zenith_radiance",
-                "first -20° crossing with every reflecting body down; not gated (proposed L25)",
-            );
-            if array(j, "planetary_points").is_empty() {
-                g.missing("no planetary point observations");
-            }
-            for p in array(j, "planetary_points") {
-                g.flag(
-                    "planetary point detected",
-                    p.at("source_contrast_codes")
-                        .and_then(Json::as_i64)
-                        .map(|v| v > 0),
-                );
-                g.upper("point", p, "still_std", 1. / 255.);
-                g.upper("point", p, "pan_relative_std", 0.02);
-            }
+            // L33 (1)–(5) and L36 (2)–(4), (6), (11): the dark instant, still at both instants,
+            // the pan's uncrowded tracks flux-normalised, the planetary points, O-U16-T and the
+            // pins of reach, focal length and margin (`shimmer.rs`).
+            shimmer::gate(&mut g, j);
         }
         17 => {
             for name in ["kiesel", "thalassa"] {
@@ -378,7 +376,31 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                     .map(|(a, b)| a == b),
             );
             let j = get(r, "inspection-zoom");
-            g.upper("zoom", j, "over_limit_share", 0.01);
+            // L20, L27: the gate counts the residual after reprojection with the observed
+            // camera motion and each pixel's scene depth, on the pixels visible in both frames.
+            // The raw RGB change, the residual with the depth buffer only and the disocclusions
+            // are reported next to it.
+            g.upper("zoom", j, "residual_over_limit_share", 0.01);
+            g.diagnostic(
+                "zoom",
+                j,
+                "over_limit_share",
+                "raw RGB change at the same pixel of consecutive frames; reported, not gated \
+                 (L20, L27)",
+            );
+            g.diagnostic(
+                "zoom",
+                j,
+                "depth_buffer_residual_over_limit_share",
+                "residual with the depth buffer only, every pixel without geometry at \
+                 infinity; reported, not gated (L27)",
+            );
+            g.diagnostic(
+                "zoom",
+                j,
+                "disoccluded_share_max",
+                "largest share of pixels the previous frame did not show; reported separately (L20)",
+            );
             between(&mut g, j, "distance_min_m", 2., 2.);
             between(&mut g, j, "distance_end_m", 2., 2.);
             between(
@@ -483,49 +505,41 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                 "observer",
             ] {
                 let j = route(&mut g, r, name, false);
-                for (p, v) in [
-                    ("universe.cpu_us.total.p99", 500.),
-                    ("cpu.select_us.p99", 500.),
-                    ("universe.startup_ms", 3000.),
-                    ("universe.gpu_ms.overlay_3d.p99_all", 0.1),
-                    ("vram.total", 3e9 - 1.),
-                ] {
-                    g.upper(name, j, p, v);
+                g.upper(name, j, "vram.total", 3e9 - 1.);
+                // L36 (10), (11), L37 (5): every time line is gated only on guarded runs
+                // (budgets.rs); the acceptance run's own route reports are unguarded records.
+                let mut records = vec![
+                    "universe.gpu_ms.lighting_delta.unocculted.p99_all",
+                    "universe.gpu_ms.lighting_delta.unocculted.frames_requested",
+                    "universe.gpu_ms.lighting_delta.eclipse.p99_all",
+                    "universe.gpu_ms.lighting_delta.eclipse.frames_requested",
+                    "universe.gpu_ms.overlay_3d.p99_all",
+                    "universe.cpu_us.total.p99",
+                    "cpu.select_us.p99",
+                    "universe.startup_ms",
+                    "universe.gpu_ms.far_terrain.p99_all",
+                    "universe.gpu_ms.far_terrain.frames_recorded",
+                    "universe.gpu_ms.sky_layer.p99_all",
+                ];
+                if name == "zoom" {
+                    records.push("universe.gpu_ms.galaxy_volume.p99_all");
                 }
-                if name == "night" || name == "zoom" {
-                    g.upper(
+                for p in records {
+                    g.diagnostic(
                         name,
                         j,
-                        if name == "zoom" {
-                            "universe.gpu_ms.galaxy_volume.p99_all"
-                        } else {
-                            "universe.gpu_ms.sky_layer.p99_all"
-                        },
-                        if name == "zoom" { 0.6 } else { 0.25 },
+                        p,
+                        "unguarded acceptance run, a record; gated on guarded runs (L36 (10), L37 (5))",
                     );
                 }
-                let delta = j
-                    .at("universe.gpu_ms.lighting_delta")
-                    .unwrap_or(&Json::Null);
-                let mut measured = 0;
-                for (group, limit) in [("unocculted", 0.20), ("eclipse", 0.35)] {
-                    if let Some(n) = delta
-                        .at(&format!("{group}.frames_requested"))
-                        .and_then(Json::as_i64)
-                        && n > 0
-                    {
-                        g.upper(name, delta, &format!("{group}.p99_all"), limit);
-                        measured += n;
-                    }
-                }
-                g.flag(
-                    &format!("{name} lighting samples classified"),
-                    j.at("frames.count")
-                        .and_then(Json::as_i64)
-                        .map(|total| total > 0 && measured == total),
-                );
             }
             let j = get(r, "inspection-resources");
+            // L32 (8): the resources pose draws a far body (and fails without its timestamp
+            // or the allocator report).
+            g.flag(
+                "U22 resources pose draws a far body (far_terrain_drawn)",
+                j.get("far_terrain_drawn").and_then(Json::as_bool),
+            );
             g.upper("U22", j, "e4_extra_allocated_bytes", 96e6);
             g.upper("U22", j, "live_pipelines", 63.);
             let edges = array(j, "body_edges_m");
@@ -557,6 +571,9 @@ fn gate(n: usize, r: &Records, prior: &[Json]) -> Gate {
                     .and_then(Json::as_i64)
                     .map(|n| n == total),
             );
+            // Every time line of every route on the idle machine: the first three valid guarded
+            // runs of the submitted code state, every attempt listed (L36 (10), (11), L37 (5)).
+            budgets::gate(&mut g, r);
         }
         23 => {
             g.test_gate(r, 23);
@@ -652,4 +669,111 @@ pub fn evaluate(r: &BTreeMap<String, Json>) -> Json {
         .with("gates", rows)
         .with("measurement_errors", errors)
         .with("e3_baseline_commit", super::E3_BASELINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn u11_requires_one_complete_image_suite_per_backend() {
+        let output: Vec<_> = [("hills", 8), ("structures", 3), ("cube", 20)]
+            .into_iter()
+            .flat_map(|(scene, count)| {
+                (0..count).map(move |i| Json::from(format!("{scene}-{i}: 0/921600 pixels")))
+            })
+            .collect();
+        let row = |backend: &str| {
+            Json::object()
+                .with("backend", backend)
+                .with("output", output.clone())
+        };
+        let images = |rows| {
+            let mut gate = Gate::default();
+            let suite = Json::Array(rows);
+            for backend in ["vulkan", "dx12"] {
+                legacy_images(&mut gate, backend, &suite);
+            }
+            gate
+        };
+        assert_eq!(images(vec![row("dx12"), row("vulkan")]).status(), "pass");
+        for rows in [vec![row("vulkan")], vec![row("dx12"), row("dx12")]] {
+            assert_eq!(images(rows).status(), "not_measurable");
+        }
+        let vulkan = row("vulkan");
+        let mut bad = output;
+        *bad.last_mut().unwrap() = "cube-19: 461/921600 pixels".into();
+        let dx = Json::object().with("backend", "dx12").with("output", bad);
+        assert_eq!(images(vec![vulkan, dx]).status(), "fail");
+    }
+
+    #[test]
+    fn u17_and_u18_gate_cracks_and_report_the_raw_mask() {
+        for (gate_id, name) in [(17, "kiesel"), (17, "thalassa"), (18, "transfer")] {
+            for (cracks, pass) in [
+                (Json::Null, None),
+                (0.into(), Some(true)),
+                (1.into(), Some(false)),
+            ] {
+                let report = Json::object()
+                    .with("schema", 3)
+                    .with("mode", "check")
+                    .with("route", name)
+                    .with("complete_route", true)
+                    .with(
+                        "checks",
+                        Json::object()
+                            .with("crack_pixels", cracks)
+                            .with("enclosed_pixels", 9),
+                    );
+                let g = gate(
+                    gate_id,
+                    &Records::from([(format!("e4-{name}-check"), report)]),
+                    &[],
+                );
+                let metric = |field| format!("{name}.checks.{field}");
+                let crack = g
+                    .checks
+                    .iter()
+                    .find(|row| row.get("metric") == Some(&metric("crack_pixels").into()))
+                    .unwrap();
+                assert_eq!(crack.get("pass").and_then(Json::as_bool), pass);
+                let raw = metric("enclosed_pixels").into();
+                assert!(!g.checks.iter().any(|row| row.get("metric") == Some(&raw)));
+                assert!(
+                    g.diagnostics
+                        .iter()
+                        .any(|row| row.get("metric") == Some(&raw)
+                            && row.get("value").and_then(Json::as_i64) == Some(9))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn u19_gates_the_scene_depth_residual_and_reports_the_other_two() {
+        // L27: a red depth-buffer-only residual and raw change do not fail the gate.
+        let zoom = Json::object()
+            .with("over_limit_share", 0.34)
+            .with("depth_buffer_residual_over_limit_share", 0.1)
+            .with("residual_over_limit_share", 0.0);
+        let g = gate(19, &Records::from([("inspection-zoom".into(), zoom)]), &[]);
+        let row = |rows: &[Json], metric: &str| {
+            rows.iter()
+                .find(|j| j.get("metric").and_then(Json::as_str) == Some(metric))
+                .cloned()
+        };
+        let gated = row(&g.checks, "zoom.residual_over_limit_share").expect("gated residual");
+        assert_eq!(gated.get("pass").and_then(Json::as_bool), Some(true));
+        for (metric, value) in [
+            ("zoom.over_limit_share", 0.34),
+            ("zoom.depth_buffer_residual_over_limit_share", 0.1),
+        ] {
+            assert!(row(&g.checks, metric).is_none(), "{metric} is gated");
+            let reported = row(&g.diagnostics, metric).expect("diagnostic");
+            assert_eq!(reported.get("value").and_then(Json::as_f64), Some(value));
+        }
+        // The rest of U19's evidence is absent here: unmeasured, not failed.
+        assert!(!g.failed && g.missing);
+    }
 }

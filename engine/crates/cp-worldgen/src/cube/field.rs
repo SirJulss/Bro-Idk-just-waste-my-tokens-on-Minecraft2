@@ -8,6 +8,7 @@ use cp_core::hash::hash_combine;
 use cp_core::math::{DVec3, smoothstep};
 use cp_core::noise::Fbm;
 
+use super::craters::{Craters, Relief};
 use super::noise3::BandLimitedNoise3;
 use crate::error::WorldgenError;
 use crate::field::{MAX_OCTAVES, NoiseShape};
@@ -89,6 +90,10 @@ pub struct CubeHillsConfig {
     pub far_canopy: bool,
     /// The landmarks around the start point (towers, fins, plaza); Heimat only.
     pub landmarks: bool,
+    /// Impact craters: factor on their depth and rims, `[0, 2]`; 0 (none) unless a body asks for
+    /// them. `relief_scale` does not apply. With a water plane at or below -128 m the
+    /// ground is dry and the palette's water slot supplies solid mare rock.
+    pub craters: f64,
 }
 
 impl Default for CubeHillsConfig {
@@ -124,6 +129,7 @@ impl Default for CubeHillsConfig {
             tree_edge_margin_m: 32.0,
             far_canopy: true,
             landmarks: false,
+            craters: 0.0,
         }
     }
 }
@@ -135,6 +141,26 @@ impl Default for CubeHillsConfig {
 /// round 1). Every column within the inner distance still lies above the sea, so no water
 /// reaches an edge.
 pub(crate) const BRIDGE_RISE: f64 = 5.0;
+
+/// All valid terrain lies above this plane. A crater world with its water plane here
+/// or deeper has no sea, including inside the deepest overlapping bowls.
+pub(crate) const MIN_LOW_BOUND: f64 = -128.0;
+
+/// Keep one inward neighbour beside every diagonal cell, even inside a deep bowl.
+/// Stop at the datum, so this support never forms a raised rim along the cube.
+fn dry_support(level: u8, delta: f64) -> f64 {
+    det::min(0.0, 1.5 * crate::region::cell_size(level) - delta)
+}
+
+/// Column sample shared between the height grid and the material pass. The mare follows
+/// the terrain before excavation and edge support.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ground {
+    pub(crate) height: f64,
+    pub(crate) plain: f64,
+    pub(crate) rock: bool,
+    pub(crate) boulder: bool,
+}
 
 /// The edge distance the land bridge reads wanders by up to this much (m, two octaves of
 /// [`EDGE_WOBBLE_FREQUENCY`]): the bridge's rim is a coast, not a line parallel to the edge.
@@ -256,6 +282,9 @@ impl CubeHillsConfig {
         {
             return invalid("tree_edge_margin_m must be at least 16 m");
         }
+        if !(0.0..=2.0).contains(&self.craters) {
+            return invalid("craters must lie in [0, 2]");
+        }
         Ok(())
     }
 }
@@ -332,6 +361,8 @@ const CANOPY_FREQUENCY: f64 = 1.0 / 160.0;
 /// The evaluated height field of one configuration and seed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CubeField {
+    pub(crate) craters: Craters,
+    pub(crate) dry_impacts: bool,
     pub(crate) continents: BandLimitedNoise3,
     pub(crate) hills: BandLimitedNoise3,
     pub(crate) mountains: BandLimitedNoise3,
@@ -473,6 +504,8 @@ impl CubeField {
                 NoiseShape::Plain,
             ),
             detail: noise(SALT_DETAIL, &config.detail, NoiseShape::Plain),
+            craters: Craters::new(seed, config.craters),
+            dry_impacts: config.craters > 0.0 && sea_level <= MIN_LOW_BOUND,
             continents_m: config.continents.amplitude_m * scale,
             continent_offset_m: config.continent_offset_m * scale,
             hills_m: config.hills.amplitude_m * scale,
@@ -514,8 +547,8 @@ impl CubeField {
         smoothstep(self.mask_from, self.mask_to, c)
     }
 
-    /// `H_L(P)` (m): the height field of `level` at the reference-cube point `p`, without the
-    /// land bridge. A pure function of `(level, p)`; the mountains are evaluated only where the
+    /// Height (m) before impacts and edge shaping at the reference-cube point `p`.
+    /// A pure function of `(level, p)`; the mountains are evaluated only where the
     /// mask is positive (elsewhere they contribute exactly nothing).
     pub(crate) fn height(&self, level: u8, p: DVec3) -> f64 {
         let mut height =
@@ -540,6 +573,18 @@ impl CubeField {
             height += self.mountains_m * mask * r * r;
         }
         height + self.detail_m * self.detail.sample(level, p)
+    }
+
+    /// Give the low hills a skyline, compress the tall ridges of the continental field.
+    /// Monotone, so the two endpoints also give the interval.
+    pub(crate) fn dry_height(h: f64) -> f64 {
+        if h <= 0.0 {
+            h
+        } else if h <= 25.0 {
+            1.8 * h
+        } else {
+            45.0 + 0.2 * (h - 25.0)
+        }
     }
 
     /// The land bridge weight at the edge distance `delta` (m) for the inner and outer
@@ -593,6 +638,9 @@ impl CubeField {
     /// Invariants: `H' > sea − δ` everywhere and `H' > sea` at `δ = 0` (no water at an edge
     /// or beyond it); `H'` is continuous in `p` and `δ`.
     pub(crate) fn edge_shaped(&self, level: u8, height: f64, p: DVec3, delta: f64) -> f64 {
+        if self.dry_impacts {
+            return det::max(height, dry_support(level, delta));
+        }
         let mut out = height;
         if height < self.bridge_floor && delta < self.bridge_reach() {
             let wobble = EDGE_WOBBLE
@@ -620,15 +668,21 @@ impl CubeField {
     }
 
     /// The interval of [`Self::edge_shaped`] over every height in `[h_lo, h_hi]`, every point,
-    /// every edge distance in `[delta_lo, delta_hi]` and every level up to `coarsest`
+    /// every edge distance in `[delta_lo, delta_hi]` and every level in `finest..=coarsest`
     /// (conservative; `delta_hi` may be infinite).
     pub(crate) fn edge_interval(
         &self,
-        coarsest: u8,
+        (finest, coarsest): (u8, u8),
         (h_lo, h_hi): (f64, f64),
         delta_lo: f64,
         delta_hi: f64,
     ) -> (f64, f64) {
+        if self.dry_impacts {
+            return (
+                det::max(h_lo, dry_support(finest, delta_hi)),
+                det::max(h_hi, dry_support(coarsest, delta_lo)),
+            );
+        }
         let span = self.bridge_outer - self.bridge_inner;
         let inner_lo = self.bridge_inner * (1.0 - EDGE_INNER_SPAN);
         let inner_hi = self.bridge_inner * (1.0 + EDGE_INNER_SPAN);
@@ -664,7 +718,31 @@ impl CubeField {
     /// `H'_L` (m) at the column point `p` with the edge distance `delta`.
     #[inline]
     pub(crate) fn surface(&self, level: u8, p: DVec3, delta: f64) -> f64 {
-        self.edge_shaped(level, self.height(level, p), p, delta)
+        self.sample(level, p, delta, true).height
+    }
+
+    pub(crate) fn sample(&self, level: u8, p: DVec3, delta: f64, blocks: bool) -> Ground {
+        let plain = self.height(level, p);
+        let (base, relief) = if self.dry_impacts {
+            (
+                Self::dry_height(plain),
+                self.craters.dry_sample(level, p, blocks),
+            )
+        } else {
+            (
+                plain,
+                Relief {
+                    height: self.craters.height(level, p),
+                    ..Relief::default()
+                },
+            )
+        };
+        Ground {
+            height: self.edge_shaped(level, base + relief.height, p, delta),
+            plain,
+            rock: relief.rock,
+            boulder: relief.boulder,
+        }
     }
 
     /// The climate at the body point `p` (see [`Climate`]): the six faces' climates weighted
@@ -932,7 +1010,7 @@ mod tests {
             assert!(shaped <= 85.0 + 0.8 * delta + 1.0e-9, "{shaped} at {delta}");
             // Inside every interval that holds its inputs.
             let (lo, hi) = field.edge_interval(
-                level,
+                (0, level),
                 (height - 1.0, height + 1.0),
                 det::max(0.0, delta - 5.0),
                 delta + 5.0,

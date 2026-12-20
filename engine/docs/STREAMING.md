@@ -926,6 +926,8 @@ no draws on paths A, B and direct (GPU `slot_masks`, `common.wgsl:213-235`; CPU 
   otherwise the screen rectangle, dilated by one texel, selects the mip at which it spans at most
   2 texels; the item is occluded iff `d_near · (1 + 1e-4) < min(those texels)` (reversed Z, contract
   §2.4). Dithered and alpha-tested pixels leave far depth behind, which keeps the test conservative.
+  The box of this test, the frustum test and the slot test holds the cells as they are drawn: where
+  the far levels draw a cell's planes further in (`UNIVERSUM.md` L29), its upper corner moves along.
 - After a resize, a TAA cut or a debug-view change, and on the first frame, every history entry is
   reset to visible.
 - **Paths B and direct** cull by frustum only. The v3 "optional occlusion from last frame's read-back
@@ -1086,6 +1088,9 @@ For node N (level L, voxel box `B_N` in lattice m) and every view v with `draw =
   (`VoxelSnapshot::override_layer`, `snapshot.rs:174-178`) and no eye within its box widened by 32
   cells of its level (a 32-cell opaque shell exceeds the ≤ 1 coarse cell LOD-consistency offset many
   times, so its children are all opaque); or it is occluded (§7.4).
+- Whenever a chunk's class is learned to be Opaque, from a build, an edit group or the class cache,
+  its Opaque face neighbours that are not yet buried become due: it may close their shell. Level 0
+  never splits and wakes nobody.
 - Empty nodes may split: finer levels keep finer octaves and features.
 - Dormant nodes (§5.4) are void while their mask is empty; their mesh is requested as soon as a mask
   bit would turn ON.
@@ -1108,7 +1113,8 @@ For node N (level L, voxel box `B_N` in lattice m) and every view v with `draw =
 - **Incremental walk.** An odometer Ω accumulates each frame the maximum over views of
   `max(|Δeye|, |Δ(eye + look-ahead)|)`. After a node is evaluated, `next_check = Ω + slack`, slack =
   the smallest distance (m) to its split or merge threshold, capped at 64 m (occlusion recheck),
-  infinite for never-split void nodes until a class or edit change; `subtree_next` = minimum over the
+  infinite for never-split void nodes until a class or edit change (a learned Opaque class also
+  resets its face neighbours, §7.3); `subtree_next` = minimum over the
   subtree; the walk descends only where `subtree_next ≤ Ω`. Silhouette-band and skyline nodes have
   slack 0. A full walk follows a bias change, a view added or removed, an FOV change or the eye
   crossing a face plane. At most 6,000 visits per frame; an interrupted walk resumes in the same

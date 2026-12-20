@@ -314,7 +314,7 @@ impl CubeRun {
         let since = self.loading?;
         let report = &self.report;
         Some(format!(
-            "loading Heimat: {} chunks resident, {} requests queued, {} running, {:.1} s",
+            "Loading Home - {} chunks loaded, {} queued, {} in progress, {:.1} s",
             report.resident,
             report.queued,
             report.running,

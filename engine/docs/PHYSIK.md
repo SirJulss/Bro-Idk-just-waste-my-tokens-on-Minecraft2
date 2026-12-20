@@ -113,7 +113,7 @@ pub struct MassSlot { pub at: IVec3 /* u, grid coordinates */, pub grams: i64 }
   4. 1 relax iteration.
 
   After the substeps come restitution and impulse storage.
-- **Unconstrained bodies:** one kick-drift-kick step per tick in the rotating frame with exact frame transport (port of the prototype's `Gravity::step` and its attitude transport).
+- **Unconstrained bodies:** one kick-drift-kick step per tick in the rotating frame with exact frame transport (port of the prototype's `Gravity::step` and its attitude transport). Drag enters each kick implicitly, as in the substeps.
 - **Fictitious forces:** Coriolis and centrifugal terms always apply in body scenes. Tides and third bodies are omitted (patched conics).
 - **Guard rails:**
   - ‖ω‖ ≤ 50 rad/s for dynamic bodies.
@@ -203,6 +203,7 @@ pub struct MotionBoard(Vec<Motion>); // sorted by id; published by sites with th
   - Lift comes only from lifting parts: wings, control surfaces, sails, and rudders and keels in water. They merge into coplanar panels and use the prototype polar: C_L = 5.5·α up to 14°, continuous stall to 0 at 90°, C_D = 0.025 + 0.065·C_L² + 1.4·sin²α.
   - Propellers and rotors use the prototype's power-bounded actuator disk with reaction torque; their spin enters L_int.
   - `UniverseView::air_density` supplies kg/m³ as a C¹ function of level altitude through the atmosphere, exactly zero at and above the top.
+  - Acceptance test 30 checks the drag panels (owner requirement 2026-12-06: a wool parachute over a wooden basket proves air resistance).
 - **Buoyancy:**
   - Each construct caches runs of displacing cells (solid, or sealed air) along the grid axis closest to the water normal.
   - Each run carries a spill level, found by a priority flood through unsealed faces from outside water. An open hull therefore floats until water tops the gunwale, and a hole below the waterline floods.
@@ -385,7 +386,8 @@ impl PhysicsWorld {
     pub fn poses(&self) -> &PoseBoard;        // scene + T/T+1 poses, or a lazy rails entry (P4)
     pub fn residency(&self) -> &[SimAnchor];  // level-0 boxes for cp-stream: swept AABB over 2 s + 32 m
     pub fn report(&self, body: EntityId) -> Option<BuildReport>; // mass, com, inertia, buoyancy centre,
-                                              // draft, lift and drag centres, thrust/weight, Δv
+                                              // draft, lift and drag centres, drag panel areas,
+                                              // thrust/weight, Δv
     pub fn write_section(&self, bodies: &BodyTable, out: &mut Vec<u8>) -> Result<(), PhysicsError>;
     pub fn read_section(bytes: &[u8], bodies: &BodyTable) -> Result<Self, PhysicsError>;
     pub fn state_hash(&self) -> u64;
@@ -446,11 +448,14 @@ pub fn raycast(view: &WorldView, world: &PhysicsWorld, scene: FrameId, ray: DRay
 | 19 | 100 kg cart on a 200 t ship rolling ±10° at 0.1 Hz, then at rest | does not tip; jitter < 1 mm/s at rest | P2 |
 | 24 | Swing carousel: a prescribed turntable at 2–20 rpm with four 3 m ropes, each holding a free 100 kg block at radius R = 4 m; a loose crate (μ = 0.5) on the deck; spin-up, 10 min steady, stop | steady rope angle θ satisfies tan θ = ω²·(R + L·sin θ)/g within 1 %; the crate slides off once ω²·r > μ·g; the motor's `MotionLoad` includes the rope reactions; after stopping, the blocks swing down and come to rest; no energy gain | P2 |
 | 29 | Towline on Home and Kiesel: a 100 kg and a 2 t sled (μ = 0.3) on a 5 m line; a 1 t cart pushed | rope force ≤ 400 N ± 1 %; the 100 kg sled follows at run speed within 5 s; the 2 t sled never moves and the character is never pulled backwards; push ≤ 300 N ± 1 % | P2 |
+| 30 | Wool parachute: a hemispherical dome of 1 m blocks of 100 kg/m³ (the scenario's wool; cells whose centre lies 7 m ≤ d < 8 m from the dome centre, upper half, opening down: 352 cells, 35.2 t, 208 m² facing down; no gas emitter) on eight 10 m ropes, taut at release, from the bottom-face centres of the rim cells centred at (±7.5, ±2.5) and (±2.5, ±7.5) m off the dome axis to the four top corners of a basket of 750 kg/m³ blocks (3 × 3 m floor, 1 m perimeter walls: 17 cells, 12.75 t, 9 m² facing down), two ropes per corner; the same basket alone. Each pair is released upright and at rest in the same tick, 40 m apart, wind calm, with a player character on the ground beside the landing points: (a) on Home with the basket floors at altitude 1,000 m over the +Z face centre; (b) on Kiesel (airless) over a point of the +Y face away from its edges whose ground lies below 30 m, with the dome's top below altitude 137.5 m (R/20, uniform field) | Home: the down-facing drag panels hold 208 m² (dome) and 9 m² (basket), and the dome holds no gas pocket; from 5 s after release until its basket floor is 10 m above the surface, each rig's combined-com speed along the local vertical agrees within 1 % with an RK4 reference from rest (h = 1/2,400 s) of dv/dt = g_eff − ½·ρ(a)·1.05·A·v²/m (parachute 217 m² and 47.95 t, basket 9 m² and 12.75 t), with g_eff = ‖∇(Φ − ½·‖Ω × r‖²)‖ and ρ = `UniverseView::air_density`, both at that com; the basket alone lands first with the parachute still ≥ 150 m up (planned: basket 15.1 s and 115.8 m/s, parachute then 305 m up, landing 4.8 s later at 60.1 m/s); after 5 s the line from the basket's com to the dome's com stays within 5° of the local vertical and no rope's attachment distance is more than 1 cm below its length; E = Σ(½·m·v² + ½·ω·I·ω + m·Φ_eff) plus the rope spring energy never rises by more than 1e-9·m·g·1 m per tick. Kiesel: each rig's vertical com speed equals 1.62 m/s²·t within 1e-9 relative at every tick; the two basket floors stay level within 0.1 m and land within one tick of each other; no rope's attachment distance changes by more than 1 mm | P2 |
 | 20 | Rails, prescribed motion and routes advanced in event jumps vs tick by tick | identical at sync points | P3 |
 | 21 | Flight lab: trimmed glider; airship; propeller test stand | glider stable for 60 s at 30 m/s and recovers from a 20° stall; airship lift = displaced air ± 1 %; propeller static thrust = prototype formula ± 1 % | P3 |
 | 22 | Active KDK, 100 orbits in the Kepler region; 1 h through the cube zone; rails, 100 periods; switching active ↔ rails every 100 s for 10 orbits; SOI change Home → Kiesel | ΔE/E < 1e-7; Jacobi constant within 1e-5, no trend; back to start within 1e-6 m; deviation < 1 m; change within ±1 tick, jump < 1 mm and 1 mm/s | P4 |
 | 23 | Rocket with Δv = 2·v_esc launched vertically (regression test for the prototype's energy limiter) | leaves the SOI | P4 |
 | 28 | Floating: push-offs and handholds in a station at 0 and 0.3 m/s², 10 min; 1,000 transitions through 0.5/0.6 m/s² | never inside a block; push-off Δv ≤ 2.5 m/s, at most one per 30 ticks of contact; momentum unchanged while touching nothing (1e-12 relative); a grab stops within v²/(2·6 m/s²) + 1 cm; U unchanged while floating; U on leaving = the axis closest to −g_app | P4 |
+
+Test 30 shows braking, not floating. A canopy of full 1 m blocks never floats, at any size or density, because its mass grows with its drag area: the dome carries about 170 kg per m² of drag area (the whole parachute 221 kg), and even a weightless canopy over the 12.75 t basket would fall at 29.9 m/s at a = 0. A landing on Home within `fall.soft` (6.5 m/s) needs the whole rig, load included, at ≤ 2.8 kg per m² of drag area, which takes thin cloth parts (partial cells with an overridden `mass_g`) and a light basket. The drag panels must then count the box faces of partial cells, which this contract does not yet define; a cloth-parachute test follows once thin parts are specified. The panels see only the area along the motion, so a flat disc over the same 208 columns brakes as much as the dome and, being lighter, falls slower (48.6 m/s). The scenario brings its own 100 and 750 kg/m³ blocks, as test 18's hull does. The planned Fallschirm gear of characters (SPIELPLAN) is a separate thing.
 
 ---
 
