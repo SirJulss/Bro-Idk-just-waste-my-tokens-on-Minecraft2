@@ -8,4 +8,5 @@ mod fixtures;
 mod golden;
 mod properties;
 mod reference;
+mod refined;
 mod terrain;

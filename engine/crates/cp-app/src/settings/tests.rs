@@ -8,6 +8,16 @@ fn the_five_presets_match_the_quality_table_and_never_request_rt() {
     use Penumbra::*;
     for (i, tier) in Tier::ALL.into_iter().enumerate() {
         let s = Settings::for_tier(tier).unwrap();
+        assert_eq!(
+            s.plants.map(|p| (p.radius_m, p.density)),
+            [
+                None,
+                None,
+                Some((64., 1.)),
+                Some((96., 1.55)),
+                Some((192., 2.))
+            ][i]
+        );
         let r = s.render;
         assert_eq!(r.tier, Some(tier));
         assert!(!r.custom);
@@ -324,6 +334,8 @@ fn bundle_rejects_bad_rows_even_if_they_are_not_selected() {
     let high = base.resolve(Tier::High, &toml::Table::new()).unwrap();
     for (old, new) in [
         ("[tiers.low]", "[tiers.unknown]"),
+        ("radius_m = 64.0", "radius_m = 12.0"),
+        ("density = 1.55", "density = nan"),
         ("shadow_size = 4096", "shadow_size = 0"),
         ("enabled = false", "enabled = true"),
         ("bounces = 2", "bounces = 7"),

@@ -20,6 +20,10 @@ pub(crate) struct E5GraphOptions {
     pub(crate) limb_visible: bool,
     /// Record the enclosure histogram only for live frames.
     pub(crate) exposure: bool,
+    /// Only interactive sessions and explicitly paired diagnostics prepare a plant draw.
+    pub(crate) plants: bool,
+    /// Prepare diffuse receivers on a half-size grid in interactive E5 raster sessions.
+    pub(crate) soft_half: bool,
     /// The device enabled RG11B10UFLOAT_RENDERABLE.
     pub(crate) bloom_packed: bool,
     /// The selected ray renderer's fraction of render size in 0.25..=1.
@@ -184,6 +188,9 @@ pub(crate) fn layout_e5(
     ids.hiz = desc.compute_pass(PASS_HIZ, &[ids.depth], &[]);
     ids.cull_late = desc.compute_pass(PASS_CULL_LATE, &[], &[]);
     ids.gbuffer_late = desc.render_pass(PASS_GBUFFER_LATE, &gbuffer, &gbuffer);
+    ids.plants =
+        (options.plants && options.exposure && settings.tier >= Some(crate::settings::Tier::High))
+            .then(|| desc.render_pass("plants", &gbuffer, &gbuffer));
 
     let shadow_maps = shadow_cull.map(|cull| {
         let maps = desc.render_pass("shadow_maps", &[], &[]);
@@ -241,7 +248,8 @@ pub(crate) fn layout_e5(
         if settings.gtao_directions > 0 {
             let size = scaled(if settings.gtao_half { 4 } else { 2 });
             let ao = desc.transient(TransientDesc::new("gtao", mask, size));
-            desc.compute_pass("gtao", &[ids.depth, ids.normal, velocity], &[ao]);
+            let inputs = [ids.depth, ids.normal, ids.material, velocity];
+            desc.compute_pass("gtao", &inputs, &[ao]);
             light_inputs.push(ao);
         }
     }
@@ -254,6 +262,8 @@ pub(crate) fn layout_e5(
     if options.moonlit {
         sky_views.push(desc.transient(TransientDesc::new("moon_view", HDR_FORMAT, view_size)));
     }
+    // The froxel columns end at the ground.
+    shadow_inputs.push(ids.depth);
     let atmosphere = desc.compute_pass("atmosphere", &shadow_inputs, &sky_views);
     light_inputs.extend_from_slice(&sky_views);
     let limb_targets = options.limb_visible.then(|| {
@@ -271,6 +281,14 @@ pub(crate) fn layout_e5(
         (pass, [scattering, transmission])
     });
     let limb = limb_targets.map(|(pass, _)| pass);
+    let soft_half =
+        (options.soft_half && options.exposure && options.rt_scale.is_none()).then(|| {
+            // Four half-resolution planes interleaved as 2x2 tiles, one sampled texture.
+            let atlas = desc.transient(TransientDesc::new("diffuse_atlas", HDR_FORMAT, render));
+            let pass = desc.compute_pass("soft_half", &light_inputs, &[atlas]);
+            light_inputs.push(atlas);
+            pass
+        });
     ids.lighting = desc.render_pass(PASS_LIGHTING, &light_inputs, &[ids.hdr]);
     light_inputs.push(ids.hdr);
     let after = desc.render_pass("after_lighting", &light_inputs, &[ids.hdr]);
@@ -287,6 +305,7 @@ pub(crate) fn layout_e5(
     );
 
     let lighting = [ids.lighting, after];
+    let receivers = soft_half.into_iter().chain(lighting);
     if let Some(maps) = shadow_maps {
         for (name, format) in [
             ("shadow_depth", DEPTH_FORMAT),
@@ -302,7 +321,12 @@ pub(crate) fn layout_e5(
                 format,
                 copies: 1,
             };
-            resources.add(name, storage, maps, [atmosphere, ids.lighting, after]);
+            resources.add(
+                name,
+                storage,
+                maps,
+                std::iter::once(atmosphere).chain(receivers.clone()),
+            );
         }
     }
     resources.add(
@@ -312,7 +336,7 @@ pub(crate) fn layout_e5(
         lighting,
     );
     if let Some(pass) = clipmap {
-        clipmap_bindings(&mut resources, settings, pass, lighting, exposure)?;
+        clipmap_bindings(&mut resources, settings, pass, receivers.clone(), exposure)?;
     }
     for (name, extent) in [
         ("multiple_scattering", [32, 32, 1]),
@@ -324,7 +348,12 @@ pub(crate) fn layout_e5(
             format: HDR_FORMAT,
             copies: 1,
         };
-        resources.add(name, table, atmosphere, limb.into_iter().chain(lighting));
+        resources.add(
+            name,
+            table,
+            atmosphere,
+            limb.into_iter().chain(receivers.clone()),
+        );
     }
     if settings.froxels != [0; 3] {
         let volume = Storage::Texture {
@@ -507,7 +536,7 @@ fn clipmap_bindings(
     resources: &mut E5Resources,
     settings: RenderSettings,
     clipmap: PassId,
-    lighting: [PassId; 2],
+    lighting: impl Iterator<Item = PassId>,
     exposure: Option<PassId>,
 ) -> Result<(), FrameGraphError> {
     let cells = settings.fixed_bytes().map_err(invalid)?.clipmap_rgba / 4;
@@ -535,7 +564,7 @@ fn clipmap_bindings(
         "clipmap_light",
         volume(settings.clipmap_levels),
         clipmap,
-        lighting.into_iter().chain(exposure),
+        lighting.chain(exposure),
     );
     Ok(())
 }
@@ -588,6 +617,66 @@ mod tests {
                 .position(|t| t.name == name)
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn soft_light_is_an_opt_in_live_raster_prepass() {
+        for (requested, exposure, rt) in [
+            (true, false, None),
+            (false, true, None),
+            (true, true, Some(0.5)),
+            (true, true, None),
+        ] {
+            let (desc, ids) = graph_desc_e5(E5GraphOptions {
+                soft_half: requested,
+                exposure,
+                rt_scale: rt,
+                ..high()
+            })
+            .unwrap();
+            let pass = names(&desc).iter().position(|name| *name == "soft_half");
+            let active = requested && exposure && rt.is_none();
+            assert_eq!(pass.is_some(), active);
+            assert_eq!(
+                desc.transients().iter().any(|t| t.name == "diffuse_atlas"),
+                active
+            );
+            if let Some(i) = pass {
+                let id = texture(&desc, "diffuse_atlas");
+                assert_eq!(i + 1, ids.lighting.index());
+                assert!(desc.passes()[i].writes.contains(&id));
+                assert!(desc.passes()[i].reads.contains(&texture(&desc, "gtao")));
+                assert!(desc.passes()[i + 1].reads.contains(&id));
+                assert!(desc.usage(id).contains(
+                    wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING
+                ));
+                assert_eq!(
+                    desc.transients()[id.index()].size.resolve((1919, 1079)),
+                    (1919, 1079)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plants_follow_late_geometry_only_on_live_high_and_above() {
+        for tier in Tier::ALL {
+            for (plants, exposure) in [(true, false), (false, true), (true, true)] {
+                let mut options = high();
+                options.settings.tier = Some(tier);
+                options.plants = plants;
+                options.exposure = exposure;
+                let (desc, ids) = graph_desc_e5(options).unwrap();
+                assert_eq!(
+                    ids.plants.is_some(),
+                    plants && exposure && tier >= Tier::High
+                );
+                if let Some(id) = ids.plants {
+                    assert_eq!(id.index(), ids.gbuffer_late.index() + 1);
+                    assert_eq!(names(&desc)[id.index() + 1], "shadow_maps");
+                }
+            }
+        }
     }
 
     #[test]

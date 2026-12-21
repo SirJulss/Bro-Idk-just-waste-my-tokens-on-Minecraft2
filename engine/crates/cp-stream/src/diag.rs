@@ -186,6 +186,14 @@ pub struct Forecast {
     pub keys: Vec<LodKey>,
 }
 
+impl Forecast {
+    /// Last distinct shared pressure step for these grids. Start at zero
+    /// and advance all grids together only when their sum exceeds admission.
+    pub fn joint_steps<'a>(snapshots: impl ExactSizeIterator<Item = &'a VoxelSnapshot>) -> u8 {
+        ViewParams::joint_steps(snapshots)
+    }
+}
+
 /// Selection only (gate A17): the desired cut of one grid for the views. Where the snapshot's
 /// quick queries do not decide, classes come from `classify` (asked for leaves only) and
 /// subtree emptiness from `subtree_empty` (typically the real generator's). Applies the metric
@@ -227,13 +235,60 @@ pub fn forecast_with_eyepiece(
     subtree_empty: &dyn Fn(LodKey) -> bool,
     target: Option<(GridId, crate::ViewId)>,
 ) -> Forecast {
+    forecast_with_pressure(
+        config,
+        desc,
+        snapshot,
+        views,
+        grid_views,
+        classify,
+        subtree_empty,
+        target,
+        0,
+    )
+}
+
+/// One grid of a multi-body land forecast at the same shared pressure
+/// step as the other grids. Zero preserves the ordinary reference walk.
+#[allow(clippy::too_many_arguments)]
+pub fn forecast_with_pressure(
+    config: &StreamConfig,
+    desc: &GridDesc,
+    snapshot: &VoxelSnapshot,
+    views: &[ViewDesc],
+    grid_views: &[GridView],
+    classify: &dyn Fn(LodKey) -> NodeClass,
+    subtree_empty: &dyn Fn(LodKey) -> bool,
+    target: Option<(GridId, crate::ViewId)>,
+    pressure: u8,
+) -> Forecast {
     let params: Vec<ViewParams> = grid_views
         .iter()
         .filter(|v| v.draw)
         .filter_map(|v| {
             let d = views.iter().find(|d| d.id == v.view)?;
             let bias = cp_core::det::clamp(d.lod_bias, 1.0, 1.5);
-            let mut params = ViewParams::new(d, v, config, bias, desc.cube.as_ref());
+            let ground_pressure = pressure > 1
+                && desc
+                    .cube
+                    .as_ref()
+                    .is_some_and(|c| c.altitude(v.eye) <= c.half_edge);
+            let mut params = ViewParams::new(
+                d,
+                v,
+                config,
+                bias,
+                desc.cube.as_ref(),
+                &snapshot.base().identity().key,
+                ground_pressure,
+            );
+            if let Some(cube) = &desc.cube {
+                params.share_budget(
+                    cube,
+                    pressure,
+                    views.iter().any(|v| v.kind != ViewKind::Primary),
+                );
+            }
             if target == Some((desc.grid, d.id)) {
                 params.request_eyepiece_detail(config.tau_px);
             }

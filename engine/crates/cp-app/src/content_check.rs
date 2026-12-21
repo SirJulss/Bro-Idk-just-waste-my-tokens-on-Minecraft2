@@ -20,6 +20,72 @@ use crate::{Failure, image};
 /// the designs, and the layer size of the block texture array.
 pub const TEXTURE_SIZE: u32 = MIN_SIZE;
 
+/// A content pack that ships with the workspace (GELAENDE.md §8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pack {
+    /// `content/base`: the game.
+    Live,
+    /// `content/frozen/e4`: the content of 2026-12-20, which never changes.
+    Frozen,
+}
+
+impl Pack {
+    /// The name on the command line and in the log.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Frozen => "frozen",
+        }
+    }
+
+    /// The pack called `id`.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        [Self::Live, Self::Frozen]
+            .into_iter()
+            .find(|pack| pack.id() == id)
+    }
+
+    /// Where it lies below the workspace.
+    const fn path(self) -> &'static str {
+        match self {
+            Self::Live => "content/base",
+            Self::Frozen => "content/frozen/e4",
+        }
+    }
+}
+
+/// Who asks for content without naming a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// The scenes of E2 and E3: `cpe run`, `shot`, `bench`, `probe` and `record`.
+    Scene,
+    /// `cpe universe run|shot|bench|probe` without `--e5`. That is LICHT.md's `e4` preset,
+    /// which no `--tier` names.
+    UniverseE4,
+    /// `cpe universe run|shot|bench|probe --e5` at any tier: the game.
+    UniverseE5,
+    /// `cpe universe tour`.
+    Tour,
+    /// `cpe content-check`.
+    ContentCheck,
+    /// The graphics tiers and the cloud table, which belong to the live renderer.
+    RenderTables,
+}
+
+/// The pack that `reader` gets. `named` is the value of `--pack-set`; only the universe
+/// commands take it.
+#[must_use]
+pub fn pack_for(reader: Reader, named: Option<Pack>) -> Pack {
+    match reader {
+        Reader::Scene => Pack::Frozen,
+        Reader::UniverseE4 => named.unwrap_or(Pack::Frozen),
+        Reader::UniverseE5 => named.unwrap_or(Pack::Live),
+        Reader::Tour | Reader::ContentCheck | Reader::RenderTables => Pack::Live,
+    }
+}
+
 /// The result of a successful check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContentReport {
@@ -63,12 +129,10 @@ pub struct MaterialColor {
 /// texture cannot be made; in the last case the message lists every such texture.
 pub fn run(args: &ContentCheckArgs) -> Result<ContentReport, Failure> {
     let dirs = if args.packs.is_empty() {
-        vec![default_pack_dir().ok_or_else(|| {
-            Failure::new(
-                "cannot find the base pack of the workspace (content/base next to the \
-                 executable's target directory); name a pack with --pack <dir>",
-            )
-        })?]
+        vec![
+            require_pack_dir(pack_for(Reader::ContentCheck, None))
+                .map_err(|error| Failure::new(format!("{error}; name a pack with --pack <dir>")))?,
+        ]
     } else {
         args.packs.clone()
     };
@@ -244,32 +308,64 @@ fn file_texture(resolved: &Path) -> Result<PbrTexture, String> {
     })
 }
 
-/// The base pack of the workspace this executable belongs to.
-///
-/// Looks for `content/base` (or `engine/content/base`) holding a `pack.toml` in the
-/// directories above the executable, which finds the pack for every build under
-/// `engine/target`; then in the workspace the binary was compiled in.
+/// The base pack of the workspace this executable belongs to: [`Pack::Live`].
 #[must_use]
 pub fn default_pack_dir() -> Option<PathBuf> {
+    pack_dir(Pack::Live)
+}
+
+/// The directory of `pack` in the workspace this executable belongs to.
+///
+/// Looks for `content/base` (or `engine/content/base`; for the frozen pack `content/frozen/e4`)
+/// holding a `pack.toml` in the directories above the executable, which finds the pack for
+/// every build under `engine/target`; then in the workspace the binary was compiled in.
+#[must_use]
+pub fn pack_dir(pack: Pack) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     let beside_exe = exe
         .as_deref()
-        .and_then(|exe| exe.ancestors().skip(1).find_map(base_pack_in));
+        .and_then(|exe| exe.ancestors().skip(1).find_map(|dir| pack_in(dir, pack)));
     beside_exe.or_else(|| {
         // CARGO_MANIFEST_DIR is engine/crates/cp-app.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        manifest.ancestors().nth(2).and_then(base_pack_in)
+        manifest
+            .ancestors()
+            .nth(2)
+            .and_then(|dir| pack_in(dir, pack))
     })
 }
 
-/// `dir/content/base` or `dir/engine/content/base`, whichever holds a `pack.toml`.
-fn base_pack_in(dir: &Path) -> Option<PathBuf> {
-    [
-        dir.join("content").join("base"),
-        dir.join("engine").join("content").join("base"),
-    ]
-    .into_iter()
-    .find(|pack| pack.join("pack.toml").is_file())
+/// [`pack_dir`], or a [`Failure`] that says where the pack belongs.
+pub(crate) fn require_pack_dir(pack: Pack) -> Result<PathBuf, Failure> {
+    pack_dir(pack).ok_or_else(|| {
+        Failure::new(format!(
+            "cannot find the {} content pack of the workspace ({} next to the executable's \
+             target directory)",
+            pack.id(),
+            pack.path()
+        ))
+    })
+}
+
+/// The system files of `pack` in the sources these tests were compiled from.
+#[cfg(test)]
+pub(crate) fn source_systems(pack: Pack) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(pack.path())
+        .join("systems")
+}
+
+/// The directory of `pack` below `dir` or `dir/engine`, whichever holds a `pack.toml`.
+fn pack_in(dir: &Path, pack: Pack) -> Option<PathBuf> {
+    [dir.to_path_buf(), dir.join("engine")]
+        .into_iter()
+        .map(|root| {
+            pack.path()
+                .split('/')
+                .fold(root, |dir, part| dir.join(part))
+        })
+        .find(|found| found.join("pack.toml").is_file())
 }
 
 impl fmt::Display for ContentReport {
@@ -365,6 +461,38 @@ mod tests {
         let pack = base_pack();
         assert!(pack.join("pack.toml").is_file());
         assert!(pack.ends_with(Path::new("content").join("base")));
+    }
+
+    #[test]
+    fn the_frozen_pack_is_found_beside_the_live_one() {
+        let live = pack_dir(Pack::Live).expect("the live pack");
+        let frozen = pack_dir(Pack::Frozen).expect("the frozen pack");
+        assert_eq!(default_pack_dir().as_ref(), Some(&live));
+        assert!(frozen.join("pack.toml").is_file());
+        assert!(frozen.ends_with(Path::new("content").join("frozen").join("e4")));
+        assert_eq!(live.parent(), frozen.parent().and_then(Path::parent));
+    }
+
+    /// GELAENDE.md §8: which command reads which pack.
+    #[test]
+    fn every_reader_gets_its_pack() {
+        use Pack::{Frozen, Live};
+        for (reader, plain, with_live, with_frozen) in [
+            (Reader::Scene, Frozen, Frozen, Frozen),
+            (Reader::UniverseE4, Frozen, Live, Frozen),
+            (Reader::UniverseE5, Live, Live, Frozen),
+            (Reader::Tour, Live, Live, Live),
+            (Reader::ContentCheck, Live, Live, Live),
+            (Reader::RenderTables, Live, Live, Live),
+        ] {
+            assert_eq!(pack_for(reader, None), plain, "{reader:?}");
+            assert_eq!(pack_for(reader, Some(Live)), with_live, "{reader:?}");
+            assert_eq!(pack_for(reader, Some(Frozen)), with_frozen, "{reader:?}");
+        }
+        for pack in [Live, Frozen] {
+            assert_eq!(Pack::from_id(pack.id()), Some(pack));
+        }
+        assert_eq!(Pack::from_id("base"), None);
     }
 
     #[test]

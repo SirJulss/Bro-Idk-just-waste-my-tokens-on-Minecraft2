@@ -186,6 +186,7 @@ fn spin_follows_the_documented_convention() {
         rate: 1.0,
         phase: 0.0,
         tilt: DQuat::IDENTITY,
+        seat: None,
     };
     assert!(close(
         untilted.orientation(0.5 * PI) * DVec3::X,
@@ -297,6 +298,72 @@ fn locked_rotation_follows_orbits_of_any_inclination() {
                 assert!((system.spin(MOON).period() - orbit.period()).abs() < 1e-9);
             }
         }
+    }
+}
+
+#[test]
+fn a_locked_direction_only_turns_the_body_inside_its_lock() {
+    let plain = system();
+    let times = [0.0, 1234.5, 3.0e6];
+    let corner = DVec3::new(-1.0, 1.0, 1.0).normalize();
+    for direction in [
+        [-1.0, 0.0, 0.0],
+        [-1.0, 1.0, 1.0],
+        [-3.0, 3.0, 3.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1e-9, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.2, -0.5, 0.9],
+    ] {
+        let turned = with_moon(|m| m.rotation = Rotation::SynchronousToward(direction)).unwrap();
+        let d = DVec3::from_array(direction).normalize();
+        for t in times {
+            let (a, b) = (plain.body_frame(MOON, t), turned.body_frame(MOON, t));
+            // The named direction looks where the -X face looked ...
+            assert!(
+                close(b.orientation * d, a.orientation * DVec3::NEG_X, 1e-12),
+                "{direction:?}"
+            );
+            // ... and orbit, spin and libration are the same.
+            assert_eq!(a.position, b.position);
+            assert_eq!(a.angular_velocity, b.angular_velocity);
+            assert!(b.orientation.is_normalized());
+        }
+        let (a, b) = (plain.spin(MOON), turned.spin(MOON));
+        assert_eq!((a.rate, a.phase, a.tilt), (b.rate, b.phase, b.tilt));
+        // The smallest such rotation: no direction turns further than `direction` itself, and
+        // the opposite one turns half a turn about +Y.
+        let seat = b.seat.unwrap();
+        let angle = 2.0 * det::acos(det::min(seat.w.abs(), 1.0));
+        assert!((angle - angle_between(d, DVec3::NEG_X)).abs() < 1e-7);
+        if direction == [1.0, 0.0, 0.0] {
+            assert!(close(seat * DVec3::Y, DVec3::Y, 1e-15));
+        }
+    }
+    // At the corner the planet stands 35.26° above the horizon of three faces.
+    let turned = with_moon(|m| {
+        m.rotation = Rotation::SynchronousToward([-1.0, 1.0, 1.0]);
+        m.axial_tilt = 0.0;
+        m.orbit.as_mut().unwrap().eccentricity = 0.0;
+    })
+    .unwrap();
+    let (moon, home) = (turned.body_frame(MOON, 77.0), turned.body_frame(HOME, 77.0));
+    let toward = moon.point_to_body(home.position).normalize();
+    assert!(close(toward, corner, 1e-12));
+    for normal in [DVec3::NEG_X, DVec3::Y, DVec3::Z] {
+        let elevation = det::asin(toward.dot(normal)).to_degrees();
+        assert!((elevation - 35.264).abs() < 1e-3, "{elevation}");
+    }
+}
+
+#[test]
+fn locked_directions_need_three_numbers_that_point_somewhere() {
+    for direction in [[0.0; 3], [f64::NAN, 1.0, 0.0], [f64::INFINITY, 0.0, 0.0]] {
+        let error = with_moon(|m| m.rotation = Rotation::SynchronousToward(direction)).unwrap_err();
+        assert_eq!(
+            (error.body, error.field),
+            (Some(2), Some("locked_direction"))
+        );
     }
 }
 

@@ -42,6 +42,7 @@ use crate::bench::schema2::{
 };
 use crate::bench::{BenchInfo, REPORT_SCHEMA, adapter_json};
 use crate::cli::{BenchArgs, CubeBench};
+use crate::content_check::{Reader, pack_for};
 use crate::json::Json;
 use crate::scene::cube::{
     CubeCamera, CubeOptions, CubeWorld, ROUTE_HZ, Route, RouteName, SettleReport, SunAt, light,
@@ -258,11 +259,17 @@ impl CubeSession {
         landmarks: bool,
         configure: impl FnOnce(&mut StreamConfig),
     ) -> Result<Self, Failure> {
+        if options.generator == Some(CubeGenerator::Land) {
+            return Self::open_inner(options, landmarks, configure, crate::stage::make_renderer);
+        }
         Self::open_inner(options, landmarks, configure, make_legacy_renderer)
     }
 
     /// The shot entry alone selects the opt-in I14 renderer.
     pub(crate) fn open_shot(options: &SessionOptions, landmarks: bool) -> Result<Self, Failure> {
+        if options.generator == Some(CubeGenerator::Land) {
+            return Self::open_inner(options, landmarks, |_| {}, crate::stage::make_renderer);
+        }
         Self::open_inner(options, landmarks, |_| {}, crate::stage::make_shot_renderer)
     }
 
@@ -300,7 +307,7 @@ impl CubeSession {
             &VoxelRendererConfig,
         ) -> Result<VoxelRenderer, Failure>,
     ) -> Result<Self, Failure> {
-        let engine = Engine::new()?;
+        let engine = Engine::load(pack_for(Reader::Scene, None))?;
         let gpu = open_headless()?;
         let mut config = renderer_config(&gpu, SHOT_FORMAT);
         config.temporal_aa = options.temporal_aa;

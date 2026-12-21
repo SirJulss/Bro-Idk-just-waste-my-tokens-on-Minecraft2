@@ -30,13 +30,15 @@ use cp_content::{BlockTables, MaterialFlags, Registry, TextureDef, TextureSource
 use cp_mesh::MeshTables;
 use cp_proctex::{AlphaMode, PbrTexture};
 use cp_render::gpu::GpuContext;
-use cp_render::material::{GpuMaterial, MaterialTable, TextureTurn};
+use cp_render::material::{GpuMaterial, MaterialTable, TextureTurn, variation};
 use cp_render::texture::{TextureArray, TextureArrayBuilder, TextureArrayKind};
 use cp_voxel::VoxelTables;
 use cp_worldgen::{PaletteKeys, TerrainPalette};
 
 use crate::Failure;
-use crate::content_check::{TEXTURE_SIZE, check_with_textures, default_pack_dir, make_texture};
+use crate::content_check::{
+    Pack, TEXTURE_SIZE, check_with_textures, make_texture, require_pack_dir,
+};
 
 /// Emission of a material whose texture glows everywhere at full strength, as a multiple of
 /// the albedo the lighting pass adds. A sunlit white surface reflects about 1 (sun illuminance
@@ -51,8 +53,16 @@ const VARIANT_SEED_STEP: u64 = 7919;
 /// right where it has an up side; recipes this table does not know stay fixed.
 pub fn texture_turn(recipe: &str) -> TextureTurn {
     match recipe {
+        "painted_sand" | "painted_snow" | "painted_moon_dust" | "painted_cinder_ash"
+        | "painted_slate" | "painted_clay" | "painted_ore" => TextureTurn::Axial,
+        "painted_log_side"
+        | "painted_grass_side"
+        | "painted_glacia_firn_side"
+        | "painted_basalt"
+        | "painted_ignis_basalt" => TextureTurn::Upright,
+        name if painted(name) => TextureTurn::Free,
         "dirt" | "grass_top" | "gravel" | "snow" | "ice" | "limestone" | "water" | "lava"
-        | "leaves" | "log_top" | "cobble" => TextureTurn::Free,
+        | "leaves" | "log_top" | "cobble" | "crust" => TextureTurn::Free,
         "stone" | "sand" | "clay" | "slate" | "planks" | "ore" => TextureTurn::Axial,
         "grass_side" | "log_side" | "sandstone" | "basalt" => TextureTurn::Upright,
         _ => TextureTurn::Fixed,
@@ -68,13 +78,14 @@ pub fn cover_styles(recipe: &str) -> &'static [&'static str] {
     }
 }
 
-/// How many variants (other seeds) the renderer gets of a texture of `recipe`: three of the
+/// How many extra choices the renderer gets: five for the painted study, three of the
 /// ground that covers large areas, two of foliage and of bark (a trunk showed the same marks
 /// every metre), none of the rest (cut wood, ores, details).
 pub fn variant_count(recipe: &str) -> u32 {
     match recipe {
+        name if painted(name) => 5,
         "dirt" | "grass_top" | "grass_side" | "gravel" | "sand" | "snow" | "stone" | "clay"
-        | "slate" | "limestone" | "sandstone" | "water" => 3,
+        | "slate" | "limestone" | "sandstone" | "water" | "crust" => 3,
         "leaves" | "log_side" => 2,
         _ => 0,
     }
@@ -84,7 +95,7 @@ pub fn variant_count(recipe: &str) -> u32 {
 /// the bark of a log, whose furrows broke off at every metre when each cell picked its own
 /// variant and mirror image (beauty review E2, round 5).
 pub fn runs_along_its_axis(recipe: &str) -> bool {
-    recipe == "log_side"
+    matches!(recipe, "log_side" | "painted_log_side")
 }
 
 /// Whether a material with a texture of `recipe` is natural ground
@@ -92,6 +103,17 @@ pub fn runs_along_its_axis(recipe: &str) -> bool {
 /// whose one-metre steps the lighting pass shades as one slope from a distance. Cut and laid
 /// materials (planks, cobble, bricks) keep their own shading.
 pub fn is_terrain(recipe: &str) -> bool {
+    if painted(recipe) {
+        return !matches!(
+            recipe,
+            "painted_log_side"
+                | "painted_log_top"
+                | "painted_leaves"
+                | "painted_water"
+                | "painted_ignis_lava"
+                | "painted_thalassa_brine"
+        );
+    }
     matches!(
         recipe,
         "dirt"
@@ -106,7 +128,63 @@ pub fn is_terrain(recipe: &str) -> bool {
             | "limestone"
             | "sandstone"
             | "basalt"
+            | "crust"
     )
+}
+
+fn painted(recipe: &str) -> bool {
+    cp_proctex::style_recipes().any(|name| name == recipe)
+}
+
+// A shared side can also be the substrate of a softer deposit. Keep the
+// substrate's lower rank. Bottom faces do not grow a rim.
+fn paint_flags(registry: &Registry) -> Result<Vec<u32>, Failure> {
+    let mut flags = vec![0; registry.materials().len()];
+    for block in registry.blocks() {
+        let (Some(ext), Some(faces)) = (block.ext("painted"), block.faces) else {
+            continue;
+        };
+        let rank = match ext.get("fringe") {
+            Some(value) => value
+                .as_integer()
+                .filter(|n| (1..=7).contains(n))
+                .ok_or_else(|| {
+                    Failure::new(format!("{}: painted fringe must be in 1..=7", block.key))
+                })? as u32,
+            None => 0,
+        };
+        let wear = ext.get("wear").and_then(toml::Value::as_bool) == Some(true);
+        for i in [0, 1, 2, 4, 5] {
+            let item = &mut flags[faces[i].index()];
+            if wear {
+                *item = variation::WEAR;
+            } else if rank > 0 && *item != variation::WEAR {
+                let value = rank << variation::FRINGE_SHIFT;
+                *item = if *item == 0 { value } else { value.min(*item) };
+            }
+        }
+    }
+    for block in registry.blocks() {
+        let Some(faces) = block.faces else {
+            continue;
+        };
+        // Include both cut ends. They are the faces seen below a branch step.
+        if block.has_tag("birch") && block.has_tag("log") {
+            for face in faces {
+                flags[face.index()] |= variation::BIRCH_LOG;
+            }
+        }
+        // Rust and sulphur have a bare rock side. Let them run down that
+        // side once, without a second stripe on the next block below it.
+        if block.ext("painted").is_some() {
+            let top = faces[2].index();
+            let rank = |i: usize| (flags[i] >> variation::FRINGE_SHIFT) & 7;
+            if rank(faces[0].index()) < rank(top) {
+                flags[top] |= variation::THIN;
+            }
+        }
+    }
+    Ok(flags)
 }
 
 /// The extra texture layers of one texture of the pack.
@@ -132,6 +210,7 @@ pub struct Assets {
     /// Variants of the textures that have any, in layer order; their layers follow the
     /// pack's in the block texture array.
     variants: Vec<Variants>,
+    paint_flags: Vec<u32>,
     /// The pack directories in load order.
     packs: Vec<PathBuf>,
 }
@@ -156,12 +235,7 @@ impl Assets {
     /// made.
     pub fn load(packs: &[PathBuf]) -> Result<Self, Failure> {
         let dirs = if packs.is_empty() {
-            vec![default_pack_dir().ok_or_else(|| {
-                Failure::new(
-                    "cannot find the base pack of the workspace (content/base next to the \
-                     executable's target directory)",
-                )
-            })?]
+            vec![require_pack_dir(Pack::Live)?]
         } else {
             packs.to_vec()
         };
@@ -176,6 +250,7 @@ impl Assets {
             .enumerate()
             .map(|(layer, (def, texture))| alpha_mode(&registry, layer, def, texture))
             .collect();
+        let paint_flags = paint_flags(&registry)?;
         let variants = make_variants(&registry)?;
         log::info!(
             "content: {} states, {} materials, {} textures (and {} variants for the renderer) \
@@ -194,6 +269,7 @@ impl Assets {
             textures,
             alpha,
             variants,
+            paint_flags,
             packs: dirs,
         })
     }
@@ -246,6 +322,19 @@ impl Assets {
             first_variant[variants.layer] = (next, variants.seeds, variants.cover);
             next += variants.textures.len() as u32;
         }
+        // Weight every sub-tile equally, in linear light, before applying biome tint.
+        let mut means = vec![None; self.textures.len()];
+        for set in &self.variants {
+            if set.textures.len() > set.seeds as usize && !set.cover {
+                let mut mean = [0.0; 3];
+                for tile in &set.textures {
+                    for (dst, src) in mean.iter_mut().zip(cp_proctex::average_color(tile)) {
+                        *dst += src / set.textures.len() as f32;
+                    }
+                }
+                means[set.layer] = Some(mean);
+            }
+        }
         let tops = self.top_layers();
         self.registry
             .materials()
@@ -264,10 +353,32 @@ impl Assets {
                 // brown contour lines, and not the pale dashes of a lighter fringe on every
                 // step either (beauty review E2, round 6).
                 let top = tops[id].filter(|_| recipe == "grass_side");
+                let flags = if painted(recipe) {
+                    let field = if cp_proctex::is_painted_field(recipe) {
+                        variation::FIELD
+                    } else {
+                        0
+                    };
+                    let paint = if is_terrain(recipe) {
+                        self.paint_flags[id] & !variation::BIRCH_LOG
+                    } else if matches!(recipe, "painted_log_side" | "painted_log_top") {
+                        self.paint_flags[id] & variation::BIRCH_LOG
+                    } else {
+                        0
+                    };
+                    variation::PAINTED | field | paint
+                } else {
+                    self.paint_flags[id] & variation::WEAR
+                };
                 let average = match top {
                     Some(top) => cp_proctex::average_color(&self.textures[top as usize]),
+                    // The hanging blades and the bank retire into the same
+                    // four-metre field as the meadow above them.
+                    None if recipe == "painted_grass_side" => tops[id]
+                        .and_then(|layer| means[layer as usize])
+                        .unwrap_or_else(|| cp_proctex::average_color(texture)),
                     None if recipe == "grass_side" => top_rows_average(texture),
-                    None => cp_proctex::average_color(texture),
+                    None => means[layer].unwrap_or_else(|| cp_proctex::average_color(texture)),
                 }
                 .map(|c| c.clamp(0.0, 1.0));
                 let foliage = material.flags.contains(MaterialFlags::CUTOUT)
@@ -301,13 +412,19 @@ impl Assets {
                     emissive: (material.emissive * mean_unit(&texture.emissive) * EMISSIVE_SCALE)
                         .max(0.0),
                     metallic: material.metallic.clamp(0.0, 1.0),
-                    texture_layer: material.texture.0.into(),
+                    // Keep the shadow pass on the closed crown silhouette too.
+                    texture_layer: if recipe == "painted_leaves" {
+                        variant_layer
+                    } else {
+                        material.texture.0.into()
+                    },
                     tint_class: material.tint as u32,
                     variation: GpuMaterial::variation_bits(texture_turn(recipe), foliage, variants)
                         | cover_bit
                         | column_bit
                         | terrain_bit
-                        | top_bit,
+                        | top_bit
+                        | flags,
                     variant_layer,
                     top_layer: top.unwrap_or(0),
                     reserved: 0,
@@ -425,6 +542,18 @@ fn make_variants(registry: &Registry) -> Result<Vec<Variants>, Failure> {
         if count == 0 && styles.is_empty() {
             continue;
         }
+        if painted(recipe) {
+            let params = recipe_params(def);
+            let textures = paint_set(recipe, &params, *seed)
+                .map_err(|e| Failure::new(format!("painted texture {}: {e}", def.key)))?;
+            all.push(Variants {
+                layer,
+                textures,
+                seeds: count,
+                cover: false,
+            });
+            continue;
+        }
         let mut textures = (1..=u64::from(count))
             .map(|k| {
                 let mut variant = def.clone();
@@ -454,15 +583,38 @@ fn make_variants(registry: &Registry) -> Result<Vec<Variants>, Failure> {
 /// The procedural texture `def` with the cover style `style` (a variant parameter of its
 /// recipe, [`cover_styles`]), at the size of the pack's textures.
 fn make_cover(def: &TextureDef, style: &str) -> Result<PbrTexture, String> {
-    let TextureSource::Procedural {
-        recipe,
-        params,
-        seed,
-    } = &def.source
-    else {
+    let TextureSource::Procedural { recipe, seed, .. } = &def.source else {
         return Err("only procedural textures have ground cover".to_owned());
     };
+    let mut p = recipe_params(def);
+    p.set("style", cp_proctex::ParamValue::Variant(style.to_owned()));
+    cp_proctex::generate(recipe, &p, *seed, TEXTURE_SIZE).map_err(|error| error.to_string())
+}
+
+// Keep the registry's original layer available. The E5 page holds all six
+// choices in order, either one layer each or a row-major four by four field.
+fn paint_set(
+    recipe: &str,
+    p: &cp_proctex::Params,
+    seed: u64,
+) -> Result<Vec<PbrTexture>, cp_proctex::ProcTexError> {
+    let mut textures = Vec::new();
+    for k in 0..=variant_count(recipe) {
+        let s = seed.wrapping_add(u64::from(k) * VARIANT_SEED_STEP);
+        if let Some(field) = cp_proctex::painted_field(recipe, p, s)? {
+            textures.extend(field);
+        } else {
+            textures.push(cp_proctex::painted_variant(recipe, p, s, k)?);
+        }
+    }
+    Ok(textures)
+}
+
+fn recipe_params(def: &TextureDef) -> cp_proctex::Params {
     let mut recipe_params = cp_proctex::Params::new();
+    let TextureSource::Procedural { params, .. } = &def.source else {
+        return recipe_params;
+    };
     for (name, value) in params.iter() {
         let value = match value {
             cp_content::ParamValue::Color(rgb) => cp_proctex::ParamValue::Color(*rgb),
@@ -472,9 +624,7 @@ fn make_cover(def: &TextureDef, style: &str) -> Result<PbrTexture, String> {
         };
         recipe_params.set(name, value);
     }
-    recipe_params.set("style", cp_proctex::ParamValue::Variant(style.to_owned()));
-    cp_proctex::generate(recipe, &recipe_params, *seed, TEXTURE_SIZE)
-        .map_err(|error| error.to_string())
+    recipe_params
 }
 
 /// The linear average albedo (alpha-weighted, before any tint) of the top eighth of the rows
@@ -535,16 +685,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn paint_uses_six_choices_without_reclassifying_construction() {
+        for name in cp_proctex::style_recipes() {
+            assert_eq!(variant_count(name), 5, "{name}");
+            assert_ne!(texture_turn(name), TextureTurn::Fixed, "{name}");
+        }
+        assert!(is_terrain("painted_cinder_ash"));
+        assert!(is_terrain("painted_glacia_ice"));
+        assert!(!is_terrain("painted_leaves"));
+        assert!(!is_terrain("planks"));
+        assert_eq!(texture_turn("painted_log_side"), TextureTurn::Upright);
+    }
+
+    #[test]
     fn the_base_pack_gives_valid_materials_and_a_palette() {
         let assets = Assets::load(&[]).expect("the base pack loads");
         let materials = assets.gpu_materials();
         assert_eq!(materials.len(), assets.registry().materials().len());
         for (index, material) in materials.iter().enumerate() {
             material.validate(index).expect("every entry is in range");
-            assert!(
-                (material.texture_layer as usize) < assets.registry().textures().len(),
-                "{index}"
-            );
+            let source = assets.registry.materials()[index].texture.index();
+            if matches!(&assets.registry.textures()[source].source,
+                TextureSource::Procedural { recipe, .. } if recipe == "painted_leaves")
+            {
+                assert_eq!(material.texture_layer, material.variant_layer);
+                assert!(material.texture_layer as usize >= assets.textures.len());
+            } else {
+                assert_eq!(material.texture_layer as usize, source);
+                assert!(source < assets.textures.len());
+            }
         }
         // Lava glows, stone does not; grass is tinted, stone is not.
         let id = |key: &str| assets.registry().material(key).expect(key).index();
@@ -582,9 +751,89 @@ mod tests {
     }
 
     #[test]
-    fn materials_vary_by_what_their_textures_paint() {
+    fn painted_turf_has_one_mean_colour_across_the_lip() {
+        let assets = Assets::load(&[]).unwrap();
+        let materials = assets.gpu_materials();
+        let mean =
+            |name| materials[assets.registry().material(name).unwrap().index()].average_color;
+        assert_eq!(mean("cubeplanet:grass_side"), mean("cubeplanet:grass_top"));
+    }
+
+    #[test]
+    fn painted_tree_colours_identify_only_leaves_and_bark() {
+        use cp_render::material::variation::{COLUMN, FOLIAGE, PAINTED};
+        let assets = Assets::load(&[]).unwrap();
+        let materials = assets.gpu_materials();
+        let bits = |key: &str| {
+            let id = assets.registry().material(key).expect(key);
+            materials[id.index()].variation & (PAINTED | COLUMN | FOLIAGE)
+        };
+        for species in ["oak", "birch", "spruce", "cherry"] {
+            let leaves = format!("cubeplanet:leaves_{species}");
+            let log = format!("cubeplanet:log_{species}");
+            assert_eq!(bits(&leaves), PAINTED | FOLIAGE);
+            assert_eq!(bits(&format!("{log}_side")), PAINTED | COLUMN);
+            assert_eq!(bits(&format!("{log}_top")), PAINTED);
+            assert_eq!(bits(&format!("cubeplanet:planks_{species}")), 0);
+        }
+        assert_eq!(bits("cubeplanet:grass_side"), PAINTED);
+    }
+
+    #[test]
+    fn only_live_birch_log_faces_receive_daylight_wrap() {
+        let assets = Assets::load(&[]).unwrap();
+        let materials = assets.gpu_materials();
+        for (def, gpu) in assets.registry().materials().iter().zip(&materials) {
+            let birch = matches!(
+                def.key.as_str(),
+                "cubeplanet:log_birch_side" | "cubeplanet:log_birch_top"
+            );
+            assert_eq!(
+                gpu.variation & variation::BIRCH_LOG != 0,
+                birch,
+                "{}",
+                def.key
+            );
+            if birch {
+                assert_eq!(gpu.emissive, 0.0);
+            }
+        }
+        let frozen = Assets::load(&[require_pack_dir(Pack::Frozen).unwrap()]).unwrap();
+        assert!(
+            frozen
+                .gpu_materials()
+                .iter()
+                .all(|m| m.variation & variation::BIRCH_LOG == 0)
+        );
+    }
+
+    #[test]
+    fn painted_birch_keeps_white_paper_between_sparse_dark_marks() {
+        let assets = Assets::load(&[]).unwrap();
+        let key = "cubeplanet:log_birch_side";
+        let layer = assets.registry.texture(key).unwrap().index();
+        let variants = assets.variants.iter().find(|v| v.layer == layer).unwrap();
+        assert_eq!(variants.textures.len(), 6);
+        for tile in &variants.textures {
+            let marks = tile.albedo.iter().filter(|p| p[0] < 100).count();
+            let paper = tile
+                .albedo
+                .iter()
+                .filter(|p| p[0] >= 235 && p[1] >= 230 && p[2] >= 220)
+                .count();
+            assert!((4..=12).contains(&marks));
+            assert!(paper >= 230);
+        }
+        let id = assets.registry.material(key).unwrap().index();
+        let bark = assets.gpu_materials()[id];
+        assert!(bark.average_color.iter().all(|&channel| channel >= 0.76));
+        assert_eq!(bark.emissive, 0.0);
+    }
+
+    #[test]
+    fn frozen_materials_vary_by_what_their_textures_paint() {
         use cp_render::material::variation;
-        let assets = Assets::load(&[]).expect("the base pack loads");
+        let assets = Assets::load(&[require_pack_dir(Pack::Frozen).unwrap()]).unwrap();
         let materials = assets.gpu_materials();
         let id = |key: &str| assets.registry().material(key).expect(key).index();
         let turn = |key: &str| materials[id(key)].variation & variation::TURN_MASK;
@@ -677,10 +926,344 @@ mod tests {
         );
     }
 
+    /// The owner's rule of 2026-12-20: the planets' ground is calm. Noise is the mean difference
+    /// in code values between neighbouring texels.
+    #[test]
+    fn planet_ground_is_no_noisier_than_heimats_stone() {
+        let assets = Assets::load(&[]).expect("the base pack loads");
+        let size = TEXTURE_SIZE as usize;
+        let noise = |key: &str| {
+            let layer = assets.registry().texture(key).expect(key).index();
+            let texels = &assets.textures[layer].albedo;
+            let mut sum = 0_u32;
+            for y in 0..size {
+                for x in 0..size {
+                    let here = texels[y * size + x];
+                    for other in [(x + 1) % size + y * size, x + (y + 1) % size * size] {
+                        sum += (0..3)
+                            .map(|c| u32::from(here[c].abs_diff(texels[other][c])))
+                            .sum::<u32>();
+                    }
+                }
+            }
+            f64::from(sum) / (6 * size * size) as f64
+        };
+        let limit = noise("cubeplanet:stone");
+        let mut noisy = Vec::new();
+        for texture in assets.registry().textures() {
+            // Lava glows in flows, it is no ground.
+            if texture.key.starts_with("cubeplanet:world_") && !texture.key.ends_with("_lava") {
+                let found = noise(&texture.key);
+                if found > limit {
+                    noisy.push(format!("{} {found:.2} > {limit:.2}", texture.key));
+                }
+            }
+        }
+        assert!(noisy.is_empty(), "{noisy:?}");
+    }
+
     #[test]
     fn mean_unit_is_a_fraction_of_full_scale() {
         assert_eq!(mean_unit(&[]), 0.0);
         assert_eq!(mean_unit(&[255, 255]), 1.0);
         assert!((mean_unit(&[0, 255]) - 0.5).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod painted_tests {
+    use super::*;
+    // CPU mirror of the Painted G-buffer addressing, in 16 px/m face coordinates.
+    fn hash(x: i32, y: i32, z: i32, face: u32) -> u32 {
+        let h = (x as u32).wrapping_mul(0x8da6b343)
+            ^ (y as u32).wrapping_mul(0xd8163841)
+            ^ (z as u32).wrapping_mul(0xcb1ab31f)
+            ^ face.wrapping_mul(0x165667b1);
+        let h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
+        let h = (h ^ (h >> 15)).wrapping_mul(0x846ca68b);
+        h ^ (h >> 16)
+    }
+
+    fn address(x: i32, y: i32, depth: i32, face: u32, turn: u32, field: bool) -> usize {
+        let bits = if field { 6 } else { 4 };
+        // Stagger the joins by 0..14 texels. Only ownership changes, never the
+        // texel spacing. The hash stays constant along each metre of the join.
+        let bend = |along: i32, across: i32| {
+            let w = hash(along >> 6, across >> 4, depth, face);
+            ((w & 7) + ((w >> (8 + ((across & 15) / 3) * 3)) & 7)) as i32
+        };
+        let a = if field { (x + bend(x, y)) >> 6 } else { x >> 4 };
+        let b = if field { (y + bend(y, x)) >> 6 } else { y >> 4 };
+        let h = hash(a, b, depth, face);
+        // Opposite parities use disjoint sets of three variants.
+        let variant = ((a ^ b ^ depth) & 1) as u32 * 3 + (h >> 8) % 3;
+        let pick = match turn {
+            1 => h & 7,
+            2 => (h & 1) | ((h & 2) << 1),
+            3 => h & 1,
+            _ => 0,
+        };
+        let x = if pick & 1 != 0 { !x } else { x };
+        let (u, v) = match pick >> 1 {
+            1 => (!y, x),
+            2 => (!x, !y),
+            3 => (y, !x),
+            _ => (x, y),
+        };
+        let mask = (1 << bits) - 1;
+        let u = (u as u32).wrapping_add(h >> 12) & mask;
+        let v = (v as u32).wrapping_add(h >> 20) & mask;
+        let layer = if field {
+            variant * 16 + (v >> 4) * 4 + (u >> 4)
+        } else {
+            variant
+        };
+        (layer * 256 + (v & 15) * 16 + (u & 15)) as usize
+    }
+
+    fn noise(x: f32, y: f32) -> f32 {
+        let ix = x.floor() as i32;
+        let iy = y.floor() as i32;
+        let ramp = |v: f32| v * v * (3.0 - 2.0 * v);
+        let u = ramp(x - ix as f32);
+        let v = ramp(y - iy as f32);
+        let at = |i: i32, j: i32| {
+            let h = (i as u32).wrapping_mul(0x8da6b343) ^ (j as u32).wrapping_mul(0xd8163841);
+            let h = (h ^ (h >> 15)).wrapping_mul(0x2c1b3c6d);
+            ((h ^ (h >> 12)) & 65535) as f32 / 65535.0
+        };
+        let row = |j| at(ix, j) * (1.0 - u) + at(ix + 1, j) * u;
+        row(iy) * (1.0 - v) + row(iy + 1) * v
+    }
+
+    // Linear RGB multiplier. The short wave links the one-metre patterns,
+    // the long wave varies temperature without lighting a whole hillside.
+    fn gain(x: i32, y: i32) -> [f32; 3] {
+        let x = (x as f32 + 0.5) / 16.0;
+        let y = (y as f32 + 0.5) / 16.0;
+        let dab = noise(x / 2.5, y / 2.5) - 0.5;
+        let drift =
+            noise(x / 11.0 + 9.0, y / 11.0 - 19.0) + noise(x / 43.0 - 7.0, y / 43.0 + 23.0) - 1.0;
+        let value = 1.0 + 0.072 * dab;
+        [
+            value + 0.06 * drift,
+            value - 0.007 * drift,
+            value - 0.045 * drift,
+        ]
+    }
+
+    // Measure linear luminance. A non-wrapping lag has zero contribution outside
+    // the image, so displacement by a whole wall never compares it with itself.
+    fn peaks(data: &[f32], n: usize, scale: usize) -> (f64, f64) {
+        let count = data.len() as f64;
+        let mean = data.iter().map(|&x| f64::from(x)).sum::<f64>() / count;
+        let mut phase = [0.0; 256];
+        let centered: Vec<f32> = data
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| {
+                let c = f64::from(x) - mean;
+                phase[(i / n % 16) * 16 + i % 16] += c;
+                c as f32
+            })
+            .collect();
+        let power = centered.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
+        if power == 0.0 {
+            return (0., 0.);
+        }
+        // Fraction of RMS locked to the same within-block texel positions.
+        let locked = (phase.iter().map(|&x| x * x).sum::<f64>() * 256.0 / (count * power)).sqrt();
+        let mut peak = 0.0f64;
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(&x, &y)| x * y).sum::<f32>() as f64;
+        for lag in 1..=32 {
+            let d = lag * 16;
+            let across = centered
+                .chunks_exact(n)
+                .map(|row| dot(row, &row[d..]))
+                .sum::<f64>();
+            let down = dot(&centered, &centered[d * n..]);
+            if lag > scale {
+                peak = peak.max(across.abs().max(down.abs()) / power);
+            }
+        }
+        (peak, locked)
+    }
+
+    fn brightness(t: &PbrTexture) -> Vec<[f32; 3]> {
+        t.albedo
+            .iter()
+            .map(|&[r, g, b, a]| {
+                let linear = |x: u8| {
+                    let v = f32::from(x) / 255.;
+                    if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                [linear(r) * 0.2126, linear(g) * 0.7152, linear(b) * 0.0722]
+                    .map(|c| c * f32::from(a) / 255.)
+            })
+            .collect()
+    }
+
+    fn measure(
+        name: &str,
+        tiles: &[PbrTexture],
+        n: usize,
+        face: u32,
+        gains: &[[f32; 3]],
+    ) -> (f64, f64) {
+        let field = cp_proctex::is_painted_field(name);
+        let texels: Vec<_> = tiles.iter().flat_map(brightness).collect();
+        let turn = texture_turn(name) as u32;
+        let values: Vec<_> = gains
+            .iter()
+            .enumerate()
+            .map(|(i, &[r, g, b])| {
+                let x = (i % n) as i32;
+                let y = (i / n) as i32;
+                let index = address(x, y, 0, face, turn, field);
+                let c = texels[index];
+                r * c[0] + g * c[1] + b * c[2]
+            })
+            .collect();
+        peaks(&values, n, if field { 4 } else { 1 })
+    }
+
+    #[test]
+    fn no_metre_grid_or_periodic_ground_and_wall() {
+        // Exercise the shipped palettes and seeds as well as the recipe defaults.
+        let mut cases = Vec::new();
+        {
+            let assets = Assets::load(&[]).unwrap();
+            let materials = assets.gpu_materials();
+            for (i, m) in materials.iter().enumerate() {
+                m.validate(i).unwrap();
+            }
+            let flags =
+                |key: &str| materials[assets.registry().material(key).unwrap().index()].variation;
+            let order = |key: &str| (flags(key) >> variation::FRINGE_SHIFT) & 7;
+            let ranks = [
+                "stone",
+                "gravel",
+                "sand",
+                "dirt",
+                "grass_top",
+                "moss",
+                "snow",
+            ];
+            for (i, key) in ranks.into_iter().enumerate() {
+                assert_eq!(order(&format!("cubeplanet:{key}")), i as u32 + 1);
+            }
+            for key in [
+                "moon_dust",
+                "world_cinder_ash",
+                "world_thalassa_salt",
+                "world_ignis_crust_top",
+                "world_relikt_rust_top",
+                "world_glacia_firn_top",
+            ] {
+                assert!(order(&format!("cubeplanet:{key}")) > 1);
+            }
+            assert_ne!(
+                flags("cubeplanet:world_ignis_crust_top") & variation::THIN,
+                0
+            );
+            assert_eq!(flags("cubeplanet:grass_top") & variation::THIN, 0);
+            assert_eq!(order("cubeplanet:planks_oak"), 0);
+            assert_ne!(flags("cubeplanet:planks_oak") & variation::WEAR, 0);
+            let mut layers = assets.textures.len();
+            for set in &assets.variants {
+                layers += set.textures.len();
+                let def = &assets.registry.textures()[set.layer];
+                if let TextureSource::Procedural { recipe, .. } = &def.source
+                    && painted(recipe)
+                {
+                    cases.push((recipe.clone(), set.textures.clone()));
+                }
+            }
+            log::info!("{} materials, {layers} albedo layers", cases.len());
+            assert!(layers <= 2048);
+            assert!(cases.len() >= cp_proctex::style_recipes().count());
+        }
+        {
+            for name in cp_proctex::style_recipes() {
+                cases.push((
+                    name.to_owned(),
+                    paint_set(name, &cp_proctex::Params::new(), 101).unwrap(),
+                ));
+            }
+        }
+        let frozen = Assets::load(&[require_pack_dir(Pack::Frozen).unwrap()]).unwrap();
+        let dust = frozen
+            .registry
+            .textures()
+            .iter()
+            .position(|d| d.key == "cubeplanet:moon_dust")
+            .unwrap();
+        let TextureSource::Procedural { recipe, .. } = &frozen.registry.textures()[dust].source
+        else {
+            panic!()
+        };
+        assert_eq!(variant_count(recipe), 0);
+        assert_eq!(texture_turn(recipe), TextureTurn::Fixed);
+        for (n, face) in [(1024, 2), (512, 4)] {
+            let gains: Vec<_> = (0..n * n)
+                .map(|i| gain((i % n) as i32, (i / n) as i32))
+                .collect();
+            let mut maxima = [0.0f64; 2];
+            for (name, tiles) in &cases {
+                let stride = if cp_proctex::is_painted_field(name) {
+                    16
+                } else {
+                    1
+                };
+                assert_eq!(tiles.len(), stride * 6);
+                for (i, tile) in tiles.chunks_exact(stride).enumerate() {
+                    for other in tiles[..i * stride].chunks_exact(stride) {
+                        assert!(
+                            tile.iter().zip(other).any(|(a, b)| a.albedo != b.albedo),
+                            "duplicate {name} variant {i}"
+                        );
+                    }
+                }
+                let (lag, grid) = measure(name, tiles, n, face, &gains);
+                maxima[0] = maxima[0].max(lag);
+                maxima[1] = maxima[1].max(grid);
+                assert!(
+                    lag <= 0.15 && grid <= 0.15,
+                    "{name} size {n} peak {lag} grid {grid}"
+                );
+            }
+            // Both the frozen pack and the original study used one fixed layer for dust.
+            let old =
+                cp_proctex::generate("painted_moon_dust", &cp_proctex::Params::new(), 186, 16)
+                    .unwrap();
+            for (label, tile) in [("frozen", frozen.texture(dust)), ("old painted", &old)] {
+                let pixels = brightness(tile);
+                let image: Vec<_> = (0..n * n)
+                    .map(|i| pixels[(i / n % 16) * 16 + i % 16].iter().sum())
+                    .collect();
+                let before = peaks(&image, n, 1);
+                assert!(before.0 > 0.15 && before.1 > 0.15);
+                log::info!("{}m {label} {before:?}, new maxima {maxima:?}", n / 16);
+            }
+        }
+    }
+
+    #[test]
+    fn adjacent_choices_are_distinct_on_both_axes() {
+        for field in [true, false] {
+            let step = if field { 64 } else { 16 };
+            let variant =
+                |x, y| address(x * step, y * step, 0, 2, 1, field) / (step * step) as usize;
+            for x in -32..32 {
+                for y in -32..32 {
+                    assert_ne!(variant(x, y), variant(x + 1, y));
+                    assert_ne!(variant(x, y), variant(x, y + 1));
+                }
+            }
+        }
     }
 }

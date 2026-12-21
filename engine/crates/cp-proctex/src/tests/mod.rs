@@ -9,9 +9,11 @@
 mod channels;
 mod cutout;
 mod families;
+mod fields;
 mod palettes;
 mod requests;
 mod review;
+mod styles;
 mod tiling;
 mod tinting;
 

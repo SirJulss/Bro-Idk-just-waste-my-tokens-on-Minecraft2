@@ -57,7 +57,7 @@ impl ContactPass {
     /// Returns shader, device or pipeline creation errors.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         use wgpu::{BindingType, TextureSampleType, TextureViewDimension::D2};
-        let shader = ShaderLibrary::builtin().create_module(gpu, "voxel/contact.wgsl")?;
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/contact.wgsl")?;
         capture(gpu, "contact shadows", |device| {
             let label = Some("contact shadows");
             let uniform = |size: usize| BindingType::Buffer {
@@ -223,7 +223,11 @@ mod tests {
             let index = 32 * 65 + x;
             let active = |packed: u8| (packed & 15) == packed >> 4;
             let z = self.depth[index];
-            if z <= 0. || !active(self.material[index]) || self.sun.dot(self.normal) <= 0. {
+            if z <= 0.
+                || !active(self.material[index])
+                || self.material[index] >> 4 == 10
+                || self.sun.dot(self.normal) <= 0.
+            {
                 return 1.;
             }
             let ndc = Vec3::new((x as f32 + 0.5) * 2. / 65. - 1., 0., z);
@@ -247,6 +251,7 @@ mod tests {
                 let thick = cp_core::det::max(0.6 - 0.004 * pos.z, (-pos.z - last).abs());
                 last = -pos.z;
                 if active(packed)
+                    && packed >> 4 != 10
                     && behind > 0.
                     && behind
                         < if foliage {
@@ -630,6 +635,22 @@ fn cs_edge(@builtin(local_invocation_index) i: u32) {
         assert_eq!(f.mask(32, 16), 1.);
         f.material.fill(0);
         f.depth[32 * 65 + 32] = 0.;
+        assert_eq!(f.mask(32, 16), 1.);
+    }
+
+    #[test]
+    fn contact_passes_through_meadow_ribbons_to_the_first_block() {
+        let mut f = Fixture::new();
+        let row = 32 * 65;
+        f.depth[row + 36..row + 43].fill(Z_NEAR / 0.8);
+        f.material[row + 36..row + 43].fill(0xaa);
+        assert_eq!(f.mask(32, 16), 1.);
+        // A grass block farther along the march still casts on solid receivers.
+        f.material[row + 39..row + 43].fill(0x99);
+        assert_eq!(f.mask(32, 16), 0.);
+        f.material[row + 32] = 0x99;
+        assert_eq!(f.mask(32, 16), 0.);
+        f.material[row + 32] = 0xaa;
         assert_eq!(f.mask(32, 16), 1.);
     }
 

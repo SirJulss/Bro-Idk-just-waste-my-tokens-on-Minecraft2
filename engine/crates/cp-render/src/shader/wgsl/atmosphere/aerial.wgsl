@@ -1,7 +1,6 @@
 #include "atmosphere/froxel.wgsl"
 #include "atmosphere/lookup.wgsl"
 
-@group(0) @binding(3) var air_depth: texture_depth_2d;
 // The air in front of the receiver. A is the receiver's distance in km, 0 on the sky.
 @group(0) @binding(6) var air_scatter_out: texture_storage_2d<rgba16float, write>;
 // The air's transmission, A that of the cloud layer in front of the receiver, whose light the

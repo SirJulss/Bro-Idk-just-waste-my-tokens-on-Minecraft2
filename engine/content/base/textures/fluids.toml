@@ -1,9 +1,9 @@
-# Fluid textures.
+# Painted study, 16 px/m. Colours are sRGB before the material tint.
 
 [[texture]]
 key = "cubeplanet:water"
 provenance = "own"
-procedural = { recipe = "water", seed = 301 }
+procedural = { recipe = "painted_water", seed = 347, params = { color = "#c3cad1" } }
 
 [[texture]]
 key = "cubeplanet:lava"

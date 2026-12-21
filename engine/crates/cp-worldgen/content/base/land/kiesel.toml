@@ -1,0 +1,99 @@
+# Kiesel draft. All soil and unused plant roles point at inert rubble.
+# Heights in metres, relative to the cube. Steps use 0 for smooth ground.
+# Datum is within -4096..4096. Hill and mountain amplitudes are in 0..4096.
+rim = "dry"
+datum = 6
+hills = 38
+mountains = 255
+
+[noise]
+# Longest octave in metres (256..65536, at least 32 times the tallest step).
+# Octave, cliff and fracture mixes and spur coefficients are nonnegative
+# and each group sums to one. The first spur coefficient covers the second.
+# Fracture wavelengths decrease within 2..1024 m. Ridge width is in (0,16].
+# Mask, select and phase use gain 0..8 and offset -8..8. Block share is 0..1.
+base_m = 1024
+octave = [0.5333333333333333, 0.2666666666666667, 0.1333333333333333, 0.0666666666666667]
+cliff_mix = [0, 0.18, 0.55, 0.27]
+fracture_m = [64, 24, 8]
+fracture_mix = [0.54, 0.30, 0.16]
+mask = [1.7, -0.09]
+ridge_width = 2.2
+spurs = [0.58, 0.12, 0.30]
+# Gain and offset for the two slow channels.
+select = [1, 0.5]
+phase = [0.48, 0.5]
+block_share = 0.12
+
+[climate]
+# Offsets in [-1, 1], ordered +X -X +Y -Y +Z -Z.
+select = [0, 0, 0, 0, 0, 0]
+phase = [0, 0, 0, 0, 0, 0]
+
+[palette]
+grass = "cubeplanet:moon_dust"
+dirt = "cubeplanet:moon_dust"
+stone = "cubeplanet:moon_rock"
+sand = "cubeplanet:moon_dust"
+gravel = "cubeplanet:moon_dust"
+snow = "cubeplanet:moon_dust"
+water = "cubeplanet:moon_dust"
+log = "cubeplanet:moon_dust"
+leaves = "cubeplanet:moon_dust"
+log_birch = "cubeplanet:moon_dust"
+leaves_birch = "cubeplanet:moon_dust"
+log_spruce = "cubeplanet:moon_dust"
+leaves_spruce = "cubeplanet:moon_dust"
+log_cherry = "cubeplanet:moon_dust"
+leaves_cherry = "cubeplanet:moon_dust"
+clay = "cubeplanet:moon_dust"
+slate = "cubeplanet:mare"
+limestone = "cubeplanet:moon_rock"
+
+# Weights sum to one per node across all landforms. Each triple goes
+# from low to high select, the three triples go from low to high phase.
+# Shares and density are fractions. Grid pitch is 1, 2 or 4 metres.
+# Height 0..64 m, riser 0.01..1, jitter and carving 0..4096 m.
+# Soil depth 0..16 m, snow line -4096..4096 m.
+
+[[landform]]
+key = "crater_floor"
+weights = [1.00, 0.85, 0.05, 0.95, 0.83, 0.00, 1.00, 0.81, 0.03]
+cliff_share = 0
+height = 0
+riser = 1
+mountain_share = 0.04
+grid = 1
+jitter_m = 0
+carve_m = 4
+top = "gravel"
+rock = "stone"
+soil_m = 0
+snow_m = 4096
+tree_density = 0
+
+[[landform]]
+key = "broken_hills"
+weights = [0.00, 0.15, 0.95, 0.05, 0.17, 1.00, 0.00, 0.19, 0.97]
+cliff_share = 0
+height = 0
+riser = 1
+mountain_share = 1
+grid = 2
+jitter_m = 0.48
+carve_m = 30
+top = "slate"
+rock = "stone"
+soil_m = 0
+snow_m = 4096
+tree_density = 0
+
+# Distance divided by radius and height in metres, piecewise linear.
+# Sites are groups of (cube x, y, z, radius in metres, relief factor).
+[[round]]
+metric = "round"
+through = 5
+roughness_m = 24
+distance = [0, 0.43, 0.56, 0.605, 0.62, 0.72, 0.74, 0.785, 0.81, 0.86, 0.87, 0.95, 0.965, 1, 1.2, 1.55]
+height = [-82, -80, -65, -64, -52, -49, -31, -29, -15, -12, 0, 8, 23, 34.17, 6, 0]
+sites = [-180, -75, 2750, 510, 1, 470, 420, 2750, 225, 0.66, -660, 640, 2750, 175, 0.59, 600, -590, 2750, 280, 0.74, -770, -675, 2750, 95, 0.43, 95, -110, 2750, 65, 0.36, 730, 185, 2750, 117, 0.48, 310, 1050, 2750, 139, 0.52, 615, 1080, 2750, 231, 0.67, 2675, 180, 2750, 250, 0.7]

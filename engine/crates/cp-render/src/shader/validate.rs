@@ -198,8 +198,9 @@ impl ValidatedShader {
             wgpu::PrimitiveTopology::TriangleList
         };
         if let Some((vs, bucket)) = vertex {
-            if vs == "far_face_vertex" {
-                for i in 0..5 {
+            if matches!(vs, "far_face_vertex" | "vs_tree" | "vs_tree_shadow") {
+                let count = if vs == "far_face_vertex" { 5 } else { 2 };
+                for i in 0..count {
                     io.varyings.insert(
                         i,
                         InterfaceVar::vertex_attribute(wgpu::VertexFormat::Float32x4),
@@ -348,6 +349,40 @@ mod e5_interfaces {
     }
 
     #[test]
+    fn e5_light_frame_gates_are_uniform() {
+        let program = shader("voxel/lighting_e5.wgsl");
+        let functions = &program.module.functions;
+        for (gate, caller) in [
+            ("e5_hard_world", "shade_e5"),
+            ("e5_crater_world", "shade_voxel"),
+            ("e5_sun_frame", "shade_voxel"),
+        ] {
+            let (handle, function) = functions
+                .iter()
+                .find(|(_, f)| f.name.as_deref() == Some(gate))
+                .unwrap_or_else(|| panic!("missing {gate}"));
+            // Naga propagates non-uniformity through loads and calls. In
+            // particular, a private receiver field is not a frame constant.
+            assert!(function.arguments.is_empty(), "{gate}");
+            let (parent, body) = functions
+                .iter()
+                .find(|(_, f)| f.name.as_deref() == Some(caller))
+                .unwrap();
+            let mut used = false;
+            for (expr, value) in body.expressions.iter() {
+                if matches!(value, naga::Expression::CallResult(h) if *h == handle) {
+                    used = true;
+                    assert_eq!(
+                        program.info[parent][expr].uniformity.non_uniform_result, None,
+                        "{gate} depends on the fragment"
+                    );
+                }
+            }
+            assert!(used, "{caller} must use {gate}");
+        }
+    }
+
+    #[test]
     fn e5_driver_lighting_and_inspection_keep_distinct_group_two_inputs() {
         let program = shader("voxel/lighting_e5.wgsl");
         for (fs, target, tile) in [
@@ -379,6 +414,42 @@ mod e5_interfaces {
             }
             assert_eq!(group_two, tile.into_iter().collect::<Vec<_>>(), "{fs}");
             assert!(textures <= 16);
+        }
+    }
+
+    #[test]
+    fn e5_tree_mesh_and_core_casters_agree_on_instance_stride_and_wind() {
+        let surface = shader("voxel/trees.wgsl").stage_layout(
+            Some(("vs_tree", false)),
+            "fs_tree",
+            true,
+            &[
+                crate::voxel::ALBEDO_FORMAT,
+                crate::voxel::NORMAL_FORMAT,
+                MATERIAL_FORMAT,
+                TextureFormat::Rg16Float,
+            ],
+        );
+        let shadow = shader("voxel/tree_shadow.wgsl").stage_layout(
+            Some(("vs_tree_shadow", false)),
+            "fs_tree_shadow",
+            true,
+            &[TextureFormat::R8Unorm],
+        );
+        uniform(&shadow, 2, 2, SHADOW_FRAME_BYTES);
+        for layout in [&surface, &shadow] {
+            uniform(layout, 2, 1, 16);
+            let list = binding(layout, 2, 0);
+            assert_eq!(list.visibility, wgpu::ShaderStages::VERTEX);
+            let BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                min_binding_size: Some(size),
+                ..
+            } = list.ty
+            else {
+                panic!("expected read-only tree instances")
+            };
+            assert_eq!(size.get(), size_of::<crate::voxel::TreeInstance>() as u64);
         }
     }
 
@@ -483,7 +554,7 @@ mod e5_interfaces {
         }
         assert_eq!(
             buffers.into_iter().collect::<Vec<_>>(),
-            [3, 4, 6, 7, 8, 9, 10]
+            [3, 4, 6, 7, 8, 9, 10, 12]
         );
     }
 }

@@ -34,15 +34,13 @@ fn e5_g6_keeps_detail_past_the_e4_limit_and_bounds_catastrophic_failures() {
 }
 
 /// Measures a route from its first sample, including the arrival on full runs.
-pub fn measure(name: RouteName, check: bool, frames: Option<u32>) -> Result<Json, Failure> {
-    with_settings(name, check, frames, None)
-}
-pub(super) fn with_settings(
+pub(super) fn with_setup(
     name: RouteName,
     check: bool,
     frames: Option<u32>,
-    settings: Option<super::Settings>,
+    setup: super::Setup,
 ) -> Result<Json, Failure> {
+    let settings = setup.settings;
     if frames == Some(0) {
         return Err(failure("frame count must be positive"));
     }
@@ -54,7 +52,7 @@ pub(super) fn with_settings(
         },
         None,
         false,
-        settings,
+        setup,
     )?;
     let route = s.scene.route(name)?;
     if settings.is_some() && name == RouteName::Zoom {
@@ -272,7 +270,7 @@ pub(super) fn with_settings(
     let startup = s.scene.stats().startup_ms;
     let settles = s.settles;
     drop(s);
-    let lighting = super::lighting::for_bench(name, count, check, settings)?;
+    let lighting = super::lighting::for_bench(name, count, check, setup)?;
     // Additive: a GPU clock trace maps to the route frames through these stamps.
     let submitted = submitted
         .into_iter()

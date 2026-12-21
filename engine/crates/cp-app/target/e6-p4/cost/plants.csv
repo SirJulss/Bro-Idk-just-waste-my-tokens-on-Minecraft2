@@ -1,0 +1,3 @@
+view,without,pipelines,cpu_bytes,gpu_bytes,instances,jobs,worker_us,max_us_so_far,x,y,z
+trees@0,leaves,61,2520724,534384,23659,36,64053,2581,-807.5,1584.5,20483.7
+trees@0,none,63,2520724,534384,23659,36,66790,2568,-807.5,1584.5,20483.7

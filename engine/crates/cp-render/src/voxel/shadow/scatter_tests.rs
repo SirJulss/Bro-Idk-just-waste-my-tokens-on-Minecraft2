@@ -84,11 +84,11 @@ fn by_axial_depth(position: vec3f, normal: vec3f) -> f32 {
     let split = shadow.layers[layer].metrics.xy;
     let weight = smoothstep(mix(split.x, split.y, 0.9), split.y, z);
     let current = e5_shadow_one(shadow.layers[layer], shadow.source.w, shadow.control.w & 3u,
-        maps, foliage, texels, layer, position, normal, turn, 0.);
+        maps, foliage, texels, layer, position, normal, turn, 0., 2u);
     if weight == 0. || layer + 1u == shadow.control.x { return current; }
     return mix(current,
         e5_shadow_one(shadow.layers[layer + 1u], shadow.source.w, shadow.control.w & 3u,
-            maps, foliage, texels, layer + 1u, position, normal, turn, 0.), weight);
+            maps, foliage, texels, layer + 1u, position, normal, turn, 0., 2u), weight);
 }
 
 @compute @workgroup_size(64) fn probe(@builtin(global_invocation_id) id: vec3u) {
@@ -99,7 +99,7 @@ fn by_axial_depth(position: vec3f, normal: vec3f) -> f32 {
               shadow.layers[2].metrics.y, shadow.layers[3].metrics.y),
         shadow.layers[4].metrics.y, shadow.control.x, position);
     let visibility = e5_shadow_visibility(shadow.layers[min(layer, 4u)], shadow.layers[min(layer + 1u, 4u)],
-        shadow.source, shadow.control, maps, foliage, texels, position, up, vec2u(0u), 0u, up, layer, 1.);
+        shadow.source, shadow.control, maps, foliage, texels, position, up, vec2u(0u), 0u, up, layer, 1., false);
     result[id.x] = vec2f(visibility.x, by_axial_depth(position, up));
 }
 ";

@@ -322,7 +322,8 @@ fn mean(v: &[f64]) -> f64 {
 #[test]
 #[allow(clippy::print_stdout)]
 fn u16_held_pan_over_the_panorama_and_the_clouds() {
-    let engine = Engine::new().unwrap();
+    // Pins of measured runs: they belong to the colours and the moon of the frozen pack.
+    let engine = Engine::load(crate::content_check::Pack::Frozen).unwrap();
     let world = Worlds::without_scene(&engine).unwrap();
     let sys: &SystemDef = &world.sys;
     let home = world.home;

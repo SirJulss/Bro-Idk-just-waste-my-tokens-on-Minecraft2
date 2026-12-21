@@ -1,9 +1,8 @@
 //! Where the G-buffer draws the corners of coarse meshes: the CPU side of `voxel/coarse.wgsl`.
 //!
-//! Two rules of `gbuffer.wgsl` move corners off the chunk lattice: coarse water goes down to the
-//! sea level of the render frame's body (`water_drop`, UNIVERSUM.md U17), and the far levels draw
-//! the planes above a body's negative faces further in (`far_mirror`, L29). The ray-query
-//! geometry is built on the CPU and must stand where the rays start.
+//! Land grids align both banks and water with their own sea datum. Other grids lower water
+//! to the render frame's sea level (`water_drop`, UNIVERSUM.md U17). Far levels move negative
+//! planes inwards (`far_mirror`, L29). Ray geometry must stand where the rays start.
 
 use cp_core::face::Face;
 use cp_core::math::{IVec3, Vec3};
@@ -18,9 +17,10 @@ use super::{GpuObject, UpMode};
 /// Object flags that move corners: a moving body (bit 4) and the far mirror (bits 20–31).
 const FLAGS: u32 = 0xfff0_0010;
 
-/// The inputs of the two rules for one chunk mesh. The default moves nothing.
+/// The inputs of the placement rules for one chunk mesh. The default moves nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CoarseCorners {
+    land_radius: u32,
     centre: i32,
     flags: u32,
     up: UpMode,
@@ -40,11 +40,22 @@ impl CoarseCorners {
             return Self::default();
         }
         Self {
+            land_radius: 0,
             centre,
             flags: flags & FLAGS,
             up,
             fluid: if water { fluid } else { 0 },
             sea: 0.0,
+        }
+    }
+
+    #[cfg(any(test, feature = "ray-query"))]
+    pub(crate) fn land(centre: i32, flags: u32, land_radius: u32) -> Self {
+        Self {
+            centre,
+            flags: flags & FLAGS,
+            land_radius,
+            ..Self::default()
         }
     }
 
@@ -60,7 +71,7 @@ impl CoarseCorners {
     }
 
     /// The chunk-local corner positions (m) of quad `index` of `count` in a chunk at `origin`,
-    /// in the order of [`PackedQuad::vertices`].
+    /// in the order of [`PackedQuad::vertices_half`].
     pub(crate) fn vertices(
         self,
         quad: PackedQuad,
@@ -71,8 +82,11 @@ impl CoarseCorners {
         let size = 1_i32 << level;
         let fluid = index >= count - self.fluid.min(count);
         let cell = origin + IVec3::from_array(quad.cell().map(i32::from)) * size;
-        quad.vertices().map(|lattice| {
-            let local = lattice * size;
+        quad.vertices_half().map(|lattice| {
+            let local = lattice * size / 2;
+            if self.land_radius != 0 {
+                return local.as_vec3() + self.plane_move(origin + local, level);
+            }
             let mirrored = self.mirror(origin + local, level);
             let drop = if fluid {
                 self.sea_move(cell, origin + local + mirrored, size)
@@ -81,6 +95,14 @@ impl CoarseCorners {
             };
             (local + mirrored).as_vec3() + drop
         })
+    }
+
+    pub(crate) fn plane_move(self, point: IVec3, level: u8) -> Vec3 {
+        let mirrored = self.mirror(point, level);
+        if self.land_radius == 0 {
+            return mirrored.as_vec3();
+        }
+        super::layout::land_move(point, level, self.centre, self.land_radius, mirrored)
     }
 
     /// How far (m) the grid point `point` is drawn further in (WGSL `far_mirror`).
@@ -126,7 +148,7 @@ mod tests {
 
     use super::*;
     use crate::gpu::{GpuContext, GpuError, GpuOptions, testing};
-    use crate::shader::ShaderLibrary;
+    use crate::shader::{ShaderFile, ShaderLibrary, ShaderTarget};
     use crate::voxel::{GpuDrawItem, MeshLayer, WallMask};
 
     /// Heimat's sea level (m from the centre) and lattice centre, as in `sea_tests.rs`.
@@ -134,6 +156,37 @@ mod tests {
     const CENTRE: i32 = 1365;
     /// Heimat's far mirror: the plane -19,200 m and the levels up to 9.
     const MIRROR: u32 = (75 << 20) | (9 << 28);
+
+    #[test]
+    fn land_and_sea_share_one_plane_in_all_axes_including_half_cell_side_walls() {
+        let corners = CoarseCorners::land(CENTRE, MIRROR, SEA as u32);
+        for face in Face::ALL {
+            let sign = if face.is_negative() { -1 } else { 1 };
+            let sea = CENTRE + sign * SEA as i32;
+            for level in 0..=10 {
+                let size = 1 << level;
+                // A centre exactly on the sea belongs to the outer cell on either face.
+                let row = (sign * sea + (size - 1) / 2).div_euclid(size);
+                let plane = sign * row * size;
+                let p = IVec3::splat(plane);
+                assert_eq!(
+                    p.as_vec3() + corners.plane_move(p, level),
+                    Vec3::splat(sea as f32)
+                );
+                if level == 4 {
+                    let origin = p - IVec3::splat(size);
+                    let quad =
+                        PackedQuad::new_half([1; 3], 1, 1, face, MaterialId(1), 0, false).unwrap();
+                    let vertices = corners.vertices(quad, (0, 1), origin, level);
+                    let end = (sea - origin.x) as f32;
+                    let first = vertices[0];
+                    assert_eq!(first[face.axis()], if sign > 0 { end } else { end / 2.0 });
+                    assert_eq!(first[face.u_axis()], end / 2.0);
+                    assert_eq!(vertices[2][face.v_axis()], end);
+                }
+            }
+        }
+    }
 
     fn water(level: u8, flags: u32, up: UpMode) -> CoarseCorners {
         CoarseCorners::new(level, CENTRE, flags, up, 1).with_sea(SEA)
@@ -236,11 +289,17 @@ mod tests {
             assert_eq!(function(coarse, name), function(gbuffer, name), "{name}");
         }
         for caster in [
+            gbuffer,
             include_str!("../shader/wgsl/voxel/shadow.wgsl"),
             include_str!("../shader/wgsl/voxel/clipmap.wgsl"),
         ] {
-            assert!(caster.contains("far_mirror(item.origin + lattice*item_cell_size(item)"));
-            assert!(caster.contains("lattice,mirrored,frame.body.w)"));
+            assert!(caster.contains("decode_quad(quad, item)"));
+            assert!(caster.contains("quad_lattice(q, "));
+            assert!(caster.contains("plane_move(item, object, point)"));
+            assert!(caster.contains("far_mirror(point,"));
+            if caster != gbuffer {
+                assert!(caster.contains("lattice,mirrored,frame.body.w)"));
+            }
         }
     }
 
@@ -334,10 +393,130 @@ mod tests {
         let shared = ShaderLibrary::builtin()
             .preprocess("voxel/coarse.wgsl")
             .unwrap();
+        let seen: Vec<[f32; 4]> = run_probe(
+            &gpu,
+            &[shared.text(), PROBE].join("\n"),
+            items.len(),
+            [
+                bytemuck::cast_slice(&items),
+                bytemuck::cast_slice(&objects),
+                bytemuck::cast_slice::<[[i32; 4]; 2], u8>(&places),
+            ],
+        );
+        for (i, (got, want)) in seen.iter().zip(&expected).enumerate() {
+            let got = Vec3::new(got[0], got[1], got[2]);
+            assert_eq!(
+                got, *want,
+                "{:?} {:x} {:?}",
+                items[i], objects[i].flags, places[i]
+            );
+        }
+    }
+
+    const DECODE: &str = r#"
+#include "voxel/common.wgsl"
+@group(0) @binding(0) var<storage, read> probe_items: array<DrawItem>;
+@group(0) @binding(1) var<storage, read> probe_quads: array<vec2u>;
+@group(0) @binding(2) var<storage, read_write> probe_result: array<array<vec4i, 2>>;
+@compute @workgroup_size(64) fn probe(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= arrayLength(&probe_items) { return; }
+    let q = decode_quad(probe_quads[id.x], probe_items[id.x]);
+    probe_result[id.x][0] = vec4i(q.cell, q.size);
+    probe_result[id.x][1] = vec4i(i32(q.face), i32(q.width), i32(q.height), 0);
+}
+"#;
+
+    const DECODER: ShaderLibrary = ShaderLibrary::new(&[
+        ShaderFile::new(
+            "voxel/common.wgsl",
+            include_str!("../shader/wgsl/voxel/common.wgsl"),
+        ),
+        ShaderFile::new("decode.wgsl", DECODE),
+    ]);
+
+    fn decode_cases() -> Vec<(u8, PackedQuad)> {
+        let mut cases = Vec::new();
+        for face in Face::ALL {
+            // All five extension bits, including a high V inset alone in the second word.
+            let base = PackedQuad::new([1, 4, 8], 7, 19, face, MaterialId(421), 3, true).unwrap();
+            for mask in 0..32_u32 {
+                let q = PackedQuad {
+                    w0: base.w0 | (mask & 15) << 28,
+                    w1: base.w1 | (mask >> 4) << 31,
+                };
+                cases.push((4, q));
+            }
+            let last = PackedQuad::new_half([63; 3], 1, 1, face, MaterialId(7), 2, false).unwrap();
+            cases.push((4, last));
+            let whole = PackedQuad::new([0; 3], 32, 32, face, MaterialId(7), 0, true)
+                .unwrap()
+                .with_payload(cp_core::quad::MAX_PAYLOAD)
+                .unwrap();
+            cases.extend([(0, whole), (20, whole)]);
+        }
+        cases
+    }
+
+    #[test]
+    fn decode_quad_probe_validates() {
+        DECODER
+            .validate("decode.wgsl", &ShaderTarget::baseline())
+            .unwrap();
+        for (level, quad) in decode_cases() {
+            quad.validate_at_level(level).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the GPU lock"]
+    fn decode_quad_matches_the_cpu_under_the_gpu_lock() {
+        testing::init_logging();
+        let gpu = GpuContext::new_blocking(&GpuOptions::default(), None).unwrap();
+        let shared = DECODER.preprocess("decode.wgsl").unwrap();
+        let (mut items, mut quads, mut expected) = (vec![], vec![], vec![]);
+        for (level, q) in decode_cases() {
+            let mut item = GpuDrawItem {
+                lod_flags: GpuDrawItem::pack_lod_flags(level, MeshLayer::Fluid, WallMask::ALL),
+                ..GpuDrawItem::zeroed()
+            };
+            let size = 1_i32 << level;
+            let (cell, size, w, h) = if q.is_half() {
+                item.lod_flags |= 128;
+                item.set_land_radius(20480);
+                (q.cell_half(), size / 2, q.width_half(), q.height_half())
+            } else {
+                (q.cell(), size, q.width(), q.height())
+            };
+            let [x, y, z] = cell.map(i32::from);
+            expected.push([
+                [x, y, z, size],
+                [q.face() as i32, i32::from(w), i32::from(h), 0],
+            ]);
+            items.push(item);
+            quads.push(q);
+        }
+        let seen: Vec<[[i32; 4]; 2]> = run_probe(
+            &gpu,
+            shared.text(),
+            items.len(),
+            [bytemuck::cast_slice(&items), bytemuck::cast_slice(&quads)],
+        );
+        assert_eq!(seen.len(), expected.len());
+        for (i, (got, want)) in seen.iter().zip(expected).enumerate() {
+            assert_eq!(*got, want, "{:?} {:?}", items[i], quads[i]);
+        }
+    }
+
+    fn run_probe<T: bytemuck::Pod, const N: usize>(
+        gpu: &GpuContext,
+        source: &str,
+        count: usize,
+        inputs: [&[u8]; N],
+    ) -> Vec<T> {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("coarse corners"),
-            source: wgpu::ShaderSource::Wgsl([shared.text(), PROBE].join("\n").into()),
+            label: Some("quad geometry"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None,
@@ -355,7 +534,7 @@ mod tests {
                 usage: U::STORAGE,
             })
         };
-        let bytes = expected.len() as u64 * 16;
+        let bytes = (count * size_of::<T>()) as u64;
         let output = |usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
@@ -366,16 +545,16 @@ mod tests {
         };
         let result = output(U::STORAGE | U::COPY_SRC);
         let readback = output(U::MAP_READ | U::COPY_DST);
-        let buffers = [
-            &input(bytemuck::cast_slice(&items)),
-            &input(bytemuck::cast_slice(&objects)),
-            &input(bytemuck::cast_slice::<[[i32; 4]; 2], u8>(&places)),
-            &result,
-        ];
-        let entries: [_; 4] = std::array::from_fn(|i| wgpu::BindGroupEntry {
-            binding: i as u32,
-            resource: buffers[i].as_entire_binding(),
-        });
+        let buffers = inputs.map(input);
+        let entries: Vec<_> = buffers
+            .iter()
+            .chain([&result])
+            .enumerate()
+            .map(|(i, buffer)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: buffer.as_entire_binding(),
+            })
+            .collect();
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -386,7 +565,7 @@ mod tests {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups((items.len() as u32).div_ceil(64), 1, 1);
+            pass.dispatch_workgroups((count as u32).div_ceil(64), 1, 1);
         }
         encoder.copy_buffer_to_buffer(&result, 0, &readback, 0, bytes);
         gpu.queue.submit([encoder.finish()]);
@@ -395,14 +574,6 @@ mod tests {
             .map_async(wgpu::MapMode::Read, Result::unwrap);
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let view = readback.slice(..).get_mapped_range().unwrap();
-        let seen: &[[f32; 4]] = bytemuck::cast_slice(&view);
-        for (i, (got, want)) in seen.iter().zip(&expected).enumerate() {
-            let got = Vec3::new(got[0], got[1], got[2]);
-            assert_eq!(
-                got, *want,
-                "{:?} {:x} {:?}",
-                items[i], objects[i].flags, places[i]
-            );
-        }
+        bytemuck::cast_slice(&view).to_vec()
     }
 }

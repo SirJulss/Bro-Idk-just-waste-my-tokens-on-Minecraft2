@@ -50,6 +50,7 @@ use crate::streamer::StreamError;
 
 /// A disk-cache key (§5.6).
 pub(crate) type DiskKey = [u8; 64];
+const LEVEL_BYTE: usize = 16;
 
 /// Version of the value layout: `[DISK_VALUE_VERSION, class]` before the codec bytes. 2: void
 /// chunks are stored too, as an empty mesh, with the class byte 0 for Empty.
@@ -73,7 +74,7 @@ pub(crate) fn key_bytes(
     let mut out = [0_u8; 64];
     out[0..8].copy_from_slice(&identity_hash.to_le_bytes());
     out[8..16].copy_from_slice(&salt.to_le_bytes());
-    out[16] = key.level;
+    out[LEVEL_BYTE] = key.level;
     out[20..24].copy_from_slice(&key.pos.x.to_le_bytes());
     out[24..28].copy_from_slice(&key.pos.y.to_le_bytes());
     out[28..32].copy_from_slice(&key.pos.z.to_le_bytes());
@@ -206,7 +207,7 @@ impl DiskCache {
                 return None;
             }
         };
-        match decode_value(&bytes) {
+        match decode_value(&bytes, key[LEVEL_BYTE]) {
             Ok(value) => Some(value),
             Err(message) => {
                 log::debug!("cp-stream: corrupt disk mesh record: {message}");
@@ -295,7 +296,7 @@ pub(crate) fn encode_value(class: NodeClass, mesh: &ChunkMesh) -> Vec<u8> {
 }
 
 /// The class and mesh of a value; a message for anything else.
-pub(crate) fn decode_value(bytes: &[u8]) -> Result<(NodeClass, ChunkMesh), String> {
+pub(crate) fn decode_value(bytes: &[u8], level: u8) -> Result<(NodeClass, ChunkMesh), String> {
     let [version, class, codec @ ..] = bytes else {
         return Err(format!("a record of {} bytes has no header", bytes.len()));
     };
@@ -308,7 +309,7 @@ pub(crate) fn decode_value(bytes: &[u8]) -> Result<(NodeClass, ChunkMesh), Strin
         2 => NodeClass::Mixed,
         other => return Err(format!("class byte {other}")),
     };
-    let mesh = ChunkMesh::decode(codec).map_err(|error| error.to_string())?;
+    let mesh = ChunkMesh::decode_at_level(codec, level).map_err(|error| error.to_string())?;
     Ok((class, mesh))
 }
 
@@ -364,7 +365,7 @@ mod tests {
             0x2122_2324_2526_2728,
             0x3132_3334_3536_3738,
         );
-        // MESH_FORMAT_VERSION 3, MESHER_VERSION 1, APRON_STAMP_VERSION 1, MESH_CODEC_VERSION 1:
+        // MESH_FORMAT_VERSION 4, MESHER_VERSION 2, APRON_STAMP_VERSION 1, MESH_CODEC_VERSION 1:
         // a version bump changes this golden on purpose.
         let golden: [u8; 64] = [
             0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // identity
@@ -374,8 +375,8 @@ mod tests {
             0x02, 0x00, 0x00, 0x00, // y = 2
             0xfd, 0xff, 0xff, 0xff, // z = -3
             0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, // content hash
-            0x03, 0x00, 0x00, 0x00, // MESH_FORMAT_VERSION
-            0x01, 0x00, 0x00, 0x00, // MESHER_VERSION
+            0x04, 0x00, 0x00, 0x00, // MESH_FORMAT_VERSION
+            0x02, 0x00, 0x00, 0x00, // MESHER_VERSION
             0x01, 0x00, 0x00, 0x00, // APRON_STAMP_VERSION
             0x01, 0x00, 0x00, 0x00, // MESH_CODEC_VERSION
             0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32, 0x31, // apron stamp
@@ -405,30 +406,30 @@ mod tests {
         let mesh = mesh();
         for class in [NodeClass::Opaque, NodeClass::Mixed] {
             let value = encode_value(class, &mesh);
-            assert_eq!(decode_value(&value), Ok((class, mesh.clone())));
+            assert_eq!(decode_value(&value, 0), Ok((class, mesh.clone())));
         }
         // Void records (value version 2): an empty mesh under any class, Empty included.
         for class in [NodeClass::Empty, NodeClass::Opaque, NodeClass::Mixed] {
             let value = encode_value(class, &ChunkMesh::new());
-            assert_eq!(decode_value(&value), Ok((class, ChunkMesh::new())));
+            assert_eq!(decode_value(&value, 0), Ok((class, ChunkMesh::new())));
         }
         let value = encode_value(NodeClass::Mixed, &mesh);
         // Version 1 (meshes only) and any later version are foreign.
         for version in [1, DISK_VALUE_VERSION + 1] {
             let mut wrong_version = value.clone();
             wrong_version[0] = version;
-            assert!(decode_value(&wrong_version).is_err());
+            assert!(decode_value(&wrong_version, 0).is_err());
         }
         let mut wrong_class = value.clone();
         wrong_class[1] = 3;
-        assert!(decode_value(&wrong_class).is_err());
-        assert!(decode_value(&value[..1]).is_err());
-        assert!(decode_value(&value[..value.len() - 1]).is_err());
+        assert!(decode_value(&wrong_class, 0).is_err());
+        assert!(decode_value(&value[..1], 0).is_err());
+        assert!(decode_value(&value[..value.len() - 1], 0).is_err());
         // Every flipped bit of the codec part is an error or the same mesh, never a panic.
         for i in 2..value.len() {
             let mut flipped = value.clone();
             flipped[i] ^= 0x10;
-            let _ = decode_value(&flipped);
+            let _ = decode_value(&flipped, 0);
         }
     }
 

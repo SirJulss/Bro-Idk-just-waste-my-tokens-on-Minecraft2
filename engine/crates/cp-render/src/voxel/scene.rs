@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use cp_core::face::Face;
 use cp_core::frames::RelativeTransform;
-use cp_core::math::{IAabb, IVec3};
+use cp_core::math::{DVec3, IAabb, IVec3};
 use cp_core::quad::{PackedQuad, QuadError};
 use thiserror::Error;
 
@@ -373,6 +373,20 @@ pub struct FlushCost {
 /// also drops a replacement queued earlier for the chunk.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum VoxelError {
+    /// Radius reaches or exceeds the largest octree root extent.
+    #[error("invalid land radius {radius_m} m (maximum 33554431 m)")]
+    InvalidLandRadius {
+        /// Rejected radius in metres.
+        radius_m: u32,
+    },
+    /// A fractional mesh requires a land joint at its level.
+    #[error("half-cell quads require a land joint on object {object} at level {level}")]
+    MissingLandJoint {
+        /// Grid receiving the mesh.
+        object: u32,
+        /// Mesh level.
+        level: u8,
+    },
     /// An object flag field was outside its documented range.
     #[error("invalid object {field}: {value}")]
     InvalidObjectField {
@@ -536,6 +550,7 @@ pub struct VoxelScene {
     retain_rays: bool,
     /// H-F2 enables the stored light slots when a universe lighting table is bound.
     pub(super) universe_lighting: bool,
+    pub(super) fringe: Option<super::fringe::Volume>,
     state: SceneState,
     pool: wgpu::Buffer,
     items: wgpu::Buffer,
@@ -584,6 +599,7 @@ impl VoxelScene {
                 .features()
                 .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
             state: SceneState::new(limits),
+            fringe: None,
             pool,
             items,
             objects,
@@ -593,6 +609,20 @@ impl VoxelScene {
             writes: Vec::new(),
             cost: FlushCost::default(),
         })
+    }
+
+    pub(super) fn init_fringe(&mut self, gpu: &GpuContext) -> Result<(), RenderError> {
+        self.fringe = Some(capture(gpu, "terrain surface materials", |device| {
+            super::fringe::Volume::new(device)
+        })?);
+        self.state.fringe = Some(Default::default());
+        Ok(())
+    }
+
+    pub(super) fn update_fringe(&mut self, gpu: &GpuContext, eye: DVec3, enabled: bool) {
+        if let Some(volume) = &mut self.fringe {
+            volume.update(&gpu.queue, &self.state, eye, enabled);
+        }
     }
 
     /// Sets the frame clock (ms) that meshes completing from now on record as their
@@ -660,6 +690,33 @@ impl VoxelScene {
         let entry = self.state.object_mut(object)?;
         entry.flags = (entry.flags & !(1 << 5)) | (u32::from(covered) << 5);
         Ok(())
+    }
+
+    /// Aligns the shared land and sea planes to the cube datum on all axes. Zero selects
+    /// legacy geometry. Set this before adding chunks, including on a moving body.
+    ///
+    /// # Errors
+    /// Unknown grid, radius outside the octree or changing a grid with resident chunks.
+    pub fn set_object_land_radius(
+        &mut self,
+        object: ObjectId,
+        radius_m: u32,
+    ) -> Result<(), VoxelError> {
+        self.set_object_land_joint(object, radius_m, 0..=cp_core::coords::MAX_LOD_LEVEL)
+    }
+
+    /// Aligns the datum only at the given levels. Wet grids use every level up to the
+    /// root and dry grids use the range covered by their render source.
+    ///
+    /// # Errors
+    /// As for [`Self::set_object_land_radius`].
+    pub fn set_object_land_joint(
+        &mut self,
+        object: ObjectId,
+        radius_m: u32,
+        levels: std::ops::RangeInclusive<u8>,
+    ) -> Result<(), VoxelError> {
+        self.state.set_object_land_joint(object, radius_m, levels)
     }
 
     /// Selects the grid's set of six face ground maps (0–15). Set zero is the frame default.
@@ -739,8 +796,9 @@ impl VoxelScene {
     /// is checked and space reserved, and the quads move into the queue.
     ///
     /// # Errors
-    /// [`RefusedChunk`] with [`VoxelError::UnknownObject`], [`VoxelError::TooManyDrawItems`]
-    /// or [`VoxelError::PoolFull`]; the scene is unchanged and the chunk comes back.
+    /// [`RefusedChunk`] with [`VoxelError::UnknownObject`], [`VoxelError::MissingLandJoint`],
+    /// [`VoxelError::TooManyDrawItems`] or [`VoxelError::PoolFull`]. The scene is unchanged
+    /// and the chunk comes back.
     pub fn insert_prepared(&mut self, chunk: PreparedChunk) -> Result<ChunkId, RefusedChunk> {
         self.state.insert_prepared(chunk)
     }
@@ -769,9 +827,9 @@ impl VoxelScene {
     ///
     /// # Errors
     /// [`RefusedGroup`] with [`VoxelError::UnknownObject`], [`VoxelError::UnknownChunk`],
-    /// [`VoxelError::ReplaceChangesPlacement`], [`VoxelError::InvalidGroup`] (a chunk replaced
-    /// twice), [`VoxelError::TooManyDrawItems`] or [`VoxelError::PoolFull`]; the group comes
-    /// back unchanged and the scene is unchanged.
+    /// [`VoxelError::MissingLandJoint`], [`VoxelError::ReplaceChangesPlacement`],
+    /// [`VoxelError::InvalidGroup`] (a chunk replaced twice), [`VoxelError::TooManyDrawItems`]
+    /// or [`VoxelError::PoolFull`]. The group comes back unchanged and the scene is unchanged.
     pub fn apply_group(&mut self, group: UploadGroup) -> Result<Vec<ChunkId>, RefusedGroup> {
         self.state.apply_group(group)
     }
@@ -794,7 +852,7 @@ impl VoxelScene {
     /// [`Self::replace_chunk`] for a mesh that was checked when it was prepared.
     ///
     /// # Errors
-    /// [`RefusedChunk`] with [`VoxelError::UnknownChunk`],
+    /// [`RefusedChunk`] with [`VoxelError::UnknownChunk`], [`VoxelError::MissingLandJoint`],
     /// [`VoxelError::ReplaceChangesPlacement`], [`VoxelError::TooManyDrawItems`] or
     /// [`VoxelError::PoolFull`]; the chunk comes back. Like a failed [`Self::replace_chunk`],
     /// a refusal for lack of space drops a replacement queued earlier for the chunk.

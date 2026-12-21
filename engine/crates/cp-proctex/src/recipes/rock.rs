@@ -1,5 +1,5 @@
-//! Rock and mineral recipes: stone, cobble, gravel, sandstone, clay, basalt, limestone, slate
-//! and ore.
+//! Rock and mineral recipes: stone, cobble, gravel, sandstone, clay, basalt, limestone, slate,
+//! ore, regolith and crust.
 
 use cp_core::hash::hash_combine;
 use cp_core::math::smoothstep;
@@ -26,6 +26,8 @@ const BASALT: Rgb8 = [78, 78, 90];
 const LIMESTONE: Rgb8 = [206, 198, 176];
 const SLATE: Rgb8 = [92, 102, 116];
 const IRON_ORE: Rgb8 = [204, 186, 156];
+/// Dull sulphur, the crust of volcanic ground.
+const CRUST: Rgb8 = [188, 166, 92];
 
 /// Tones of the `stone` pattern: 0 deep shadow, 1 shadow, 2 body, 3 light, 4 highlight.
 ///
@@ -481,5 +483,47 @@ pub(super) fn ore(canvas: &Canvas, params: &Params) -> Painting {
         index,
         holes: None,
         relief: 1.3,
+    }
+}
+
+/// What settles on rock: a few large patches of a second material (sulphur, lichen, rust) on rock
+/// in two close tones. Calm on purpose: no grain, no outlines, one lit side per patch. The seed
+/// decides how much of the tile is covered, so variants side by side are bare here and
+/// overgrown there.
+pub(super) fn crust(canvas: &Canvas, params: &Params) -> Painting {
+    let rock = ramp(color(params, "rock", STONE), Shading::new(4, 0.1));
+    let crust = ramp(color(params, "crust", CRUST), Shading::new(4, 0.13));
+    let cover = match params.variant("style") {
+        Some("thin") => 0.1,
+        Some("thick") => 0.74,
+        _ => 0.45,
+    };
+    let cover = cover * canvas.rng(24).range_f64(0.35, 1.3);
+    let (patch_seed, rock_seed) = (canvas.seed(21), canvas.seed(22));
+    let field = canvas.paint(|p| fbm(patch_seed, p, 2, 1));
+    let from = field.threshold_above(cover);
+    let covered = field.map(|v| u8::from(v >= from)).despeckled(|_| false);
+    let blotch = canvas.paint(|p| value_fbm(rock_seed, p, (2, 3), 1));
+    let light = blotch.threshold_above(0.4);
+    // The lit side is one texel of the design wide at every size.
+    let side = canvas.density() as i64;
+    // 0 and 1 rock, 2 crust, 3 its side towards the light.
+    let index = Grid::from_fn(canvas.size, |x, y| {
+        let bare = |dx: i64, dy: i64| covered.near(x, y, dx * side, dy * side) == 0;
+        if bare(0, 0) {
+            u8::from(blotch.get(x, y) >= light)
+        } else if bare(-1, 0) || bare(0, -1) {
+            3
+        } else {
+            2
+        }
+    });
+    let colors = [rock[1], rock[2], crust[1], crust[2]];
+    Painting {
+        palette: swatches(&colors, &[0.9, 0.86, 0.94, 0.9]),
+        height: heights(&index, &[0.25, 0.4, 0.75, 0.9]),
+        index,
+        holes: None,
+        relief: 1.0,
     }
 }

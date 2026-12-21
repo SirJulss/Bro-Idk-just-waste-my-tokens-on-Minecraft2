@@ -2,15 +2,47 @@
 //! The CLI never loads player data. The caller resolves the default by command.
 
 use super::{InitialView, ProbeName, RouteName, ShotSource, Tick, UniverseArgs, UsageError, err};
-use crate::settings::ScalePolicy;
+use crate::{
+    content_check::{Pack, Reader, pack_for},
+    settings::ScalePolicy,
+};
 use cp_render::settings::Tier;
 use std::path::PathBuf;
 
 /// E4 remains a distinct invocation, with no E5 settings to apply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParsedUniverse {
-    E4(UniverseArgs),
+    E4(E4Args),
     E5(E5Args),
+}
+
+/// An invocation without `--e5`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct E4Args {
+    pub command: UniverseArgs,
+    /// `--pack-set`, if given. Read the pack through [`Self::pack`].
+    pub pack_set: Option<Pack>,
+}
+
+impl From<UniverseArgs> for E4Args {
+    fn from(command: UniverseArgs) -> Self {
+        Self {
+            command,
+            pack_set: None,
+        }
+    }
+}
+
+impl E4Args {
+    /// The content pack of this invocation.
+    #[must_use]
+    pub fn pack(&self) -> Pack {
+        let reader = match self.command {
+            UniverseArgs::Tour { .. } | UniverseArgs::TourHelp => Reader::Tour,
+            _ => Reader::UniverseE4,
+        };
+        pack_for(reader, self.pack_set)
+    }
 }
 
 /// Explicit choice of renderer settings. Default means High for measurements and
@@ -30,6 +62,16 @@ pub struct E5Args {
     pub settings: E5Settings,
     /// Measurements only: 100 % (the default) or the scale of the tier or file.
     pub scale: ScalePolicy,
+    /// `--pack-set`, if given. Read the pack through [`Self::pack`].
+    pub pack_set: Option<Pack>,
+}
+
+impl E5Args {
+    /// The content pack of this invocation.
+    #[must_use]
+    pub fn pack(&self) -> Pack {
+        pack_for(Reader::UniverseE5, self.pack_set)
+    }
 }
 
 /// Universe commands for which LICHT defines E5 behaviour.
@@ -40,7 +82,7 @@ pub enum E5Command {
     Run {
         route: Option<E5Route>,
         warp: u32,
-        start_tick: Tick,
+        start_tick: Option<Tick>,
         view: InitialView,
     },
     Shot {
@@ -56,6 +98,101 @@ pub enum E5Command {
     Probe(E5Probe),
 }
 
+/// Crown representation in the live forest-edge capture. The logs are identical.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeLeaves {
+    Instances,
+    Blocks,
+    Bare,
+}
+
+/// Lighting fixtures on Heimat's +Z meadow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeLight {
+    Noon,
+    Evening,
+    Overcast,
+}
+
+impl TreeLight {
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Noon => "noon",
+            Self::Evening => "evening",
+            Self::Overcast => "overcast",
+        }
+    }
+}
+
+/// One reference tree with a zero-based template index, eye radius in metres
+/// and azimuth in degrees. Zero faces +X on the +Z meadow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeSolo {
+    pub species: &'static str,
+    pub template: usize,
+    pub distance: f64,
+    pub angle: f64,
+    pub light: TreeLight,
+}
+
+impl TreeSolo {
+    pub(super) fn parse(flags: &mut super::Flags) -> Result<Self, UsageError> {
+        use cp_worldgen::growth::VARIANTS;
+        let mut take = |key| {
+            flags
+                .remove(key)
+                .ok_or_else(|| err(format!("tree-solo requires {key}")))
+                .and_then(super::string)
+        };
+        let name = take("--species")?;
+        let species = ["oak", "spruce", "birch", "cherry", "bush", "autumn"]
+            .into_iter()
+            .find(|&s| s == name)
+            .ok_or_else(|| err(format!("unknown tree species {name}")))?;
+        let template = take("--template")?
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n < VARIANTS)
+            .ok_or_else(|| err(format!("expected template 0..{}", VARIANTS - 1)))?;
+        let distance = take("--distance")?
+            .parse::<f64>()
+            .ok()
+            .filter(|&m| m > 0. && m <= 400.)
+            .ok_or_else(|| err("expected a positive distance up to 400 m"))?;
+        let angle = take("--angle")?
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| err("expected an angle in degrees"))?
+            .rem_euclid(360.);
+        let light = match take("--light")?.as_str() {
+            "noon" => TreeLight::Noon,
+            "evening" => TreeLight::Evening,
+            "overcast" => TreeLight::Overcast,
+            _ => return Err(err("expected noon, evening or overcast")),
+        };
+        Ok(Self {
+            species,
+            template,
+            distance,
+            angle,
+            light,
+        })
+    }
+
+    pub(super) fn path(self) -> PathBuf {
+        format!(
+            "target/tree-solo/{}-{}-{}m-{}-{}.png",
+            self.species,
+            self.template,
+            self.distance,
+            self.angle,
+            self.light.id()
+        )
+        .into()
+    }
+}
+
 /// A single source per capture. Named E5 shots have no E4 camera number.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum E5ShotSource {
@@ -65,6 +202,14 @@ pub enum E5ShotSource {
     Interface(E5Interface),
     /// The night sky over the start at this height in metres. A diagnostic like the above.
     NightAir(u32),
+    /// Gate G9 of GELAENDE.md §7: the eight cube bodies from the ground at noon and from space.
+    Colours,
+    /// Ephemeral forest edge on the live start meadow.
+    Trees {
+        leaves: TreeLeaves,
+    },
+    /// Ephemeral flat meadow, with only the requested specimen.
+    TreeSolo(TreeSolo),
     Route {
         route: E5Route,
         time_s: f64,
@@ -202,8 +347,40 @@ impl E5Route {
     }
 }
 
-/// Golden shots (§11.1) and the additional showcase (§11.2), including the
-/// two names with paired views. The capture code selects the frame of a pair.
+/// Live terrain diagnostics. These do not consume numbered showcase cameras.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LandView {
+    Start,
+    Valley,
+    Pass,
+    Cliff,
+    Wall,
+    WallNoon,
+    GlaciaWall,
+    ReliktGround,
+    ForestStep,
+    UnderCrown,
+    Backlight,
+    BacklightNoon,
+    SunBehindRidge,
+    Verge,
+    Snowfield,
+    Edge,
+    Space,
+}
+
+#[cfg(test)]
+impl LandView {
+    pub(in crate::universe) fn parse(text: &str) -> Option<Self> {
+        match E5Shot::parse(text).ok()? {
+            E5Shot::Land(view) => Some(view),
+            _ => None,
+        }
+    }
+}
+
+/// Golden shots (§11.1), the additional showcase (§11.2) and terrain diagnostics.
+/// The capture code selects the frame of a pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum E5Shot {
     Noon,
@@ -216,6 +393,11 @@ pub enum E5Shot {
     PlanetsDusk,
     KieselGround,
     KieselHigh,
+    EclipseFromSpace,
+    EclipseFromHome,
+    EclipseFromKiesel,
+    EclipseRingFar,
+    NightApproach,
     ThalassaTerminator,
     TeleRelief,
     TeleTrack,
@@ -224,6 +406,7 @@ pub enum E5Shot {
     MapOrbit,
     MapNeighbours,
     MapGalaxy,
+    Land(LandView),
 }
 
 impl E5Shot {
@@ -240,6 +423,11 @@ impl E5Shot {
             Self::PlanetsDusk => "planets-dusk",
             Self::KieselGround => "kiesel-ground",
             Self::KieselHigh => "kiesel-high",
+            Self::EclipseFromSpace => "eclipse-from-space",
+            Self::EclipseFromHome => "eclipse-from-home",
+            Self::EclipseFromKiesel => "eclipse-from-kiesel",
+            Self::EclipseRingFar => "eclipse-ring-far",
+            Self::NightApproach => "night-approach",
             Self::ThalassaTerminator => "thalassa-terminator",
             Self::TeleRelief => "tele-relief",
             Self::TeleTrack => "tele-track",
@@ -248,6 +436,23 @@ impl E5Shot {
             Self::MapOrbit => "map-orbit",
             Self::MapNeighbours => "map-neighbours",
             Self::MapGalaxy => "map-galaxy",
+            Self::Land(LandView::Start) => "land-start",
+            Self::Land(LandView::Valley) => "land-valley",
+            Self::Land(LandView::Pass) => "land-pass",
+            Self::Land(LandView::Cliff) => "land-cliff",
+            Self::Land(LandView::Wall) => "land-wall",
+            Self::Land(LandView::WallNoon) => "land-wall-noon",
+            Self::Land(LandView::GlaciaWall) => "glacia-wall",
+            Self::Land(LandView::ReliktGround) => "relikt-ground",
+            Self::Land(LandView::ForestStep) => "forest-step",
+            Self::Land(LandView::UnderCrown) => "under-crown",
+            Self::Land(LandView::Backlight) => "land-backlight",
+            Self::Land(LandView::BacklightNoon) => "land-backlight-noon",
+            Self::Land(LandView::SunBehindRidge) => "sun-behind-ridge",
+            Self::Land(LandView::Verge) => "land-verge",
+            Self::Land(LandView::Snowfield) => "land-snow",
+            Self::Land(LandView::Edge) => "land-edge",
+            Self::Land(LandView::Space) => "land-space",
         }
     }
 
@@ -264,6 +469,11 @@ impl E5Shot {
             PlanetsDusk,
             KieselGround,
             KieselHigh,
+            EclipseFromSpace,
+            EclipseFromHome,
+            EclipseFromKiesel,
+            EclipseRingFar,
+            NightApproach,
             ThalassaTerminator,
             TeleRelief,
             TeleTrack,
@@ -272,10 +482,49 @@ impl E5Shot {
             MapOrbit,
             MapNeighbours,
             MapGalaxy,
+            Land(LandView::Start),
+            Land(LandView::Valley),
+            Land(LandView::Pass),
+            Land(LandView::Cliff),
+            Land(LandView::Wall),
+            Land(LandView::WallNoon),
+            Land(LandView::GlaciaWall),
+            Land(LandView::ReliktGround),
+            Land(LandView::ForestStep),
+            Land(LandView::UnderCrown),
+            Land(LandView::Backlight),
+            Land(LandView::BacklightNoon),
+            Land(LandView::SunBehindRidge),
+            Land(LandView::Verge),
+            Land(LandView::Snowfield),
+            Land(LandView::Edge),
+            Land(LandView::Space),
         ]
         .into_iter()
         .find(|shot| shot.id() == text)
         .ok_or_else(|| err(format!("unknown E5 shot {text}")))
+    }
+}
+
+#[test]
+fn diagnostic_names_round_trip_as_distinct_land_shots() {
+    for name in [
+        "land-wall",
+        "land-wall-noon",
+        "glacia-wall",
+        "relikt-ground",
+        "forest-step",
+        "under-crown",
+        "land-backlight",
+        "land-backlight-noon",
+        "sun-behind-ridge",
+        "land-verge",
+        "land-snow",
+    ] {
+        let shot = E5Shot::parse(name).unwrap();
+        assert!(matches!(shot, E5Shot::Land(_)));
+        assert_eq!(LandView::parse(name).map(E5Shot::Land), Some(shot));
+        assert_eq!(shot.id(), name);
     }
 }
 
@@ -324,6 +573,15 @@ impl E5Command {
                     }
                     E5ShotSource::NightAir(_) => {
                         return Err(err("shot night-air requires --e5"));
+                    }
+                    E5ShotSource::Colours => {
+                        return Err(err("shot colours requires --e5"));
+                    }
+                    E5ShotSource::Trees { .. } => {
+                        return Err(err("shot trees requires --e5"));
+                    }
+                    E5ShotSource::TreeSolo(_) => {
+                        return Err(err("shot tree-solo requires --e5"));
                     }
                 },
                 out,

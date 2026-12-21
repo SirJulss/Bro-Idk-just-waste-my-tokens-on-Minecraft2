@@ -32,6 +32,25 @@ pub(crate) fn item_bounds(item: &GpuDrawItem, object: &GpuObject) -> LocalBounds
     let base = origin.wrapping_sub(IVec3::from_array(object.anchor));
     let lo = IVec3::from_array(cells.min.map(i32::from));
     let hi = (IVec3::from_array(cells.max.map(i32::from)) + IVec3::ONE).wrapping_mul(size);
+    let radius = item.land_radius();
+    if radius != 0 {
+        let corner = |offset: IVec3| {
+            let p = origin.wrapping_add(offset);
+            let mirrored = super::layout::far_mirror(p, item.level(), object);
+            base.wrapping_add(offset).as_vec3()
+                + super::layout::land_move(
+                    p,
+                    item.level(),
+                    object.reserved as i32,
+                    radius,
+                    mirrored,
+                )
+        };
+        return LocalBounds {
+            lo: corner(lo.wrapping_mul(size)),
+            hi: corner(hi),
+        };
+    }
     let moved = super::layout::far_mirror(origin.wrapping_add(hi), item.level(), object);
     LocalBounds {
         lo: base.wrapping_add(lo.wrapping_mul(size)).as_vec3(),
@@ -100,7 +119,11 @@ pub(crate) fn slot_masks(
         && item.layer_index() == MeshLayer::Fluid as u32
         && item.level() > 0
         && item.up_mode() != UpMode::Legacy;
-    let inset = if lowered || super::layout::far_mirrored(item.level(), object.flags) {
+    let inset = if lowered
+        || super::layout::far_mirrored(item.level(), object.flags)
+        || item.lod_flags & 128 != 0
+        || item.land_radius() != 0
+    {
         0.0
     } else {
         item.cell_size() as f32
@@ -551,6 +574,41 @@ mod tests {
         let mut runs = Vec::new();
         for_each_run(&item, 0b101, |first, quads| runs.push((first, quads)));
         assert_eq!(runs, [(0, 7)]);
+    }
+
+    #[test]
+    fn a_moved_land_joint_bounds_both_sides_and_both_layers() {
+        let object = GpuObject {
+            flags: 75 << 20 | 9 << 28,
+            reserved: 1365,
+            ..GpuObject::default()
+        };
+        for layer in [MeshLayer::Opaque, MeshLayer::Fluid] {
+            for level in 1..=9 {
+                let size = 1_i32 << level;
+                for sign in [-1, 1] {
+                    let joint = 1365 + sign * 20480;
+                    // Snap ties inward on both signs, as on the generator's lattice.
+                    let row = (sign * joint + (size - 1) / 2).div_euclid(size);
+                    let plane = sign * row * size;
+                    for cell in [plane - size, plane] {
+                        let origin = cell.div_euclid(32 * size) * 32 * size;
+                        let coord = ((cell - origin) / size) as u8;
+                        let item = GpuDrawItem {
+                            origin: [origin; 3],
+                            lod_flags: GpuDrawItem::pack_lod_flags(level, layer, WallMask::NONE)
+                                | (20480 << 17),
+                            cell_bounds: CellBounds::cell([coord; 3]).pack(),
+                            ..GpuDrawItem::default()
+                        };
+                        let bounds = item_bounds(&item, &object);
+                        assert!(bounds.hi.cmpgt(bounds.lo).all());
+                        let actual = if cell == plane { bounds.lo } else { bounds.hi };
+                        assert_eq!(actual, Vec3::splat(joint as f32));
+                    }
+                }
+            }
+        }
     }
 
     /// The far levels draw the planes above the negative faces further in: Heimat's top water

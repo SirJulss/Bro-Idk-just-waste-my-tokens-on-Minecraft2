@@ -118,8 +118,8 @@ mod layers;
 mod plan;
 
 pub use base::{
-    BaseSource, Cancelled, GeneratorIdentity, NodeClass, SourceShape, chunk_cells, padded_cells,
-    region_index, region_volume,
+    BaseSource, Cancelled, GeneratorIdentity, NodeClass, SourceShape, Subdivision, chunk_cells,
+    padded_cells, region_index, region_volume,
 };
 pub use cache::CacheUsage;
 pub use chunk::VoxelChunk;

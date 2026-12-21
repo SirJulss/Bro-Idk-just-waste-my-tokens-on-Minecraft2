@@ -3,47 +3,47 @@
 [[texture]]
 key = "cubeplanet:stone"
 provenance = "own"
-procedural = { recipe = "stone", seed = 101 }
+procedural = { recipe = "painted_stone", seed = 123, params = { color = "#968e82" } }
 
 [[texture]]
 key = "cubeplanet:dirt"
 provenance = "own"
-procedural = { recipe = "dirt", seed = 102 }
+procedural = { recipe = "painted_dirt", seed = 168, params = { color = "#7b5d43" } }
 
 [[texture]]
 key = "cubeplanet:grass_top"
 provenance = "own"
-procedural = { recipe = "grass_top", seed = 103 }
+procedural = { recipe = "painted_grass_top", seed = 152, params = { color = "#babebc" } }
 
 [[texture]]
 key = "cubeplanet:grass_side"
 provenance = "own"
-procedural = { recipe = "grass_side", seed = 102 }
+procedural = { recipe = "painted_grass_side", seed = 168, params = { color = "#babebc" } }
 
 [[texture]]
 key = "cubeplanet:sand"
 provenance = "own"
-procedural = { recipe = "sand", seed = 105 }
+procedural = { recipe = "painted_sand", seed = 156, params = { color = "#cab184" } }
 
 [[texture]]
 key = "cubeplanet:log_oak_side"
 provenance = "own"
-procedural = { recipe = "log_side", seed = 201, params = { bark = "#80633a", style = "furrowed" } }
+procedural = { recipe = "painted_log_side", seed = 212, params = { color = "#7a5e38", style = "furrowed" } }
 
 [[texture]]
 key = "cubeplanet:log_oak_top"
 provenance = "own"
-procedural = { recipe = "log_top", seed = 202, params = { wood = "#b8975a", bark = "#80633a" } }
+procedural = { recipe = "painted_log_top", seed = 244, params = { color = "#a6864f" } }
 
 [[texture]]
 key = "cubeplanet:leaves_oak"
 provenance = "own"
-procedural = { recipe = "leaves", seed = 204, params = { leaf = "#c2cdaf", style = "broad" } }
+procedural = { recipe = "painted_leaves", seed = 226, params = { color = "#adbba3", style = "broad" } }
 
 [[texture]]
 key = "cubeplanet:water"
 provenance = "own"
-procedural = { recipe = "water", seed = 301 }
+procedural = { recipe = "painted_water", seed = 347, params = { color = "#c3cad1" } }
 
 [[texture]]
 key = "cubeplanet:lava"

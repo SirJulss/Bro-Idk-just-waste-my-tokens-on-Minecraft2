@@ -1,7 +1,10 @@
 // LICHT §5.1. Packed RGBA stores a 2 × 2 tile of AO samples.
 fn e5_ao_texel(mask: texture_2d<f32>, pixel: vec2u) -> f32 {
     let channel = (pixel.x & 1u) + 2u * (pixel.y & 1u);
-    return textureLoad(mask,vec2i(pixel / 2u),0)[channel];
+    let four = textureLoad(mask,vec2i(pixel / 2u),0);
+    // Selects instead of a component chosen by index, which costs a copy into slow memory.
+    let pair = select(four.xy,four.zw,channel >= 2u);
+    return select(pair.x,pair.y,(channel & 1u) == 1u);
 }
 
 fn e5_gtao_visibility(mask: texture_2d<f32>, depth: texture_depth_2d,

@@ -65,8 +65,9 @@ impl VoxelSnapshot {
     ///   first occurrence (each a `u32` byte length and its UTF-8 bytes) and one `u16` key
     ///   index per cell.
     ///
-    /// Cost: seven layer lookups; for each layer found, one pass over its cells (own layer)
-    /// or over one slice of 1024 cells (neighbours).
+    /// Subdivided levels append every explicit fine state in the mesh footprint
+    /// as absolute xyz, key length and key bytes. Their generator identity
+    /// versions this extension. Ordinary meshes keep the original seven lookups.
     ///
     /// # Panics
     /// If a key is longer than `u32::MAX` bytes.
@@ -119,6 +120,23 @@ impl VoxelSnapshot {
                     write_states(&mut bytes, &states, &mut key_of);
                 }
             }
+        }
+        if let Some(subdivision) = self.base().subdivision(key.level) {
+            let b = crate::chunk_cells(key);
+            let fine =
+                cp_core::math::IAabb::new(b.min * 2, b.max * 2).expand(subdivision.fine_padding());
+            self.visit_overrides(key.level - 1, fine, |p, state| {
+                for axis in p.to_array() {
+                    bytes.extend_from_slice(&axis.to_le_bytes());
+                }
+                let name = key_of(state);
+                bytes.extend_from_slice(
+                    &u32::try_from(name.len())
+                        .expect("state key length")
+                        .to_le_bytes(),
+                );
+                bytes.extend_from_slice(name.as_bytes());
+            });
         }
         hash_bytes(&bytes)
     }

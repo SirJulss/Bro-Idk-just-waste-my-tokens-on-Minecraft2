@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::shader::ShaderLibrary;
+use crate::voxel::WallProbe;
 use wgpu::{
     ShaderStages as S, TextureSampleType as Sample,
     TextureViewDimension::{D2, D2Array},
@@ -18,7 +19,21 @@ pub(crate) struct Shading {
     pub(crate) layout: wgpu::BindGroupLayout,
     sky_filter: wgpu::Sampler,
     texels: wgpu::Sampler,
-    group: Option<([wgpu::TextureView; 7], wgpu::BindGroup)>,
+    group: Option<Inputs>,
+}
+
+#[derive(Debug)]
+struct Inputs {
+    views: [wgpu::TextureView; 7],
+    half: Option<wgpu::TextureView>,
+    sources: Option<wgpu::BindGroup>,
+    resolved: wgpu::BindGroup,
+}
+
+#[derive(Debug)]
+pub(crate) struct SoftHalf {
+    pub(crate) pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
 }
 
 fn entries() -> [wgpu::BindGroupLayoutEntry; 15] {
@@ -27,7 +42,7 @@ fn entries() -> [wgpu::BindGroupLayoutEntry; 15] {
         uniform_entry::<LightFrame>(0, S::FRAGMENT),
         texture_entry(1, float, D2),
         texture_entry(2, Sample::Float { filterable: true }, D2),
-        texture_entry(3, float, D2),
+        texture_entry(3, Sample::Float { filterable: true }, D2),
         texture_entry(4, Sample::Float { filterable: true }, D2),
         uniform_entry::<[u8; SHADOW_FRAME_BYTES as usize]>(5, S::FRAGMENT),
         texture_entry(6, Sample::Depth, D2Array),
@@ -52,13 +67,62 @@ fn entries() -> [wgpu::BindGroupLayoutEntry; 15] {
     ]
 }
 
+impl SoftHalf {
+    pub(crate) fn new(
+        gpu: &GpuContext,
+        layouts: &Layouts,
+        probe: WallProbe,
+    ) -> Result<Self, RenderError> {
+        let module = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/lighting_e5.wgsl")?;
+        capture(gpu, "E5 diffuse receivers", |device| {
+            let label = Some("E5 diffuse receivers");
+            let mut sources = entries().to_vec();
+            for entry in &mut sources {
+                entry.visibility = S::COMPUTE;
+            }
+            sources.push(wgpu::BindGroupLayoutEntry {
+                binding: 15,
+                visibility: S::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: HDR_FORMAT,
+                    view_dimension: D2,
+                },
+                count: None,
+            });
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label,
+                entries: &sources,
+            });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label,
+                bind_group_layouts: &[Some(&layouts.lighting), None, None, Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label,
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some("cs_soft_half"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("lighting_mode", 1.), ("wall_probe", probe.shader_value())],
+                    ..Default::default()
+                },
+                cache: None,
+            });
+            Self { pipeline, layout }
+        })
+    }
+}
+
 impl Shading {
     pub(crate) fn new(
         gpu: &GpuContext,
         layouts: &Layouts,
         textures: &wgpu::BindGroupLayout,
+        probe: WallProbe,
     ) -> Result<Self, RenderError> {
-        let module = ShaderLibrary::builtin().create_module(gpu, "voxel/lighting_e5.wgsl")?;
+        let module = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/lighting_e5.wgsl")?;
         capture(gpu, "E5 lighting", |device| {
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("E5 lighting"),
@@ -104,6 +168,7 @@ impl Shading {
                     let constants = [
                         ("lighting_mode", if eclipse { 2. } else { 1. }),
                         ("simple_surface", f64::from(simple)),
+                        ("wall_probe", probe.shader_value()),
                     ];
                     let options = wgpu::PipelineCompilationOptions {
                         constants: &constants,
@@ -166,40 +231,70 @@ impl Shading {
         shadows: &ShadowMaps,
         clipmap: &Clipmap,
         views: [wgpu::TextureView; 7],
+        output: Option<(&SoftHalf, wgpu::TextureView)>,
     ) -> Result<(), RenderError> {
-        if self.group.as_ref().is_none_or(|(bound, _)| *bound != views) {
+        let half = output.as_ref().map(|(_, view)| view);
+        if self
+            .group
+            .as_ref()
+            .is_none_or(|g| g.views != views || g.half.as_ref() != half)
+        {
             use wgpu::BindingResource::{Sampler, TextureView as View};
             let [contact, sky, scatter, transmission, ao, irradiance, clouds] = &views;
-            let group = capture(gpu, "E5 lighting inputs", |device| {
-                bind_group(
-                    device,
-                    "E5 lighting inputs",
-                    &self.layout,
-                    &[
-                        uniform.as_entire_binding(),
-                        View(contact),
-                        View(sky),
-                        View(scatter),
-                        View(transmission),
-                        shadows.uniform.as_entire_binding(),
-                        View(&shadows.depth),
-                        View(&shadows.foliage),
-                        Sampler(&self.sky_filter),
-                        View(ao),
-                        clipmap.uniform.as_entire_binding(),
-                        View(&clipmap.volume),
-                        View(irradiance),
-                        View(clouds),
-                        Sampler(&self.texels),
-                    ],
+            let (sources, resolved) = capture(gpu, "E5 lighting inputs", |device| {
+                let mut inputs = vec![
+                    uniform.as_entire_binding(),
+                    View(contact),
+                    View(sky),
+                    View(scatter),
+                    View(transmission),
+                    shadows.uniform.as_entire_binding(),
+                    View(&shadows.depth),
+                    View(&shadows.foliage),
+                    Sampler(&self.sky_filter),
+                    View(ao),
+                    clipmap.uniform.as_entire_binding(),
+                    View(&clipmap.volume),
+                    View(irradiance),
+                    View(clouds),
+                    Sampler(&self.texels),
+                ];
+                let sources = output.as_ref().map(|(pass, view)| {
+                    inputs.push(View(view));
+                    let group = bind_group(device, "E5 diffuse sources", &pass.layout, &inputs);
+                    inputs.pop();
+                    // AO travels with the diffuse irradiance. Reuse its slot so the
+                    // receiver still needs only sixteen sampled textures.
+                    inputs[9] = View(view);
+                    group
+                });
+                (
+                    sources,
+                    bind_group(device, "E5 lighting inputs", &self.layout, &inputs),
                 )
             })?;
-            self.group = Some((views, group));
+            self.group = Some(Inputs {
+                views,
+                half: output.map(|(_, view)| view),
+                sources,
+                resolved,
+            });
         }
         Ok(())
     }
 
     pub(crate) fn bindings(&self) -> &wgpu::BindGroup {
-        &self.group.as_ref().expect("E5 receiver inputs prepared").1
+        &self
+            .group
+            .as_ref()
+            .expect("E5 receiver inputs prepared")
+            .resolved
+    }
+
+    pub(crate) fn source_bindings(&self) -> &wgpu::BindGroup {
+        self.group
+            .as_ref()
+            .and_then(|g| g.sources.as_ref())
+            .expect("E5 diffuse sources prepared")
     }
 }

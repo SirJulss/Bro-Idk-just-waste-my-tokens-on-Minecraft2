@@ -53,6 +53,10 @@ fn body_bytes(out: &mut Vec<u8>, system: &SystemDef, b: &BodyDef, d: &BodyDetail
             numbers(out, [period, phase]);
         }
         Rotation::Synchronous => out.push(1),
+        Rotation::SynchronousToward(direction) => {
+            out.push(2);
+            numbers(out, direction);
+        }
     }
     optional(out, b.orbit, |w, o| {
         numbers(

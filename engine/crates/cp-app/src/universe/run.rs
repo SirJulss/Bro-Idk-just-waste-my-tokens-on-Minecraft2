@@ -6,9 +6,10 @@ use super::{
 };
 use crate::{
     Failure,
+    content_check::Pack,
     scene::cube::FlyInput,
     settings::{SettingsFile, default_path},
-    stage::{Engine, make_renderer, renderer_config},
+    stage::{Engine, make_e5_renderer, make_renderer, renderer_config},
 };
 use cp_core::{math::DVec3, time::Tick};
 use cp_render::{
@@ -36,22 +37,24 @@ use winit::{
 pub(super) fn window(
     route: Option<RouteName>,
     warp: u32,
-    tick: Tick,
+    tick: Option<Tick>,
     view: InitialView,
+    pack: Pack,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
-    window_with(route, warp, tick, view, None, out)
+    window_with(route, warp, tick, view, None, pack, out)
 }
 
 pub(super) fn window_e5(
     route: Option<RouteName>,
     warp: u32,
-    tick: Tick,
+    tick: Option<Tick>,
     view: InitialView,
     source: &E5Settings,
+    pack: Pack,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
-    window_with(route, warp, tick, view, Some(source.clone()), out)
+    window_with(route, warp, tick, view, Some(source.clone()), pack, out)
 }
 
 fn live_profile(source: &E5Settings, suggested: Tier) -> Result<SettingsFile, String> {
@@ -99,16 +102,17 @@ fn query_available(backend: wgpu::Backend, offered: wgpu::Features) -> bool {
 fn window_with(
     route: Option<RouteName>,
     warp: u32,
-    tick: Tick,
+    tick: Option<Tick>,
     view: InitialView,
     source: Option<E5Settings>,
+    pack: Pack,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let event = EventLoop::new().map_err(failure)?;
     event.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         live: None,
-        engine: Engine::new()?,
+        engine: Engine::load(pack)?,
         route,
         warp,
         tick,
@@ -137,7 +141,7 @@ struct App {
     engine: Engine,
     route: Option<RouteName>,
     warp: u32,
-    tick: Tick,
+    tick: Option<Tick>,
     view: InitialView,
     source: Option<E5Settings>,
     error: Option<Failure>,
@@ -255,7 +259,12 @@ impl App {
             .transpose()?;
         config.present_mode = present_mode(menu.as_ref().is_none_or(|menu| menu.settings().vsync));
         surface.configure(&gpu.device, &config);
-        let mut renderer = make_renderer(
+        let create = if menu.is_some() {
+            make_e5_renderer
+        } else {
+            make_renderer
+        };
+        let mut renderer = create(
             &gpu,
             &self.engine.assets,
             &renderer_config(&gpu, config.format),
@@ -265,11 +274,17 @@ impl App {
             &gpu,
             &self.engine,
             &UniverseOptions {
-                start_tick: self.tick,
+                start_tick: self.tick.unwrap_or(Tick::ZERO),
                 warp: self.warp,
                 ..Default::default()
             },
         )?;
+        if self.route.is_none()
+            && self.view == InitialView::Eye
+            && let Some(opening) = showcase::land_opening(&scene, self.tick)
+        {
+            scene.set_sample(&opening);
+        }
         scene.set_view(match self.view {
             InitialView::Eye => ViewMode::Eye,
             InitialView::Map => ViewMode::Map(MapState::open(scene.camera())),
@@ -280,6 +295,10 @@ impl App {
             scene.set_sample(&r.sample(0.0));
         }
         if let Some(menu) = menu {
+            scene.enable_plants(&mut renderer, &gpu, &self.engine, menu.settings())?;
+            if !menu.settings().ray_tracing.enabled {
+                renderer.prepare_soft_half(&gpu).map_err(failure)?;
+            }
             scene.configure_e5(&mut renderer, &gpu, menu.settings(), governor::Mode::Live)?;
             scene.menu = Some(menu);
         }

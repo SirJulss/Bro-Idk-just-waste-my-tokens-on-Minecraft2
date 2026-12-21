@@ -16,6 +16,7 @@ use cp_render::wgpu;
 
 use crate::Failure;
 use crate::assets::Assets;
+use crate::content_check::{Pack, require_pack_dir};
 use crate::scene::build::{BuildReport, build_blocking};
 use crate::scene::calib::CalibSubScene;
 use crate::scene::hills::{HillsScene, Reach};
@@ -27,6 +28,8 @@ pub const MAX_DRAW_ITEMS: u32 = 65_536;
 
 /// The CPU side of the engine: the content and the one job system (contract §4.2).
 pub struct Engine {
+    /// The pack that `assets` were loaded from.
+    pub pack: Pack,
     /// Content, textures, tables.
     pub assets: Assets,
     /// The engine's job system ([`JobSystem::standard`]).
@@ -45,12 +48,23 @@ impl std::fmt::Debug for Engine {
 }
 
 impl Engine {
-    /// Loads the base pack and starts the job system.
+    /// Loads the live base pack and starts the job system.
     ///
     /// # Errors
-    /// Those of [`Assets::load`].
+    /// Those of [`Self::load`].
     pub fn new() -> Result<Self, Failure> {
-        let assets = Assets::load(&[])?;
+        Self::load(Pack::Live)
+    }
+
+    /// Loads `pack` and starts the job system. A command takes the pack from
+    /// [`pack_for`](crate::content_check::pack_for).
+    ///
+    /// # Errors
+    /// A [`Failure`] when the pack cannot be found, and those of [`Assets::load`].
+    pub fn load(pack: Pack) -> Result<Self, Failure> {
+        let dir = require_pack_dir(pack)?;
+        log::info!("content pack: {} ({})", pack.id(), dir.display());
+        let assets = Assets::load(&[dir])?;
         let tables = Arc::new(assets.tables().clone());
         let jobs = JobSystem::standard("engine");
         log::info!(
@@ -59,6 +73,7 @@ impl Engine {
             jobs.bulk_limit()
         );
         Ok(Self {
+            pack,
             assets,
             jobs,
             tables,
@@ -92,7 +107,16 @@ pub fn make_renderer(
     assets: &Assets,
     config: &VoxelRendererConfig,
 ) -> Result<VoxelRenderer, Failure> {
-    make_renderer_for(gpu, assets, config, true)
+    make_renderer_for(gpu, assets, config, VoxelRenderer::new)
+}
+
+/// Sessions using E5 from the first lit frame can omit E4 surface shading.
+pub(crate) fn make_e5_renderer(
+    gpu: &GpuContext,
+    assets: &Assets,
+    config: &VoxelRendererConfig,
+) -> Result<VoxelRenderer, Failure> {
+    make_renderer_for(gpu, assets, config, VoxelRenderer::new_e5)
 }
 
 /// Renderer used by the fixed E2 and E3 scenes, which never activate the universe.
@@ -101,7 +125,7 @@ pub(crate) fn make_legacy_renderer(
     assets: &Assets,
     config: &VoxelRendererConfig,
 ) -> Result<VoxelRenderer, Failure> {
-    make_renderer_for(gpu, assets, config, false)
+    make_renderer_for(gpu, assets, config, VoxelRenderer::new_legacy)
 }
 
 /// Only the E2/E3 shot commands opt in to I14. The legacy benchmarks, the
@@ -124,15 +148,15 @@ fn make_renderer_for(
     gpu: &GpuContext,
     assets: &Assets,
     config: &VoxelRendererConfig,
-    universe: bool,
+    create: impl FnOnce(
+        &GpuContext,
+        &VoxelRendererConfig,
+        cp_render::material::MaterialTable,
+        cp_render::texture::TextureArray,
+    ) -> Result<VoxelRenderer, cp_render::error::RenderError>,
 ) -> Result<VoxelRenderer, Failure> {
     let materials = assets.material_table(gpu)?;
     let albedo = assets.albedo_array(gpu)?;
-    let create = if universe {
-        VoxelRenderer::new
-    } else {
-        VoxelRenderer::new_legacy
-    };
     let renderer = create(gpu, config, materials, albedo)
         .map_err(|error| Failure::new(format!("cannot create the voxel renderer: {error}")))?;
     log::info!(

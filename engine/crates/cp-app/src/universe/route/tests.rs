@@ -29,7 +29,8 @@ fn g2_forest_finds_the_first_high_sun_and_ends_under_real_leaves() {
     let (tick, path) = make();
     let (other, replay) = make();
     assert_eq!(tick, other);
-    assert_eq!(tick, Tick(18_030));
+    // The cube_land meadow moves the 60 degree crossing ten ticks earlier.
+    assert_eq!(tick, Tick(18_020));
     let up = sys.gravity(home).up(s);
     let sine = |tick| {
         sys.insolation(&sys.frames_at(SimTime::at(tick)), home, s)
@@ -68,22 +69,13 @@ fn g2_forest_finds_the_first_high_sun_and_ends_under_real_leaves() {
     assert!((angle - std::f64::consts::FRAC_PI_2).abs() < 1e-8);
     let p = cube.body_to_lattice(stand.position);
     assert!(snapshot.cell_state(p.floor().as_ivec3()).is_air());
-    let crown = snapshot
-        .raycast(p, up, 20.0)
-        .expect("a crown above the stand");
-    let crate::scene::generators::CubeSource::Hills(hills) = source else {
-        panic!("Heimat hills")
+    use crate::universe::plants::foliage::forest::sight::{Hit, Sight};
+    let sight = Sight::new(&source, face, &snapshot).unwrap();
+    let Some(Hit::Crown(distance)) = sight.cast(p, up, 20.) else {
+        panic!("a crown above the stand")
     };
-    let palette = hills.palettes().faces[face.index()];
-    assert!(
-        [
-            palette.leaves,
-            palette.leaves_birch,
-            palette.leaves_cherry,
-            palette.leaves_spruce
-        ]
-        .contains(&crown.state)
-    );
+    assert!(distance >= 2.55 - 1.7);
+    assert!(snapshot.raycast(p, up, distance).is_none());
 }
 
 #[test]

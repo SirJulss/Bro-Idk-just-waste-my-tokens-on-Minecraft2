@@ -3,9 +3,10 @@ use super::{
     super::{attempt_log, relative},
     Attempt, BACKEND, DIR, Json, Kind, Path, Presets, ROUTES, array,
 };
+use crate::content_check::Pack;
 use crate::settings::ScalePolicy;
 use crate::universe::options::{
-    E5Command, E5Route, E5Settings, ParsedUniverse, UniverseArgs, parse_with_settings,
+    E4Args, E5Command, E5Route, E5Settings, ParsedUniverse, UniverseArgs, parse_with_settings,
 };
 use std::ffi::OsString;
 
@@ -102,13 +103,19 @@ fn command(header: &Json, kind: Kind, route: &str) -> bool {
     // gpu-run.ps1 appends a random path after logging the driver's arguments.
     args.push("capture.part".into());
     match parse_with_settings(args.into_iter().skip(1)) {
-        Ok(ParsedUniverse::E4(UniverseArgs::Bench {
-            route: r,
-            check: false,
-            frames: None,
+        Ok(ParsedUniverse::E4(E4Args {
+            command:
+                UniverseArgs::Bench {
+                    route: r,
+                    check: false,
+                    frames: None,
+                    ..
+                },
             ..
         })) => kind == Kind::Control && E5Route::Existing(r).id() == route,
         Ok(ParsedUniverse::E5(args)) => {
+            // Only the game's own content counts as evidence for its speed.
+            let live = args.pack() == Pack::Live;
             let E5Command::Bench {
                 route: r,
                 check: false,
@@ -118,7 +125,7 @@ fn command(header: &Json, kind: Kind, route: &str) -> bool {
             else {
                 return false;
             };
-            kind != Kind::Control
+            live && kind != Kind::Control
                 && args.scale == ScalePolicy::Native
                 && r.id() == route
                 && match args.settings {

@@ -475,8 +475,9 @@ fn measure_motion(
         .ok_or_else(|| failure("incomplete motion or no repeated ground cell outside the penumbra"))
 }
 
-pub(super) fn probe(settings: Settings) -> Result<Json, Failure> {
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, Some(settings))?;
+pub(super) fn probe(settings: Settings, pack: super::Pack) -> Result<Json, Failure> {
+    let setup = super::Setup::e5(settings, pack);
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, setup)?;
     let near = showcase::resolve_e5(&mut session.scene, &session.engine, E5Shot::ShadowNear)?.first;
     let over = showcase::resolve_e5(&mut session.scene, &session.engine, E5Shot::ShadowOver)?.first;
     let night = showcase::resolve_e5(&mut session.scene, &session.engine, E5Shot::Night)?.first;

@@ -1,7 +1,9 @@
 //! Headless tools for the loaded universe (UNIVERSUM §8.4).
 pub mod acceptance;
 pub mod bench;
+mod ciede2000;
 mod coast;
+mod colours;
 mod encode;
 mod float_target;
 mod generation;
@@ -10,7 +12,9 @@ mod hdr;
 mod holes;
 mod instruments;
 #[cfg(test)]
-mod light_cost;
+pub(super) mod light_cost;
+#[cfg(test)]
+pub(super) use light_cost::meadow_eye;
 mod lighting;
 mod map_checks;
 pub mod metrics;
@@ -24,14 +28,18 @@ mod shadows;
 pub mod shot;
 mod silhouette;
 mod star_detection;
+#[cfg(test)]
+mod sun_drift;
 mod tracking;
+mod trees;
 mod zenith;
 use super::{
     FrameControls, RouteSample, UniverseFrameReport, UniverseOptions, UniverseScene, failure,
-    options::UniverseArgs,
+    options::UniverseArgs, worlds::HomeTerrain,
 };
 use crate::{
     Failure,
+    content_check::Pack,
     shot::SHOT_FORMAT,
     stage::{self, Engine},
 };
@@ -54,9 +62,11 @@ fn e5_reports_include_effective_settings_and_full_width_fingerprint() {
     let report = e5_report(
         crate::json::Json::object().with("schema", REPORT_SCHEMA),
         settings,
+        Pack::Frozen,
     );
     let read = crate::json::Json::parse(&encode::report(&report)).unwrap();
     assert_eq!(read.at("renderer").unwrap().as_str(), Some("universe-e5"));
+    assert_eq!(read.at("pack").unwrap().as_str(), Some("frozen"));
     assert_eq!(read.at("settings.tier").unwrap().as_str(), Some("high"));
     assert_eq!(read.at("settings.render_scale").unwrap().as_f64(), Some(1.));
     assert_eq!(
@@ -72,6 +82,28 @@ fn e5_reports_include_effective_settings_and_full_width_fingerprint() {
         Some(i64::from(REPORT_SCHEMA))
     );
 }
+/// What a measurement opens: the renderer (`None` is E4's) and the content pack.
+#[derive(Clone, Copy)]
+struct Setup {
+    settings: Option<Settings>,
+    pack: Pack,
+}
+impl Setup {
+    /// E4's renderer with the pack its commands read.
+    #[cfg(test)]
+    fn e4() -> Self {
+        Self {
+            settings: None,
+            pack: crate::content_check::pack_for(crate::content_check::Reader::UniverseE4, None),
+        }
+    }
+    fn e5(settings: Settings, pack: Pack) -> Self {
+        Self {
+            settings: Some(settings),
+            pack,
+        }
+    }
+}
 struct Session {
     scene: UniverseScene,
     renderer: VoxelRenderer,
@@ -79,6 +111,7 @@ struct Session {
     float_target: Option<float_target::FloatTarget>,
     gpu: GpuContext,
     engine: Engine,
+    pack: Pack,
     settles: u32,
 }
 impl Session {
@@ -115,23 +148,26 @@ impl Session {
                 disk: None,
                 ..super::frame::stream_config(StreamMode::DETERMINISTIC)
             },
+            HomeTerrain::Authored,
         )
-    }
-    fn open(mode: StreamMode) -> Result<Self, Failure> {
-        Self::configured(mode, None)
-    }
-    fn configured(mode: StreamMode, taa: Option<bool>) -> Result<Self, Failure> {
-        Self::with_target(mode, taa, false)
-    }
-    fn with_target(mode: StreamMode, taa: Option<bool>, floating: bool) -> Result<Self, Failure> {
-        Self::open_render(mode, taa, floating, None)
     }
     fn open_render(
         mode: StreamMode,
         taa: Option<bool>,
         floating: bool,
-        settings: Option<Settings>,
+        setup: Setup,
     ) -> Result<Self, Failure> {
+        Self::open_on(mode, taa, floating, setup, HomeTerrain::Authored)
+    }
+
+    fn open_on(
+        mode: StreamMode,
+        taa: Option<bool>,
+        floating: bool,
+        setup: Setup,
+        terrain: HomeTerrain,
+    ) -> Result<Self, Failure> {
+        let settings = setup.settings;
         let gpu = if settings.is_some_and(|s| s.ray_tracing.enabled) {
             let options = cp_render::gpu::GpuOptions {
                 ray_query: true,
@@ -141,7 +177,7 @@ impl Session {
         } else {
             stage::open_headless()?
         };
-        let engine = Engine::new()?;
+        let engine = Engine::load(setup.pack)?;
         let mut config = stage::renderer_config(
             &gpu,
             if floating {
@@ -153,7 +189,16 @@ impl Session {
         if let Some(on) = taa {
             config.temporal_aa = on;
         }
-        let mut renderer = stage::make_renderer(&gpu, &engine.assets, &config)?;
+        let create = if settings.is_some() {
+            stage::make_e5_renderer
+        } else {
+            stage::make_renderer
+        };
+        let mut renderer = create(&gpu, &engine.assets, &config)?;
+        #[cfg(test)]
+        if let Some(probe) = light_cost::probe() {
+            renderer.set_wall_probe(probe);
+        }
         let target = HeadlessTarget::new(
             &gpu,
             SIZE.0,
@@ -168,7 +213,7 @@ impl Session {
         let float_target = floating
             .then(|| float_target::FloatTarget::new(&gpu, &target))
             .transpose()?;
-        let mut scene = UniverseScene::load(
+        let mut scene = UniverseScene::load_on(
             &mut renderer,
             &gpu,
             &engine,
@@ -176,6 +221,7 @@ impl Session {
                 mode,
                 ..Default::default()
             },
+            terrain,
         )?;
         if let Some(settings) = settings {
             use super::governor::Mode;
@@ -195,6 +241,7 @@ impl Session {
             float_target,
             gpu,
             engine,
+            pack: setup.pack,
             settles: 0,
         })
     }
@@ -271,8 +318,10 @@ fn e5_memory_records_the_live_sky_once_and_pads_the_headless_rows() {
         active.total + 17 + 23 + 29 + 65 * 2 * 4 + 512 * 2
     );
 }
-pub(crate) fn e5_report(report: Json, settings: Settings) -> Json {
+/// The common end of every E5 report: renderer, content pack and effective settings.
+pub(crate) fn e5_report(report: Json, settings: Settings, pack: Pack) -> Json {
     report
+        .with("pack", pack.id())
         .with("renderer", "universe-e5")
         .with("settings_hash", format!("{:016x}", settings.fingerprint()))
         .with("settings", settings.report())
@@ -280,7 +329,11 @@ pub(crate) fn e5_report(report: Json, settings: Settings) -> Json {
 
 #[test]
 fn e5_executable_and_tests_find_the_matching_home_system_and_presets() {
-    let active = crate::content_check::default_pack_dir().unwrap();
+    let active = crate::content_check::pack_dir(crate::content_check::pack_for(
+        crate::content_check::Reader::UniverseE5,
+        None,
+    ))
+    .unwrap();
     let compiled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base");
     for file in [
         "systems/home.toml",
@@ -300,6 +353,7 @@ fn e5_executable_and_tests_find_the_matching_home_system_and_presets() {
 pub(super) fn run_e5(
     command: &super::options::E5Command,
     settings: Settings,
+    pack: Pack,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     use super::options::{E5Command, E5ShotSource};
@@ -307,15 +361,15 @@ pub(super) fn run_e5(
         return acceptance::e5_guarded(out);
     }
     if let E5Command::Probe(super::options::E5Probe::Inspection(name)) = command {
-        let data = instruments::inspect(*name, settings)?;
+        let data = instruments::inspect(*name, settings, pack)?;
         return out
-            .write_all(encode::report(&e5_report(data, settings)).as_bytes())
+            .write_all(encode::report(&e5_report(data, settings, pack)).as_bytes())
             .map_err(failure);
     }
     if matches!(command, E5Command::Probe(super::options::E5Probe::Shadows)) {
-        let data = shadows::probe(settings)?;
+        let data = shadows::probe(settings, pack)?;
         return out
-            .write_all(encode::report(&e5_report(data, settings)).as_bytes())
+            .write_all(encode::report(&e5_report(data, settings, pack)).as_bytes())
             .map_err(failure);
     }
     if let E5Command::Shot {
@@ -323,31 +377,46 @@ pub(super) fn run_e5(
         out: path,
     } = command
     {
-        return shot::interface(*screen, path, settings, out);
+        return shot::interface(*screen, path, settings, pack, out);
     }
     if let E5Command::Shot {
         source: E5ShotSource::NightAir(metres),
         out: path,
     } = command
     {
-        return shot::night_air(*metres, path, settings, out);
+        return shot::night_air(*metres, path, settings, pack, out);
+    }
+    if let E5Command::Shot {
+        source: E5ShotSource::Colours,
+        out: path,
+    } = command
+    {
+        return colours::shot(path, settings, pack, out);
+    }
+    if let E5Command::Shot {
+        source: source @ (E5ShotSource::Trees { .. } | E5ShotSource::TreeSolo(_)),
+        out: path,
+    } = command
+    {
+        return trees::shot(*source, path, settings, pack, out);
     }
     if let E5Command::Shot {
         source: E5ShotSource::Named(name),
         out: path,
     } = command
     {
-        return shot::named(*name, path, settings, out);
+        return shot::named(*name, path, settings, pack, out);
     }
     // Reuse a numbered pose or route, preserving the E5 configuration across every control session.
     let args = command
         .clone()
         .into_runtime()
         .map_err(|_| failure("this E5 fixture is not installed"))?;
-    let report = |item| encode::report(&e5_report(item, settings));
+    let setup = Setup::e5(settings, pack);
+    let report = |item| encode::report(&e5_report(item, settings, pack));
     match args {
         UniverseArgs::Probe(name) => {
-            let data = probe::with_settings(name, Some(settings))?;
+            let data = probe::with_setup(name, setup)?;
             let data = acceptance::with_conditions(data);
             out.write_all(report(data).as_bytes()).map_err(failure)
         }
@@ -357,13 +426,13 @@ pub(super) fn run_e5(
             frames,
             out: path,
         } => {
-            let data = bench::with_settings(route, check, frames, Some(settings))?;
+            let data = bench::with_setup(route, check, frames, setup)?;
             let data = acceptance::with_conditions(data);
             crate::write_file(&path, report(data).as_bytes())?;
             writeln!(out, "{}", path.display()).map_err(failure)
         }
         UniverseArgs::Shot { source, out: path } => {
-            shot::with_settings(&source, &path, Some(settings))?;
+            shot::with_setup(&source, &path, setup)?;
             let mut receipt = path.as_os_str().to_os_string();
             receipt.push(".json");
             let data = Json::object()
@@ -377,11 +446,20 @@ pub(super) fn run_e5(
     }
 }
 
-pub(super) fn run_command(args: &UniverseArgs, out: &mut dyn Write) -> Result<(), Failure> {
+pub(super) fn run_command(
+    args: &UniverseArgs,
+    pack: Pack,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let setup = Setup {
+        settings: None,
+        pack,
+    };
     match args {
-        UniverseArgs::Acceptance => acceptance::run(out),
+        UniverseArgs::Acceptance => acceptance::run(pack, out),
         UniverseArgs::Probe(name) => {
-            write!(out, "{}", encode::report(&probe::measure(*name)?)).map_err(failure)
+            let report = probe::with_setup(*name, setup)?.with("pack", pack.id());
+            write!(out, "{}", encode::report(&report)).map_err(failure)
         }
         UniverseArgs::Bench {
             route,
@@ -389,12 +467,12 @@ pub(super) fn run_command(args: &UniverseArgs, out: &mut dyn Write) -> Result<()
             frames,
             out: path,
         } => {
-            let report = bench::measure(*route, *check, *frames)?;
+            let report = bench::with_setup(*route, *check, *frames, setup)?.with("pack", pack.id());
             crate::write_file(path, encode::report(&report).as_bytes())?;
             writeln!(out, "{}", path.display()).map_err(failure)
         }
         UniverseArgs::Shot { source, out: path } => {
-            shot::run(source, path)?;
+            shot::with_setup(source, path, setup)?;
             writeln!(out, "{}", path.display()).map_err(failure)
         }
         _ => Err(Failure::new("expected a measurement command")),

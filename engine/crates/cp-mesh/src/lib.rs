@@ -43,7 +43,7 @@
 //!   never read, so their contents do not matter.
 //! - `authored`: optional mask of the chunk's cells that carry a player edit (bit `i` of word
 //!   `i / 64` for the cell index `i = x + 32·z + 1024·y`).
-//! - `level`: the chunk's LOD level; it only decides the layer of cutout states.
+//! - `level` decides the layer of cutout states and eligibility for local refinement.
 //! - [`MeshTables`]: per-state flags, render descriptions and cull groups.
 //!
 //! A `cp_voxel::PaddedChunk` maps onto [`MeshInput`] field by field: `cells: padded.cells()`,
@@ -77,6 +77,14 @@
 //! `v` while the next row holds the whole run. The class payload of every quad is 0. This
 //! rule is part of the output (the tests compare every mesh quad for quad with a slow
 //! implementation of it), so changing it means bumping [`MESHER_VERSION`].
+//!
+//! # Local refinement
+//! [`Mesher::mesh_refined_into`] can replace individual L4 cells with eight L3 children.
+//! Each [`Refinement`] describes one such cell in the chunk or its halo. The ordinary pass
+//! produces every unaffected plane. For affected planes the same face and merge rules
+//! apply to a 64 × 64 grid, including the side of any unsplit neighbour. The result is
+//! still one mesh. Cell bounds enclose the geometry in whole cells. Sorting and boundary
+//! coverage use exact half cells. An empty list leaves the ordinary bytes unchanged.
 //!
 //! # Output
 //! [`ChunkMesh::quads`] holds the layers in the order opaque, cutout, fluid. Inside a layer
@@ -123,7 +131,7 @@ pub use mesh::{
     CUTOUT_MAX_LEVEL, CellBounds, ChunkMesh, FACE_STORAGE_ORDER, Layer, LayerRanges,
     RANGES_PER_LAYER, WALL_RANGE_OFFSET, storage_slot,
 };
-pub use mesher::{MeshError, MeshInput, MeshTables, Mesher};
+pub use mesher::{MeshError, MeshInput, MeshTables, Mesher, Refinement};
 
 /// Version of the mesh format: the [`PackedQuad`](cp_core::quad::PackedQuad) words and the
 /// layer and range layout of [`ChunkMesh`], bounds included. Part of the mesh-cache key
@@ -133,13 +141,15 @@ pub use mesher::{MeshError, MeshInput, MeshTables, Mesher};
 /// - 2: packed quads v2 (contract §4.1), three layers of six regular and six wall ranges.
 /// - 3: [`LayerRanges::bounds`] covers all quads of a layer, walls included (contract §5.2);
 ///   [`LayerRanges::regular_bounds`] holds the box of the regular ranges. Quads unchanged.
-pub const MESH_FORMAT_VERSION: u32 = 3;
+/// - 4: local half-cell geometry. Records without it retain their v3 encoding.
+pub const MESH_FORMAT_VERSION: u32 = 4;
 
 /// Version of the meshing algorithm. Part of the mesh-cache key (contract §6); bump it on every
 /// change that alters the output for some input (another merge order, another face rule). A
 /// golden test pins it together with hashes of the output, so such a change fails until the
 /// version is bumped and the hashes are re-pinned.
-pub const MESHER_VERSION: u32 = 1;
+/// Version 2 adds local refinement above the ordinary greedy pass.
+pub const MESHER_VERSION: u32 = 2;
 
 /// Edge of a padded chunk in cells: 32 cells and a one-cell halo on each side.
 pub const PADDED_SIZE: usize = 34;

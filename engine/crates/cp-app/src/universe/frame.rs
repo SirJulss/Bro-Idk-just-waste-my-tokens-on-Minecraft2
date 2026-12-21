@@ -36,6 +36,7 @@ struct GridCut {
     pending: bool,
     by_level: [u32; 21],
     visible: Vec<(DVec3, f64, u8)>,
+    metre_ramps: Vec<([i32; 3], cp_stream::FadeCmd)>,
 }
 
 impl GridCut {
@@ -45,6 +46,7 @@ impl GridCut {
         self.pending = false;
         self.by_level.fill(0);
         self.visible.clear();
+        self.metre_ramps.clear();
         for chunk in chunks {
             self.pending |= !chunk.resident;
             if chunk.resident && !matches!(chunk.display.fade, cp_stream::FadeCmd::Hidden) {
@@ -52,6 +54,12 @@ impl GridCut {
                 let centre = chunk.key.origin_voxel().as_dvec3() + DVec3::splat(half);
                 self.by_level[usize::from(chunk.key.level)] += 1;
                 self.visible.push((centre, half, chunk.key.level));
+                if chunk.key.level == 0
+                    && matches!(chunk.display.fade, cp_stream::FadeCmd::Ramp { .. })
+                {
+                    self.metre_ramps
+                        .push((chunk.key.pos.to_array(), chunk.display.fade));
+                }
             }
         }
     }
@@ -75,6 +83,11 @@ pub struct UniverseScene {
     extras: Extras,
     eyes: Eyes,
     cuts: Vec<GridCut>,
+    meadow: Option<plants::Meadow>,
+    pub(super) forest: Option<plants::foliage::forest::Forest>,
+    /// Cover at the static tree-solo eye, which has no streaming forest.
+    pub(super) solo_cover: f32,
+    pack: crate::content_check::Pack,
     stats: UniverseStats,
     governor: BiasGovernor,
     lighting_governor: Option<super::governor::Governor>,
@@ -140,6 +153,19 @@ pub(super) fn stream_config(mode: StreamMode) -> StreamConfig {
 
 pub(super) fn allows_haze(mode: &ViewMode) -> bool {
     matches!(mode, ViewMode::Eye)
+}
+
+fn painted_ground(pack: crate::content_check::Pack, e5: bool, fixed: Option<f64>) -> bool {
+    pack == crate::content_check::Pack::Live && e5 && fixed.is_none()
+}
+
+#[test]
+fn only_automatic_live_e5_uses_the_painted_volume() {
+    use crate::content_check::Pack::{Frozen, Live};
+    assert!(painted_ground(Live, true, None));
+    assert!(!painted_ground(Live, true, Some(1.0)));
+    assert!(!painted_ground(Live, false, None));
+    assert!(!painted_ground(Frozen, true, None));
 }
 
 fn meter_policy(mode: super::governor::Mode) -> bool {
@@ -324,6 +350,38 @@ impl UniverseScene {
         self.extras.resident_bytes()
     }
 
+    /// Opt in before configuring the live graph. A meter alone never creates plants.
+    pub(super) fn enable_plants(
+        &mut self,
+        r: &mut VoxelRenderer,
+        g: &GpuContext,
+        engine: &Engine,
+        settings: crate::settings::Settings,
+    ) -> Result<(), Failure> {
+        let home = self.world.world(self.world.home).expect("home terrain");
+        let mut meadow = plants::Meadow::load(engine, home, r, g)?;
+        meadow.configure(settings.plants);
+        self.meadow = Some(meadow);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn plant_stats(&self) -> (usize, u64, u64, u64, usize) {
+        let Some(ring) = self.meadow.as_ref().and_then(|m| m.ring.as_ref()) else {
+            return (0, 0, 0, 0, 0);
+        };
+        let (bytes, us, jobs, peak) = ring.stats();
+        (bytes, us, jobs, peak, ring.instances().len())
+    }
+
+    /// Count submitted meadow instances after a fixed pose has settled.
+    pub(super) fn meadow_count(&self) -> usize {
+        self.meadow
+            .as_ref()
+            .and_then(|m| m.ring.as_ref())
+            .map_or(0, |ring| ring.instances().len())
+    }
+
     /// Sky bindings of the last submitted frame, until the next render.
     pub(super) fn displayed_sky(&self) -> &cp_render::sky::SkyRenderer {
         &self.extras.sky
@@ -336,6 +394,9 @@ impl UniverseScene {
     ) -> Result<(), Failure> {
         r.configure_e5(g, r.render_settings(), true)
             .map_err(failure)?;
+        if let Some(forest) = &mut self.forest {
+            forest.prepare(r, g)?;
+        }
         self.live_light = true;
         Ok(())
     }
@@ -377,6 +438,12 @@ impl UniverseScene {
         }
         r.configure_e5(g, governor.current().settings, live)
             .map_err(failure)?;
+        if live && let Some(forest) = &mut self.forest {
+            forest.prepare(r, g)?;
+        }
+        if let Some(meadow) = &mut self.meadow {
+            meadow.configure(settings.plants);
+        }
         r.set_emission(settings.exposure.emission)
             .map_err(failure)?;
         self.lighting_governor = Some(governor);
@@ -396,8 +463,18 @@ impl UniverseScene {
         e: &Engine,
         options: &UniverseOptions,
     ) -> Result<Self, Failure> {
+        Self::load_on(r, g, e, options, worlds::HomeTerrain::Authored)
+    }
+
+    pub(super) fn load_on(
+        r: &mut VoxelRenderer,
+        g: &GpuContext,
+        e: &Engine,
+        options: &UniverseOptions,
+        terrain: worlds::HomeTerrain,
+    ) -> Result<Self, Failure> {
         let started = Instant::now();
-        let world = Worlds::load(r, g, e, stream_config(options.mode))?;
+        let world = Worlds::load(r, g, e, stream_config(options.mode), terrain)?;
         let time = SimTime::at(options.start_tick);
         let last = world.sys.frames_at(time);
         let h = world.home;
@@ -412,7 +489,10 @@ impl UniverseScene {
         let mut clock = Clock::default();
         clock.set(time);
         let extras = Extras::load(g, e, r.config().target_format)?;
+        let forest = plants::foliage::forest::Forest::load(e, home)?;
         Ok(Self {
+            forest,
+            solo_cover: 0.,
             world,
             fixture_edits: Vec::new(),
             soi,
@@ -429,6 +509,8 @@ impl UniverseScene {
             extras,
             eyes: Default::default(),
             cuts: Vec::new(),
+            meadow: None,
+            pack: e.pack,
             stats: UniverseStats {
                 startup_ms: started.elapsed().as_secs_f64() * 1000.0,
                 ..Default::default()
@@ -840,16 +922,41 @@ impl UniverseScene {
             self.started.elapsed().as_millis() as u32
         };
         let views_us = start.elapsed().as_secs_f64() * 1e6;
-        let report = self.world.stream.update(
-            &StreamFrame {
-                frame: self.number,
-                clock_ms: self.clock_ms,
-                taa_cut: cut,
-                views: &desc,
-                grids: &grids,
-            },
-            &mut SceneSink::new(r.scene_mut(), &mut self.world.sink),
-        );
+        let stream_frame = StreamFrame {
+            frame: self.number,
+            clock_ms: self.clock_ms,
+            taa_cut: cut,
+            views: &desc,
+            grids: &grids,
+        };
+        let mut sink = SceneSink::new(r.scene_mut(), &mut self.world.sink);
+        let report = if let Some(ring) = self.meadow.as_mut().and_then(|m| m.ring.as_mut()) {
+            let i = self
+                .world
+                .worlds
+                .iter()
+                .position(|w| w.id == self.world.home)
+                .expect("home terrain");
+            let visible = self
+                .cuts
+                .get(i)
+                .map_or(&[][..], |cut| cut.visible.as_slice());
+            let eye = rows[i]
+                .first()
+                .filter(|v| {
+                    v.draw
+                        && self.env == Some(self.world.home)
+                        && matches!(self.mode, ViewMode::Eye)
+                        && self.fixed_exposure.is_none()
+                })
+                .map(|v| v.eye);
+            ring.begin(&self.world.worlds[i], eye, visible, &self.fixture_edits);
+            self.world
+                .stream
+                .update(&stream_frame, &mut ring.wrap(sink))
+        } else {
+            self.world.stream.update(&stream_frame, &mut sink)
+        };
         self.fixture_edits.clear();
         let reporting = Instant::now();
         let mut cost = ReportCost::default();
@@ -877,6 +984,18 @@ impl UniverseScene {
                 cost.cut_rebuild_us += rebuild.elapsed().as_secs_f64() * 1e6;
                 cost.cut_rebuilds += 1;
                 cost.cut_chunks += cut.held;
+            }
+            if w.id == self.world.home
+                && let Some(ring) = self.meadow.as_mut().and_then(|m| m.ring.as_mut())
+            {
+                ring.finish(&cut.visible);
+            }
+            if w.id == self.world.home
+                && self.live_light
+                && let Some(forest) = &mut self.forest
+            {
+                let i = usize::from(!matches!(self.mode, ViewMode::Eye));
+                forest.advance(w, &cut.visible, &cut.metre_ramps, &row[i], &desc[i]);
             }
             let drawing = row.iter().filter(|g| g.draw).count();
             cost.frustum_tests += (cut.visible.len() * drawing) as u32;
@@ -1016,7 +1135,14 @@ impl UniverseScene {
                     self.world.stream.settle_blockers()
                 )));
             }
-            if self.world.stream.is_settled() {
+            if self.world.stream.is_settled()
+                && (!self.live_light || self.forest.as_ref().is_none_or(|f| f.settled()))
+                && self
+                    .meadow
+                    .as_ref()
+                    .and_then(|m| m.ring.as_ref())
+                    .is_none_or(|ring| ring.settled())
+            {
                 break Ok(report);
             }
             if mode == StreamMode::Settle && report.sink_ops == 0 && report.results == 0 {
@@ -1289,7 +1415,12 @@ impl UniverseScene {
             let live = self.live_light
                 && self.fixed_exposure.is_none()
                 && matches!(self.mode, ViewMode::Eye);
-            let input = meter.apply(&mut light, None, r.exposure_reading(), live, cut);
+            let input = meter.apply(&mut light, None, r.exposure_reading(), live, cut, || {
+                self.forest
+                    .as_mut()
+                    .filter(|_| frame == RefFrame::Body(self.world.home))
+                    .map_or(self.solo_cover, |forest| forest.canopy(c.position))
+            });
             self.enclosure_gain = input.as_ref().map_or(1., |v| 1. / v.base_to_live);
             r.set_local_rod_weight(if live { light.local_rod_weight } else { 0. });
             r.set_exposure_input(input);
@@ -1306,10 +1437,31 @@ impl UniverseScene {
             light.clouds
         };
         r.set_space(light.space, clouds);
+        r.set_painted_ground(painted_ground(
+            self.pack,
+            self.lighting_governor.is_some(),
+            self.fixed_exposure,
+        ));
         r.set_pre_exposure(light.sky.exposure);
         r.set_universe(g, Some(light.data.bytes()))
             .map_err(failure)?;
         r.set_clock_ms(self.clock_ms);
+        if self.meadow.is_some() || self.forest.is_some() {
+            let home = self.world.world(self.world.home).expect("home terrain");
+            let wind = if self.stream_mode.is_reproducible() {
+                0.
+            } else {
+                self.clock_ms as f32 * 0.001
+            };
+            if let Some(meadow) = &mut self.meadow {
+                meadow.upload(r, g, home, wind)?;
+            }
+            if self.live_light
+                && let Some(forest) = &mut self.forest
+            {
+                forest.upload(r, g, home, wind)?;
+            }
+        }
         r.set_cube_body(if let RefFrame::Body(id) = frame {
             Some(self.system().body(id).reference_radius() as f32)
         } else {

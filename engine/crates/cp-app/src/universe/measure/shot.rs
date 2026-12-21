@@ -84,11 +84,15 @@ fn e5_ui_adapter_status_never_assumes_queries_from_the_graphics_tier() {
 }
 
 fn second_path(path: &Path) -> Result<std::path::PathBuf, Failure> {
+    suffixed_path(path, "-2")
+}
+
+fn suffixed_path(path: &Path, suffix: &str) -> Result<std::path::PathBuf, Failure> {
     let mut name = path
         .file_stem()
         .ok_or_else(|| failure("missing capture file name"))?
         .to_owned();
-    name.push("-2");
+    name.push(suffix);
     if let Some(ext) = path.extension() {
         name.push(".");
         name.push(ext);
@@ -208,10 +212,12 @@ pub(super) fn interface(
     screen: crate::universe::options::E5Interface,
     path: &Path,
     settings: super::Settings,
+    pack: super::Pack,
     out: &mut dyn std::io::Write,
 ) -> Result<(), Failure> {
     use crate::{json::Json, universe::menu::Menu};
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, Some(settings))?;
+    let setup = super::Setup::e5(settings, pack);
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, setup)?;
     let sample = session
         .scene
         .showcase(0)
@@ -263,7 +269,7 @@ pub(super) fn interface(
     write_file(path, &png)?;
     write_file(
         Path::new(&receipt),
-        super::encode::report(&super::e5_report(data, settings)).as_bytes(),
+        super::encode::report(&super::e5_report(data, settings, pack)).as_bytes(),
     )?;
     writeln!(out, "{}", path.display()).map_err(failure)
 }
@@ -275,11 +281,13 @@ pub(super) fn night_air(
     metres: u32,
     path: &Path,
     settings: super::Settings,
+    pack: super::Pack,
     out: &mut dyn std::io::Write,
 ) -> Result<(), Failure> {
     use crate::json::Json;
     use cp_core::{math::DVec3, time::Tick};
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, Some(settings))?;
+    let setup = super::Setup::e5(settings, pack);
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, setup)?;
     let mut sample = session.scene.route(RouteName::Night)?.sample(0.);
     sample.time = cp_universe::SimTime::at(Tick(352_883));
     let home = session.scene.world.home;
@@ -312,7 +320,7 @@ pub(super) fn night_air(
     write_file(path, &png)?;
     write_file(
         Path::new(&receipt),
-        super::encode::report(&super::e5_report(data, settings)).as_bytes(),
+        super::encode::report(&super::e5_report(data, settings, pack)).as_bytes(),
     )?;
     writeln!(out, "{}", path.display()).map_err(failure)
 }
@@ -321,13 +329,13 @@ pub(super) fn named(
     name: crate::universe::options::E5Shot,
     path: &Path,
     settings: super::Settings,
+    pack: super::Pack,
     out: &mut dyn std::io::Write,
 ) -> Result<(), Failure> {
     use crate::{json::Json, universe::showcase};
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, Some(settings))?;
-    session
-        .scene
-        .enable_capture_meter(&mut session.renderer, &session.gpu)?;
+    let setup = super::Setup::e5(settings, pack);
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, setup)?;
+    prepare_still(&mut session, settings)?;
     let fixture = showcase::resolve_e5(&mut session.scene, &session.engine, name)?;
     let mut zenith = None;
     if name == crate::universe::options::E5Shot::Noon {
@@ -376,7 +384,9 @@ pub(super) fn named(
     }
     use crate::universe::options::E5Shot;
     let moon_ground = matches!(name, E5Shot::KieselGround | E5Shot::KieselHigh);
-    let inspect = super::golden::needed(name) || moon_ground || name == E5Shot::TeleTrack;
+    let approach = name == E5Shot::NightApproach;
+    let inspect =
+        super::golden::needed(name) || moon_ground || name == E5Shot::TeleTrack || approach;
     let mut eyepiece = crate::universe::sky::Eyepiece::default();
     let startup_pipelines = session.live_pipelines()?;
     if inspect {
@@ -398,7 +408,23 @@ pub(super) fn named(
                 .take_light_readback(&session.gpu)
                 .map_err(failure)?
                 .ok_or_else(|| failure("missing synchronized lighting capture"))?;
-            if moon_ground {
+            if approach {
+                let km = showcase::NIGHT_ALTITUDES_KM[index as usize - 1];
+                let radius = session
+                    .scene
+                    .system()
+                    .body(session.scene.world.home)
+                    .reference_radius();
+                let means = super::golden::night_approach(
+                    &pixels,
+                    super::golden::Frame::inspection(&raw, None),
+                    km,
+                    pose.camera.fov_y,
+                    radius,
+                )?;
+                writeln!(out, "{km} km {}", super::encode::report(&means)).map_err(failure)?;
+                means
+            } else if moon_ground {
                 crate::universe::sky::moon_ground(&session.scene, pose, &pixels, &raw)
             } else if name == E5Shot::TeleTrack {
                 eyepiece.track(&session.scene, pose, &pixels, &raw)
@@ -475,16 +501,41 @@ pub(super) fn named(
             .with("position", vector(&pose.camera.position.to_array()))
             .with("orientation", vector(&pose.camera.orientation.to_array()))
             .with("fov_y", pose.camera.fov_y);
+        let info = if session.scene.forest.is_some() {
+            let [broadleaf, tiers, leaves] = session.renderer.tree_instances();
+            info.with("tree_bytes", session.renderer.tree_bytes())
+                .with("broadleaf_cores", broadleaf)
+                .with("spruce_tiers", tiers)
+                .with("leaf_instances", leaves)
+        } else {
+            info
+        };
         let mut receipt = dest.as_os_str().to_owned();
         receipt.push(".json");
         write_file(dest, &png)?;
         write_file(
             Path::new(&receipt),
-            super::encode::report(&super::e5_report(info, settings)).as_bytes(),
+            super::encode::report(&super::e5_report(info, settings, pack)).as_bytes(),
         )?;
         writeln!(out, "{}", dest.display()).map_err(failure)
     };
     capture(&mut session, &fixture.first, path, 1)?;
+    if approach {
+        for (index, km) in showcase::NIGHT_ALTITUDES_KM.into_iter().enumerate().skip(1) {
+            let pose =
+                showcase::night_approach(session.scene.system(), session.scene.world.home, km);
+            session.renderer.reset_temporal_history();
+            session.settle(&pose)?;
+            session.warm(&pose, frames)?;
+            session
+                .renderer
+                .request_light_readback(&session.gpu)
+                .map_err(failure)?;
+            session.warm(&pose, 1)?;
+            let dest = suffixed_path(path, &format!("-{km}km"))?;
+            capture(&mut session, &pose, &dest, index as u32 + 1)?;
+        }
+    }
     if let (Some(between), Some(second)) = (fixture.between, fixture.second) {
         session.frame(between)?;
         session.wait()?;
@@ -540,16 +591,46 @@ fn e5_pair_destinations_keep_directory_stem_and_extension() {
     assert!(second_path(Path::new("")).is_err());
 }
 
-/// Renders a 1080p sRGB PNG, including 32 settled TAA frames for a fixed pose.
-pub fn run(source: &ShotSource, path: &Path) -> Result<(), Failure> {
-    with_settings(source, path, None)
+fn show_meadow(settings: super::Settings, pack: super::Pack) -> bool {
+    pack == super::Pack::Live
+        && settings.plants.is_some()
+        && settings.render.tier >= Some(cp_render::settings::Tier::High)
 }
-pub(super) fn with_settings(
+
+#[test]
+fn live_high_stills_prepare_a_meadow_before_settling() {
+    use cp_render::settings::Tier;
+    let high = super::Settings::measurement(Some(Tier::High), None).unwrap();
+    let low = super::Settings::measurement(Some(Tier::Low), None).unwrap();
+    assert!(show_meadow(high, super::Pack::Live));
+    assert!(!show_meadow(high, super::Pack::Frozen));
+    assert!(!show_meadow(low, super::Pack::Live));
+}
+
+fn prepare_still(session: &mut Session, settings: super::Settings) -> Result<(), Failure> {
+    // The live graph sees the plant pass only if its buffers already exist.
+    // Settle then waits for both the streaming cut and the planting ring.
+    if show_meadow(settings, session.pack) {
+        session.scene.enable_plants(
+            &mut session.renderer,
+            &session.gpu,
+            &session.engine,
+            settings,
+        )?;
+    }
+    session
+        .scene
+        .enable_capture_meter(&mut session.renderer, &session.gpu)
+}
+
+/// Renders a 1080p sRGB PNG, including 32 settled TAA frames for a fixed pose.
+pub(super) fn with_setup(
     source: &ShotSource,
     path: &Path,
-    settings: Option<super::Settings>,
+    setup: super::Setup,
 ) -> Result<(), Failure> {
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, settings)?;
+    let settings = setup.settings;
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, false, setup)?;
     let mut follow_up = None;
     match *source {
         ShotSource::Camera(index) => {
@@ -594,6 +675,10 @@ pub(super) fn with_settings(
                         Some(tint) => session.scene.set_solar_filter(exposure, tint),
                         None => session.scene.set_fixed_exposure(exposure),
                     }
+                } else if let Some(settings) = settings
+                    && (show_meadow(settings, setup.pack) || session.scene.forest.is_some())
+                {
+                    prepare_still(&mut session, settings)?;
                 }
                 session.settle(&sample)?;
                 if matches!(index, 4 | 5 | 11)
@@ -642,12 +727,12 @@ pub(super) fn with_settings(
     if let Some(settings) = settings
         && matches!(source, ShotSource::Camera(5))
     {
-        crate::universe::sky::corona(&session.scene, &im, path, settings)?;
+        crate::universe::sky::corona(&session.scene, &im, path, (settings, setup.pack))?;
     }
     if let Some(settings) = settings
         && matches!(source, ShotSource::Camera(16))
     {
-        crate::universe::sky::original_ground(&session.scene, &im, path, settings)?;
+        crate::universe::sky::original_ground(&session.scene, &im, path, (settings, setup.pack))?;
     }
     if let Some((mut pose, times)) = follow_up
         && let Some(settings) = settings
@@ -678,7 +763,7 @@ pub(super) fn with_settings(
         receipt.push(".json");
         write_file(
             Path::new(&receipt),
-            super::encode::report(&super::e5_report(evidence, settings)).as_bytes(),
+            super::encode::report(&super::e5_report(evidence, settings, setup.pack)).as_bytes(),
         )?;
     }
     write_file(

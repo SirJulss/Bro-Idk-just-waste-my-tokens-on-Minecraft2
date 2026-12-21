@@ -30,6 +30,7 @@ pub(crate) const ITEM_WRITE_GAP: usize = 16;
 /// One non-empty layer of an uploaded mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LayerMesh {
+    half: bool,
     /// First quad of the layer relative to the chunk's first quad.
     offset: u32,
     counts: LayerCounts,
@@ -161,6 +162,8 @@ struct PendingGroup {
 /// A grid of the scene.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ObjectEntry {
+    land_radius: u32,
+    land_levels: u32,
     pub(crate) desc: ObjectDesc,
     /// The pose of the last rendered frame.
     pub(crate) prev_pose: GridPose,
@@ -170,6 +173,17 @@ pub(crate) struct ObjectEntry {
     /// Bounds of items that move to the cutout class while this object fades.
     opaque_draw_bound: u64,
     chunks: u32,
+}
+
+impl ObjectEntry {
+    fn joint_radius(&self, level: u8) -> u32 {
+        // The datum is integral, so L0 already lies on it. Keep ordinary face culling.
+        if level == 0 || self.land_levels & (1 << level) == 0 {
+            0
+        } else {
+            self.land_radius
+        }
+    }
 }
 
 /// Quads to copy into the pool: `quads` from pool index `first_quad`.
@@ -249,13 +263,15 @@ pub(crate) fn prepare_mesh(
     for (layer, counts) in layers.iter().enumerate() {
         let offset = index as u32;
         let mut bounds = [None::<CellBounds>; 2];
+        let mut half = false;
         for (slot, &count) in counts.slots().iter().enumerate() {
             let expected = FACE_STORAGE_ORDER[slot % 6];
             for &quad in &quads[index..index + count as usize] {
                 // The counts are checked, so every index fits u32.
                 let at = index as u32;
-                quad.validate()
+                quad.validate_at_level(level)
                     .map_err(|error| VoxelError::InvalidQuad { index: at, error })?;
+                half |= quad.is_half();
                 if quad.face() != expected {
                     return Err(VoxelError::QuadOnWrongFace {
                         index: at,
@@ -271,6 +287,7 @@ pub(crate) fn prepare_mesh(
         }
         if counts.total() > 0 {
             laid_out[layer] = Some(LayerMesh {
+                half,
                 offset,
                 counts: *counts,
                 bounds: bounds[0],
@@ -294,6 +311,7 @@ impl PreparedMesh {
 /// The bookkeeping of a voxel scene.
 #[derive(Debug)]
 pub(crate) struct SceneState {
+    pub(super) fringe: Option<super::fringe::Sources>,
     limits: SceneLimits,
     allocator: RangeAllocator,
     objects: Vec<Option<ObjectEntry>>,
@@ -341,6 +359,7 @@ impl SceneState {
         let units =
             u32::try_from(limits.pool_quads / u64::from(POOL_UNIT_QUADS)).unwrap_or(u32::MAX);
         Self {
+            fringe: None,
             limits,
             allocator: RangeAllocator::new(units),
             objects: Vec::new(),
@@ -426,6 +445,8 @@ impl SceneState {
             }
         };
         self.objects[slot] = Some(ObjectEntry {
+            land_radius: 0,
+            land_levels: 0,
             desc,
             prev_pose: desc.pose,
             lattice_centre: 0,
@@ -498,6 +519,33 @@ impl SceneState {
         centre: i32,
     ) -> Result<(), VoxelError> {
         self.object_mut(id)?.lattice_centre = centre;
+        Ok(())
+    }
+
+    pub(crate) fn set_object_land_joint(
+        &mut self,
+        id: ObjectId,
+        radius_m: u32,
+        levels: std::ops::RangeInclusive<u8>,
+    ) -> Result<(), VoxelError> {
+        let object = self.object_mut(id)?;
+        if radius_m >= (CHUNK_SIZE as u32) << MAX_LOD_LEVEL {
+            return Err(VoxelError::InvalidLandRadius { radius_m });
+        }
+        let mask = levels
+            .take_while(|&level| level <= MAX_LOD_LEVEL)
+            .fold(0, |mask, level| mask | (1 << level));
+        if object.chunks != 0 && (object.land_radius != radius_m || object.land_levels != mask) {
+            return Err(VoxelError::ObjectInUse {
+                object: id.0,
+                chunks: object.chunks,
+            });
+        }
+        object.land_radius = radius_m;
+        object.land_levels = mask;
+        // The painted forest fade applies to land at every level, including
+        // L0 where the draw item's joint radius is always zero.
+        object.flags = (object.flags & !(1 << 6)) | (u32::from(radius_m != 0) << 6);
         Ok(())
     }
 
@@ -588,6 +636,21 @@ impl SceneState {
         }
     }
 
+    /// Finish `prepare_mesh` when the live grid is known. Its per-layer bits also cover walls.
+    /// The legacy sea move assumes whole cells, even on a grid with a joint at other levels.
+    fn check_mesh_joint(&self, chunk: &PreparedChunk) -> Result<(), VoxelError> {
+        let object = self.object(chunk.object)?;
+        if object.joint_radius(chunk.level) == 0
+            && chunk.mesh.layers.iter().flatten().any(|layer| layer.half)
+        {
+            return Err(VoxelError::MissingLandJoint {
+                object: chunk.object.0,
+                level: chunk.level,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn insert_chunk(&mut self, upload: &ChunkUpload<'_>) -> Result<ChunkId, VoxelError> {
         self.object(upload.object)?;
         let chunk = upload.prepare()?;
@@ -606,7 +669,7 @@ impl SceneState {
         chunk: PreparedChunk,
         lane: Lane,
     ) -> Result<ChunkId, RefusedChunk> {
-        if let Err(error) = self.object(chunk.object) {
+        if let Err(error) = self.check_mesh_joint(&chunk) {
             return Err(RefusedChunk { error, chunk });
         }
         let items = chunk.mesh.layer_count();
@@ -754,11 +817,12 @@ impl SceneState {
     /// replacements keep their placement and that no chunk is replaced twice.
     fn check_group(&self, group: &UploadGroup) -> Result<(), VoxelError> {
         for insert in &group.inserts {
-            self.object(insert.chunk.object)?;
+            self.check_mesh_joint(&insert.chunk)?;
         }
         let mut replaced = Vec::with_capacity(group.replaces.len());
         for (id, chunk) in &group.replaces {
             self.replaced_items(*id, chunk.object, chunk.origin, chunk.level)?;
+            self.check_mesh_joint(chunk)?;
             replaced.push(*id);
         }
         replaced.sort_unstable();
@@ -816,6 +880,9 @@ impl SceneState {
             Ok(items) => items,
             Err(error) => return Err(RefusedChunk { error, chunk }),
         };
+        if let Err(error) = self.check_mesh_joint(&chunk) {
+            return Err(RefusedChunk { error, chunk });
+        }
         // The superseded upload gives its reservation back before the new one is made.
         self.cancel_pending(id);
         // The upload replaces the resident items when it completes, so only what it adds
@@ -837,6 +904,9 @@ impl SceneState {
         slot.generation = slot.generation.wrapping_add(1);
         self.free_chunks.push(id.index);
         self.live_chunks -= 1;
+        if let Some(sources) = &mut self.fringe {
+            sources.remove(chunk.object, chunk.origin, id);
+        }
         if let Some(mesh) = chunk.resident {
             self.drop_mesh(&mesh);
             self.resident_chunks -= 1;
@@ -888,7 +958,12 @@ impl SceneState {
     }
 
     pub(crate) fn set_up_mode(&mut self, id: ChunkId, up: UpMode) -> Result<(), VoxelError> {
-        self.chunk_mut(id)?.up = up;
+        let chunk = self.chunk_mut(id)?;
+        chunk.up = up;
+        let (grid, origin) = (chunk.object, chunk.origin);
+        if let Some(sources) = &mut self.fringe {
+            sources.set_up(grid, origin, id, up);
+        }
         self.rebuild_items(id);
         Ok(())
     }
@@ -1120,7 +1195,7 @@ impl SceneState {
         let mut items = [None; MESH_LAYERS];
         for (layer, mesh) in upload.layers.iter().enumerate() {
             if let Some(mesh) = mesh {
-                let item = build_item(&chunk, MeshLayer::ALL[layer], mesh, first_quad);
+                let item = self.build_item(&chunk, MeshLayer::ALL[layer], mesh, first_quad);
                 // Below max_draw_items, a u32.
                 items[layer] = Some(self.items.len() as u32);
                 self.mark_dirty(self.items.len());
@@ -1128,6 +1203,19 @@ impl SceneState {
                 self.items.push(item);
                 self.owners.push((upload.chunk.index, layer as u8));
             }
+        }
+        if let Some(sources) = self.fringe.as_mut().filter(|_| chunk.level == 0) {
+            // Opaque, regular quads are first. Publish only at residency so
+            // edits replace both geometry and fringes in the same frame.
+            let count = upload.layers[0].map_or(0, |l| l.counts.regular.iter().sum::<u32>());
+            sources.publish(
+                chunk.object,
+                chunk.origin,
+                upload.chunk,
+                upload.serial,
+                chunk.up,
+                &upload.quads[..count as usize],
+            );
         }
         let resident = ResidentMesh {
             #[cfg(feature = "ray-query")]
@@ -1199,13 +1287,21 @@ impl SceneState {
                 origin: chunk.origin,
                 level: chunk.level,
                 quads,
-                corners: super::CoarseCorners::new(
-                    chunk.level,
-                    object.lattice_centre,
-                    object.flags,
-                    chunk.up,
-                    source.fluid(),
-                ),
+                corners: if object.joint_radius(chunk.level) != 0 {
+                    super::CoarseCorners::land(
+                        object.lattice_centre,
+                        object.flags,
+                        object.land_radius,
+                    )
+                } else {
+                    super::CoarseCorners::new(
+                        chunk.level,
+                        object.lattice_centre,
+                        object.flags,
+                        chunk.up,
+                        source.fluid(),
+                    )
+                },
             });
         }
         active
@@ -1265,7 +1361,7 @@ impl SceneState {
         let mut rebuilt = Vec::new();
         for layer in 0..MESH_LAYERS {
             if let (Some(index), Some(layer_mesh)) = (mesh.items[layer], mesh.layers[layer]) {
-                let item = build_item(chunk, MeshLayer::ALL[layer], &layer_mesh, first_quad);
+                let item = self.build_item(chunk, MeshLayer::ALL[layer], &layer_mesh, first_quad);
                 rebuilt.push((index as usize, item));
             }
         }
@@ -1338,27 +1434,40 @@ impl SceneState {
             pending_items: self.pending_items,
         }
     }
-}
 
-/// The draw item of one layer of a resident chunk.
-fn build_item(chunk: &Chunk, layer: MeshLayer, mesh: &LayerMesh, first_quad: u32) -> GpuDrawItem {
-    let cells = match (mesh.bounds, mesh.wall_bounds) {
-        (Some(regular), Some(walls)) if !chunk.walls.is_empty() => regular.union(walls),
-        (Some(regular), _) => regular,
-        (None, Some(walls)) => walls,
-        (None, None) => CellBounds::CHUNK,
-    };
-    let [fade, ramp_start] = chunk.fade.pack();
-    GpuDrawItem {
-        origin: chunk.origin.to_array(),
-        lod_flags: GpuDrawItem::pack_lod_flags_up(chunk.level, layer, chunk.walls, chunk.up),
-        cell_bounds: cells.pack(),
-        quad_base: first_quad + mesh.offset,
-        counts: [0, 1, 2, 3, 4, 5]
-            .map(|slot| mesh.counts.regular[slot] | mesh.counts.walls[slot] << 16),
-        object: chunk.object,
-        fade: fade | u32::from(chunk.debug) << 8,
-        reserved: [ramp_start, chunk.resident_since_ms],
+    /// The draw item of one layer of a resident chunk.
+    fn build_item(
+        &self,
+        chunk: &Chunk,
+        layer: MeshLayer,
+        mesh: &LayerMesh,
+        first_quad: u32,
+    ) -> GpuDrawItem {
+        let radius = self
+            .object(ObjectId(chunk.object))
+            .expect("resident grid")
+            .joint_radius(chunk.level);
+        let cells = match (mesh.bounds, mesh.wall_bounds) {
+            (Some(regular), Some(walls)) if !chunk.walls.is_empty() => regular.union(walls),
+            (Some(regular), _) => regular,
+            (None, Some(walls)) => walls,
+            (None, None) => CellBounds::CHUNK,
+        };
+        let [fade, ramp_start] = chunk.fade.pack();
+        let mut item = GpuDrawItem {
+            origin: chunk.origin.to_array(),
+            lod_flags: GpuDrawItem::pack_lod_flags_up(chunk.level, layer, chunk.walls, chunk.up)
+                | (u32::from(mesh.half) << 7),
+            cell_bounds: cells.pack(),
+            quad_base: first_quad + mesh.offset,
+            counts: [0, 1, 2, 3, 4, 5]
+                .map(|slot| mesh.counts.regular[slot] | mesh.counts.walls[slot] << 16),
+            object: chunk.object,
+            fade: fade | u32::from(chunk.debug) << 8,
+            reserved: [ramp_start, chunk.resident_since_ms],
+        };
+        item.set_land_radius(radius);
+        item
     }
 }
 
@@ -1425,6 +1534,106 @@ mod tests {
         let mut per_slot = [[0; 12]; 3];
         per_slot[layer][slot] = count;
         per_slot
+    }
+
+    #[test]
+    fn land_forest_flag_is_local_to_the_grid_and_independent_of_joint_level() {
+        let mut state = SceneState::new(limits());
+        let grid = object(&mut state);
+        let other = object(&mut state);
+        state.set_object_light(grid, 3).unwrap();
+        state.set_object_fade(grid, 7).unwrap();
+        let before = state.object(grid).unwrap().flags;
+        state.set_object_land_joint(grid, 20480, 3..=9).unwrap();
+        assert_eq!(state.object(grid).unwrap().joint_radius(0), 0);
+        assert_eq!(state.object(grid).unwrap().flags, before | 64);
+        assert_eq!(state.object(other).unwrap().flags, 0);
+        state.set_object_land_joint(grid, 0, 3..=9).unwrap();
+        assert_eq!(state.object(grid).unwrap().flags, before);
+    }
+
+    #[test]
+    fn fractional_uploads_require_a_joint_at_the_chunk_level() {
+        let mut state = SceneState::new(limits());
+        let grid = object(&mut state);
+        let (whole, layers) = mesh(&one_slot(MeshLayer::Fluid.index(), 6, 1));
+        let q = PackedQuad::new_half([2, 1, 3], 2, 1, Face::PosX, MaterialId(7), 0, false).unwrap();
+        let fractional = PreparedChunk::from_vec(vec![q], layers, IVec3::ZERO, 4, grid).unwrap();
+        let missing = VoxelError::MissingLandJoint {
+            object: grid.0,
+            level: 4,
+        };
+        assert_eq!(
+            state.insert_prepared(fractional.clone()).unwrap_err().error,
+            missing
+        );
+        // A joint on the same grid at other levels does not protect this mesh.
+        state.set_object_land_joint(grid, 20480, 5..=9).unwrap();
+        let mut data = upload(grid, &whole, layers, IVec3::ZERO);
+        data.level = 4;
+        let id = state.insert_chunk(&data).unwrap();
+        let before = state.stats();
+        let refused = state.replace_prepared(id, fractional.clone()).unwrap_err();
+        assert_eq!(refused.error, missing);
+        for group in [
+            UploadGroup {
+                inserts: vec![GroupInsert {
+                    chunk: fractional.clone(),
+                    display: ChunkDisplay::default(),
+                    up: UpMode::PerCell,
+                }],
+                ..UploadGroup::default()
+            },
+            UploadGroup {
+                replaces: vec![(id, fractional)],
+                ..UploadGroup::default()
+            },
+        ] {
+            assert_eq!(state.apply_group(group).unwrap_err().error, missing);
+        }
+        assert_eq!(state.stats(), before);
+        assert!(state.has_pending_upload(id).unwrap());
+    }
+
+    #[test]
+    fn fractional_uploads_keep_the_grid_datum_and_conservative_bounds() {
+        let mut state = SceneState::new(limits());
+        let grid = object(&mut state);
+        assert!(state.set_object_land_joint(grid, 1 << 25, 3..=9).is_err());
+        state.set_object_land_joint(grid, 20480, 3..=9).unwrap();
+        let entry = state.object(grid).unwrap();
+        assert_eq!(entry.joint_radius(2), 0);
+        assert_eq!(entry.joint_radius(3), 20480);
+        assert_eq!(entry.joint_radius(9), 20480);
+        assert_eq!(entry.joint_radius(10), 0);
+        let (_, layers) = mesh(&one_slot(0, 0, 1));
+        let q = PackedQuad::new_half([2, 1, 3], 2, 1, Face::PosX, MaterialId(7), 0, false).unwrap();
+        let quads = [q];
+        let mut data = upload(grid, &quads, layers, IVec3::ZERO);
+        for level in [0, 3, 5] {
+            data.level = level;
+            assert!(matches!(
+                state.insert_chunk(&data),
+                Err(VoxelError::InvalidQuad { .. })
+            ));
+        }
+        data.level = 4;
+        let id = state.insert_chunk(&data).unwrap();
+        assert!(state.set_object_land_joint(grid, 0, 3..=9).is_err());
+        state.take_uploads(u64::MAX, &mut Vec::new());
+        state.set_up_mode(id, UpMode::PerCell).unwrap();
+        let item = &state.items()[0];
+        assert_eq!(item.land_radius(), 20480);
+        assert_ne!(item.lod_flags & 128, 0);
+        assert_eq!(item.up_mode(), UpMode::PerCell);
+        let bounds = CellBounds::unpack(item.cell_bounds);
+        assert_eq!(bounds.min, [1, 0, 1]);
+        assert_eq!(bounds.max, [1, 1, 1]);
+        let empty = PackedQuad {
+            w1: q.w1 | (1 << 31),
+            ..q
+        };
+        assert!(prepare_mesh(&[empty], &layers, IVec3::ZERO, 4).is_err());
     }
 
     #[test]

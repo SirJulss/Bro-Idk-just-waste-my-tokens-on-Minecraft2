@@ -20,6 +20,8 @@ use super::layout::{
 };
 use super::light_frame::LightFrame;
 use super::memory::{MemoryReport, texture_bytes};
+use super::pipelines::plants::{PlantInstance, PlantRect, Plants};
+use super::pipelines::trees::{TREE_PIPELINES, TreeBatch, TreeMesh, Trees};
 use super::pipelines::{E5GraphOptions, graph_desc_e5};
 use super::pipelines::{
     FrameBuffers, GraphIds, Layouts, Modules, PIPELINE_COUNT, Pipelines, ScratchLayout,
@@ -71,6 +73,7 @@ struct IlluminationIds {
     shadows: Option<(PassId, PassId)>,
     contact: Option<(PassId, TransientId)>,
     gtao: Option<(PassId, TransientId)>,
+    soft_half: Option<(PassId, TransientId)>,
     clipmap: Option<PassId>,
     atmosphere: PassId,
     limb: PassId,
@@ -88,13 +91,16 @@ struct OutputIds {
 }
 
 impl LightLayout {
+    #[cfg(test)]
     fn new(settings: RenderSettings, live: bool) -> Result<Self, FrameGraphError> {
-        Self::with_rays(settings, live, None)
+        Self::with_rays(settings, live, None, false, false)
     }
     fn with_rays(
         settings: RenderSettings,
         live: bool,
         rt_scale: Option<f32>,
+        plants: bool,
+        soft_half: bool,
     ) -> Result<Self, FrameGraphError> {
         let invalid = |reason| FrameGraphError::InvalidSettings { reason };
         if settings.tier.is_none() {
@@ -102,6 +108,8 @@ impl LightLayout {
         }
         let (desc, ids) = graph_desc_e5(E5GraphOptions {
             rt_scale,
+            plants,
+            soft_half,
             dynamic_map: true,
             exposure: live,
             // The aerial path shares its pair of outputs with the high-altitude march.
@@ -168,6 +176,11 @@ impl LightLayout {
                 None
             },
             bins: pass("sky_bins")?,
+            soft_half: if soft_half && live && rt_scale.is_none() {
+                Some((pass("soft_half")?, target("diffuse_atlas")?))
+            } else {
+                None
+            },
             clipmap: (settings.clipmap_levels > 0)
                 .then(|| pass("clipmap"))
                 .transpose()?,
@@ -281,10 +294,28 @@ fn composite_scene<'a, T, B>(
     }
 }
 
+// Frozen replays can also have automatic exposure. Only the live E5
+// pack enables painted ground. Keep the positive airless flag intact.
+fn ground_light_tag(painted: bool, airless_eye: bool) -> f32 {
+    match (painted, airless_eye) {
+        (_, true) => 1.,
+        (true, false) => -1.,
+        (false, false) => 0.,
+    }
+}
+
 #[cfg(test)]
 mod e5_tests {
     use super::*;
     use crate::settings::{RenderSettings, Tier};
+
+    #[test]
+    fn painted_light_is_distinct_from_replays_and_airless_grading() {
+        assert_eq!(ground_light_tag(false, false).to_bits(), 0);
+        assert_eq!(ground_light_tag(true, false), -1.);
+        assert_eq!(ground_light_tag(true, true), 1.);
+        assert_eq!(ground_light_tag(false, true), 1.);
+    }
 
     #[test]
     fn foreground_follows_the_resolve_even_at_rounded_native_size() {
@@ -378,6 +409,17 @@ mod e5_tests {
         let extras = 7 + 1 + 2; // sky, overlay, catalogue bins
         let far = 2;
         assert_eq!(PIPELINE_COUNT + raster + far + extras, 63);
+        // A mixed renderer retains all four E4 variants for the baseline capture.
+        let e5_only = PIPELINE_COUNT - 4;
+        assert_eq!(e5_only + raster + far + extras, 59);
+        assert_eq!(e5_only + raster + far + extras + 1, 60); // live meadow
+        assert_eq!(e5_only + raster + far + extras + 2, 61); // meadow and diffuse prepass
+        assert_eq!(e5_only + raster + far + extras + 2 + TREE_PIPELINES, 63);
+        #[cfg(feature = "ray-query")]
+        assert_eq!(
+            e5_only + queries + far + extras + crate::ray_query::NativeQueries::PIPELINE_COUNT,
+            58
+        );
         #[cfg(feature = "ray-query")]
         assert_eq!(
             PIPELINE_COUNT
@@ -431,13 +473,14 @@ mod e5_tests {
             clipmap_size: 128,
             ..Default::default()
         };
-        let layout = LightLayout::with_rays(settings, true, Some(0.5)).unwrap();
+        let layout = LightLayout::with_rays(settings, true, Some(0.5), false, true).unwrap();
+        assert!(layout.illumination.soft_half.is_none());
         let ids = layout.illumination;
         assert!(ids.shadows.is_none() && ids.contact.is_none() && ids.gtao.is_none());
         assert!(ids.clipmap.is_some());
         let [build, sun, diffuse] = ids.rt.unwrap();
         assert!(build < sun && sun < diffuse && diffuse < ids.atmosphere);
-        assert!(LightLayout::with_rays(settings, true, Some(0.)).is_err());
+        assert!(LightLayout::with_rays(settings, true, Some(0.), false, false).is_err());
     }
 
     #[test]
@@ -468,6 +511,29 @@ mod e5_tests {
         );
         assert_eq!(report.total, 53);
         assert_eq!(super::E5_PIPELINES, 24);
+    }
+
+    #[test]
+    fn diffuse_prepass_uses_only_the_two_bound_groups_and_one_storage_output() {
+        let shader = ShaderLibrary::builtin()
+            .validate(
+                "voxel/lighting_e5.wgsl",
+                &crate::shader::ShaderTarget::baseline(),
+            )
+            .unwrap();
+        let layout = shader.stage_layout(None, "cs_soft_half", false, &[]);
+        let mut writes = 0;
+        for (group, entry) in layout {
+            assert!(matches!(group, 0 | 3));
+            assert_eq!(entry.visibility, wgpu::ShaderStages::COMPUTE);
+            if let wgpu::BindingType::StorageTexture { access, format, .. } = entry.ty {
+                assert_eq!((group, entry.binding), (3, 15));
+                assert_eq!(access, wgpu::StorageTextureAccess::WriteOnly);
+                assert_eq!(format, crate::voxel::HDR_FORMAT);
+                writes += 1;
+            }
+        }
+        assert_eq!(writes, 1);
     }
 
     #[test]
@@ -719,6 +785,7 @@ struct LightState {
     settings: RenderSettings,
     live: bool,
     local_rod_weight: f32,
+    airless_eye: bool,
     uniform: wgpu::Buffer,
     soft: PassId,
     post: TransientId,
@@ -746,10 +813,41 @@ struct LightState {
     debug: Option<crate::debug_view::E5DebugView>,
 }
 
+/// One isolated control for the fixed-camera measurement. The shader values are pipeline
+/// constants so normal draws do not read a diagnostic flag per pixel.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WallProbe {
+    #[default]
+    None,
+    Unfiltered,
+    NoReturn,
+    LegacyFoot,
+    EmptyFringe,
+    LegacyRiser,
+}
+
+impl WallProbe {
+    pub(super) fn shader_value(self) -> f64 {
+        match self {
+            Self::None | Self::EmptyFringe => 0.,
+            Self::Unfiltered => 1.,
+            Self::NoReturn => 2.,
+            Self::LegacyFoot => 3.,
+            Self::LegacyRiser => 4.,
+        }
+    }
+}
+
 /// The GPU-driven voxel renderer of contract §5.3.
 #[derive(Debug)]
 pub struct VoxelRenderer {
+    painted_ground: bool,
+    wall_probe: WallProbe,
     light: Option<LightState>,
+    plants: Option<Plants>,
+    trees: Option<Trees>,
+    soft_half: Option<super::pipelines::lighting::SoftHalf>,
     ray_settings: Option<crate::ray_query::RaySettings>,
     #[cfg(feature = "ray-query")]
     queries: Option<crate::ray_query::NativeQueries>,
@@ -838,6 +936,21 @@ pub struct VoxelRenderer {
 }
 
 impl VoxelRenderer {
+    /// Select a fixed-camera control once, before creating the E5 lighting pipelines.
+    #[doc(hidden)]
+    pub fn set_wall_probe(&mut self, probe: WallProbe) {
+        assert!(self.light.is_none() && self.soft_half.is_none());
+        self.wall_probe = probe;
+        if let Some(volume) = &mut self.scene.fringe {
+            volume.set_empty_grid(probe == WallProbe::EmptyFringe);
+        }
+    }
+
+    /// Permit the E5 material neighbourhood for subsequent draws. Off by default.
+    pub fn set_painted_ground(&mut self, enabled: bool) {
+        self.painted_ground = enabled;
+    }
+
     /// The query path is negotiated once, before the first graph is installed.
     /// A later change of feature or workload needs a new device and a new scene.
     pub fn configure_queries(
@@ -939,6 +1052,13 @@ impl VoxelRenderer {
         }
     }
 
+    /// Disable the atmospheric golden-hour grade for a live view on an airless body.
+    pub fn set_airless_eye(&mut self, airless: bool) {
+        if let Some(state) = &mut self.light {
+            state.airless_eye = airless;
+        }
+    }
+
     /// Camera medium and whether this view may apply atmospheric softening.
     pub fn set_medium(&mut self, medium: crate::atmosphere::Medium, allow_haze: bool) {
         self.medium = medium;
@@ -958,6 +1078,161 @@ impl VoxelRenderer {
             self.reset_temporal_history();
         }
         Ok(())
+    }
+
+    /// Opt in at startup only. Fixed exposures and mixed E4/E5 captures keep native shading.
+    pub fn prepare_soft_half(&mut self, gpu: &GpuContext) -> Result<(), RenderError> {
+        if self
+            .pipelines
+            .universe
+            .as_ref()
+            .is_none_or(|u| u.e4.is_some())
+        {
+            return Err(VoxelError::InvalidConfig {
+                reason: "half-size diffuse requires an E5-only session",
+            }
+            .into());
+        }
+        if self.soft_half.is_none() && self.ray_settings.is_none() {
+            self.soft_half = Some(super::pipelines::lighting::SoftHalf::new(
+                gpu,
+                &self.layouts,
+                self.wall_probe,
+            )?);
+        }
+        Ok(())
+    }
+
+    /// Prepare one pipeline at live session startup, also for subsequent tier switches.
+    /// No instance storage is allocated until the first nonempty list arrives.
+    pub fn prepare_plants(
+        &mut self,
+        gpu: &GpuContext,
+        shapes: &[PlantRect],
+        stride: u32,
+    ) -> Result<(), RenderError> {
+        if self
+            .pipelines
+            .universe
+            .as_ref()
+            .is_none_or(|u| u.e4.is_some())
+        {
+            return Err(VoxelError::InvalidConfig {
+                reason: "plants require an E5-only session",
+            }
+            .into());
+        }
+        self.plants = Some(Plants::new(
+            gpu,
+            &self.pipelines.gbuffer_opaque,
+            shapes,
+            stride,
+        )?);
+        Ok(())
+    }
+
+    /// Replace the list only on a ring change. Time in seconds is held fixed during captures.
+    pub fn update_plants(
+        &mut self,
+        gpu: &GpuContext,
+        object: super::ObjectId,
+        radius: f32,
+        time: f32,
+        list: Option<&[PlantInstance]>,
+    ) -> Result<(), RenderError> {
+        if let Some(plants) = &mut self.plants {
+            plants.update(gpu, object.index(), radius, time, list)?;
+        }
+        Ok(())
+    }
+
+    /// Advance the canopy wind in seconds on frames without an update_trees call.
+    pub fn tick_trees(&mut self, gpu: &GpuContext, time: f32) {
+        if let Some(trees) = &mut self.trees {
+            trees.tick(gpu, time);
+        }
+    }
+
+    /// Persistent instance, shape and clock bytes, included in the item budget.
+    pub fn plant_bytes(&self) -> u64 {
+        self.plants.as_ref().map_or(0, Plants::bytes)
+    }
+
+    /// Install the colour and cascade pipelines once, at live session startup
+    /// after choosing the lighting settings, including tiers without grass.
+    pub fn prepare_trees(
+        &mut self,
+        gpu: &GpuContext,
+        atlas: TreeMesh<'_>,
+        paint: &[u8],
+    ) -> Result<(), RenderError> {
+        let Some(state) = &self.light else {
+            return Err(VoxelError::InvalidConfig {
+                reason: "prepare trees after E5 lighting",
+            }
+            .into());
+        };
+        if self.trees.is_some()
+            || self
+                .pipelines
+                .universe
+                .as_ref()
+                .is_none_or(|u| u.e4.is_some())
+            || !state.live
+            || state.settings.tier.is_none()
+            || self.pipeline_count() + TREE_PIPELINES >= 64
+        {
+            return Err(VoxelError::InvalidConfig {
+                reason: "trees require a live E5-only session and two free pipelines",
+            }
+            .into());
+        }
+        self.trees = Some(Trees::new(
+            gpu,
+            &self.pipelines.gbuffer_opaque,
+            &state.shadows.uniform,
+            atlas,
+            paint,
+        )?);
+        Ok(())
+    }
+
+    /// Replace the forest after a placement, distance or branch edit. An empty
+    /// list also removes the casters and refreshes the light volume.
+    pub fn update_trees(
+        &mut self,
+        gpu: &GpuContext,
+        object: super::ObjectId,
+        time: f32,
+        batch: TreeBatch<'_>,
+    ) -> Result<(), RenderError> {
+        let (Some(trees), Some(state)) = (&mut self.trees, &mut self.light) else {
+            return Err(VoxelError::InvalidConfig {
+                reason: "prepare trees before uploading",
+            }
+            .into());
+        };
+        if !batch.records.is_empty() && (!state.live || state.settings.tier.is_none()) {
+            return Err(VoxelError::InvalidConfig {
+                reason: "trees require live E5 lighting",
+            }
+            .into());
+        }
+        trees.update(gpu, &mut state.clipmap, object.index(), time, batch)?;
+        // A changed mesh invalidates only occupancy and cached casters.
+        // Keep the receiver histories, exposure and atmospheric state.
+        state.shadows.invalidate_casters();
+        Ok(())
+    }
+
+    /// Persistent tree storage, included in the item budget.
+    pub fn tree_bytes(&self) -> u64 {
+        self.trees.as_ref().map_or(0, Trees::bytes)
+    }
+
+    /// Broadleaf field lobes, spruce field lobes and flush rim cards.
+    pub fn tree_instances(&self) -> [u32; 3] {
+        self.trees.as_ref().map_or([0; 3], Trees::counts)
     }
 
     /// Activate the universe-only frame graph. Rejection leaves the last graph usable.
@@ -990,7 +1265,14 @@ impl VoxelRenderer {
             let mut next = state.settings;
             next.shadow_range_m = settings.shadow_range_m;
             next.far_cascade_period = settings.far_cascade_period;
-            if next == settings && state.live == live {
+            let plants =
+                self.plants.is_some() && live && settings.tier >= Some(crate::settings::Tier::High);
+            let soft_half = self.soft_half.is_some() && live && self.ray_settings.is_none();
+            if next == settings
+                && state.live == live
+                && plants == self.ids.plants.is_some()
+                && soft_half == state.illumination.soft_half.is_some()
+            {
                 if state.settings != settings {
                     state.shadows.set_settings(gpu, raster)?;
                 }
@@ -1006,6 +1288,10 @@ impl VoxelRenderer {
             .as_ref()
             .is_some_and(|state| state.live == live && only_governed(state.settings, settings));
         let reset = !keep || self.light.as_ref().is_some_and(|state| state.reset);
+        let tier_changed = self
+            .light
+            .as_ref()
+            .is_some_and(|s| s.settings.tier != settings.tier);
         // Only the first activation builds pipelines. Keep log I/O outside the
         // renderer's existing startup interval. These are CPU wall times for
         // whole constructors, including allocation and any driver waits.
@@ -1028,11 +1314,13 @@ impl VoxelRenderer {
             output,
             bloom,
             illumination,
-        } = if let Some(rt) = self.ray_settings {
-            LightLayout::with_rays(settings, live, Some(rt.resolution))?
-        } else {
-            LightLayout::new(settings, live)?
-        };
+        } = LightLayout::with_rays(
+            settings,
+            live,
+            self.ray_settings.map(|rt| rt.resolution),
+            self.plants.is_some(),
+            self.soft_half.is_some(),
+        )?;
         debug_assert_eq!(illumination.rt.is_some(), self.ray_settings.is_some());
         let graph = FrameGraph::new(gpu, desc, self.graph.output_size())?;
         let uniform = capture(gpu, "E5 light frame", |device| {
@@ -1058,6 +1346,11 @@ impl VoxelRenderer {
         if let Some(state) = &mut self.light {
             state.shadows.set_settings(gpu, raster)?;
             state.clipmap.set_settings(gpu, settings)?;
+            if (!live || settings.tier.is_none())
+                && let Some(trees) = &mut self.trees
+            {
+                trees.clear(gpu, &mut state.clipmap)?;
+            }
             state.shading.invalidate();
             if let Some(masks) = &mut state.masks {
                 masks.contact.invalidate();
@@ -1104,6 +1397,7 @@ impl VoxelRenderer {
                     gpu,
                     &self.layouts,
                     &self.texture_layout,
+                    self.wall_probe,
                 )?;
                 mark("lighting");
                 let occlusion = occlusion_passes(
@@ -1157,10 +1451,16 @@ impl VoxelRenderer {
             far.enable_e5(gpu, &shading.layout)?;
             mark("far bodies");
         }
+        if (tier_changed || ids.plants.is_none())
+            && let Some(plants) = &mut self.plants
+        {
+            plants.clear();
+        }
         self.light = Some(LightState {
             settings,
             live,
             local_rod_weight: 0.,
+            airless_eye: false,
             uniform,
             soft,
             post,
@@ -1233,7 +1533,21 @@ impl VoxelRenderer {
         materials: MaterialTable,
         albedo: TextureArray,
     ) -> Result<Self, RenderError> {
-        Self::with_universe(gpu, config, materials, albedo, true)
+        Self::with_universe(gpu, config, materials, albedo, true, false)
+    }
+
+    /// Universe renderer for sessions that configure E5 before their first lit frame.
+    /// Mixed E4/E5 measurements must use [`Self::new`] instead.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::new`].
+    pub fn new_e5(
+        gpu: &GpuContext,
+        config: &VoxelRendererConfig,
+        materials: MaterialTable,
+        albedo: TextureArray,
+    ) -> Result<Self, RenderError> {
+        Self::with_universe(gpu, config, materials, albedo, true, true)
     }
 
     /// Constructs the fixed E2/E3 renderer, with static geometry and no universe passes.
@@ -1246,7 +1560,7 @@ impl VoxelRenderer {
         materials: MaterialTable,
         albedo: TextureArray,
     ) -> Result<Self, RenderError> {
-        Self::with_universe(gpu, config, materials, albedo, false)
+        Self::with_universe(gpu, config, materials, albedo, false, false)
     }
 
     fn with_universe(
@@ -1255,10 +1569,16 @@ impl VoxelRenderer {
         materials: MaterialTable,
         albedo: TextureArray,
         universe: bool,
+        e5_only: bool,
     ) -> Result<Self, RenderError> {
         let started = Instant::now();
         let limits = check_config(&gpu.caps, config, &albedo)?;
-        let scene = VoxelScene::new(gpu, limits, config.upload_budget_bytes)?;
+        let mut scene = VoxelScene::new(gpu, limits, config.upload_budget_bytes)?;
+        // Only the live E5 renderer draws the fringes; the others do not pay for their volume.
+        let painted = e5_only && materials.has_fringe();
+        if painted {
+            scene.init_fringe(gpu)?;
+        }
         let class_capacity = MAX_ITEM_DRAWS * config.max_draw_items;
         let scratch = ScratchLayout::new(config.max_draw_items);
         let buffers = create_buffers(
@@ -1275,7 +1595,14 @@ impl VoxelRenderer {
         };
         let cull_module = library.create_module(gpu, "voxel/cull.wgsl")?;
         let hiz_module = library.create_module(gpu, "voxel/hiz.wgsl")?;
-        let gbuffer_module = library.create_module(gpu, "voxel/gbuffer.wgsl")?;
+        let gbuffer_module = if universe && !painted {
+            let source = super::fringe::stock_gbuffer()?;
+            let target = crate::shader::ShaderTarget::of_device(&gpu.caps);
+            let stock = crate::shader::validate(source, &target)?;
+            crate::shader::create_shader_module(gpu, "voxel/gbuffer.wgsl", stock.source.text())?
+        } else {
+            library.create_module(gpu, "voxel/gbuffer.wgsl")?
+        };
         let lighting_module = library.create_module(gpu, "voxel/lighting.wgsl")?;
         // L34 (4): DX12's compiler changes the water path even with the universe
         // disabled. Use the frozen light pass for both renderers in that state.
@@ -1307,6 +1634,8 @@ impl VoxelRenderer {
                 config.target_format,
                 config.anisotropy,
                 universe,
+                e5_only,
+                painted,
             )
         })?;
         let overlay = OverlayRenderer::new(gpu, config.target_format)?;
@@ -1332,17 +1661,21 @@ impl VoxelRenderer {
                         buffers.history.as_entire_binding(),
                     ],
                 );
+                let mut geometry_entries = vec![
+                    buffers.frame.as_entire_binding(),
+                    scene.items_buffer().as_entire_binding(),
+                    scene.objects_buffer().as_entire_binding(),
+                    scene.pool_buffer().as_entire_binding(),
+                    materials.binding(),
+                ];
+                if let Some(volume) = &scene.fringe {
+                    geometry_entries.push(volume.buffer.as_entire_binding());
+                }
                 let geometry = bind_group(
                     device,
                     "voxel geometry",
                     &created.geometry_layout,
-                    &[
-                        buffers.frame.as_entire_binding(),
-                        scene.items_buffer().as_entire_binding(),
-                        scene.objects_buffer().as_entire_binding(),
-                        scene.pool_buffer().as_entire_binding(),
-                        materials.binding(),
-                    ],
+                    &geometry_entries,
                 );
                 let textures = texture_bind_group(
                     device,
@@ -1359,7 +1692,12 @@ impl VoxelRenderer {
             .filter(|mode| mode.is_supported(&gpu.caps))
             .collect();
         let renderer = Self {
+            painted_ground: false,
+            wall_probe: WallProbe::None,
             light: None,
+            plants: None,
+            trees: None,
+            soft_half: None,
             ray_settings: None,
             #[cfg(feature = "ray-query")]
             queries: None,
@@ -1787,7 +2125,10 @@ impl VoxelRenderer {
         let (lists, uniforms, hiz_history) = self.buffers.bytes();
         let mut report = MemoryReport {
             pool: self.scene.pool_buffer().size(),
-            items: self.scene.items_buffer().size() + lists,
+            items: self.scene.items_buffer().size()
+                + lists
+                + self.plant_bytes()
+                + self.tree_bytes(),
             objects: self.scene.objects_buffer().size()
                 + uniforms
                 + self.ground.sets.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1804,7 +2145,9 @@ impl VoxelRenderer {
                 }),
             history: self.history.as_ref().map_or(0, History::bytes),
             hiz: self.hiz.as_ref().map_or(0, |hiz| hiz.bytes) + hiz_history,
-            textures: texture_bytes(self.albedo.texture()) + self.materials.buffer().size(),
+            textures: texture_bytes(self.albedo.texture())
+                + self.materials.buffer().size()
+                + self.scene.fringe.as_ref().map_or(0, |v| v.buffer.size()),
             ground_maps: self.ground.bytes,
             staging: self.readback.bytes()
                 + self
@@ -1880,15 +2223,18 @@ impl VoxelRenderer {
         &mut self.debug
     }
 
-    /// Render and compute pipelines created at start-up: [`PIPELINE_COUNT`].
+    /// Render and compute pipelines held by this renderer, excluding external sky and map.
     pub fn pipeline_count(&self) -> usize {
-        if self.pipelines.universe.is_some() {
+        if let Some(universe) = &self.pipelines.universe {
             #[cfg(feature = "ray-query")]
             let ray_count = crate::ray_query::NativeQueries::PIPELINE_COUNT
                 * usize::from(self.queries.is_some());
             #[cfg(not(feature = "ray-query"))]
             let ray_count = 0;
-            PIPELINE_COUNT
+            PIPELINE_COUNT - 4 * usize::from(universe.e4.is_none())
+                + usize::from(self.plants.is_some())
+                + TREE_PIPELINES * usize::from(self.trees.is_some())
+                + usize::from(self.soft_half.is_some())
                 + self
                     .light
                     .as_ref()
@@ -2211,14 +2557,25 @@ impl VoxelRenderer {
         }
         self.readback.collect();
         let uploads = self.scene.flush_uploads(gpu);
+        self.scene.update_fringe(
+            gpu,
+            input.camera.position,
+            self.painted_ground && self.light.is_some(),
+        );
         let flush = self.scene.last_flush_cost();
         let aspect = size.0 as f32 / size.1 as f32;
         let debug = self.debug.current();
         let frame_index = self.graph.frames_begun();
+        let use_diffuse = self.light.as_ref().is_some_and(|s| {
+            s.illumination.soft_half.is_some() && s.debug.is_none() && !self.inspect_next
+        });
         if let Some(state) = &self.light {
             let mut uniform = LightFrame::new(state.settings, size, frame_index, state.debug)
                 .map_err(|reason| VoxelError::InvalidConfig { reason })?
                 .with_live(state.live);
+            if use_diffuse {
+                uniform.features[0] |= 2;
+            }
             uniform.limb[2] = self.emission.to_bits();
             if let Some(settings) = self.ray_settings {
                 uniform.limb[3] = settings.range_m.to_bits();
@@ -2442,6 +2799,12 @@ impl VoxelRenderer {
         #[cfg(not(test))]
         let reference = false;
         let layered = self.scene.universe_lighting && !reference;
+        if layered && self.light.is_none() && universe.is_some_and(|u| u.e4.is_none()) {
+            return Err(VoxelError::InvalidConfig {
+                reason: "configure E5 before rendering a lit universe",
+            }
+            .into());
+        }
         if (layered || (universe.is_some() && extras.is_some())) && bindings.coverage.is_none() {
             bindings.coverage = Some(capture(gpu, "universe lighting coverage", |device| {
                 device
@@ -2626,6 +2989,13 @@ impl VoxelRenderer {
             },
             &self.pipelines.gbuffer_cutout,
         ];
+        // Low and Medium have no meadow pass. Append the same tree draws
+        // to the last block pass so they never enter the Hi-Z pyramid.
+        let after_blocks = if ids.plants.is_none() && layered && debug == DebugView::Off {
+            self.trees.as_ref().filter(|t| t.drawable())
+        } else {
+            None
+        };
         let gbuffer_pass = |phase: u32, load: bool| {
             let color = |view| {
                 if load { loaded(view) } else { cleared(view) }
@@ -2671,6 +3041,9 @@ impl VoxelRenderer {
                 pass.set_pipeline(class_pipelines[class as usize]);
                 draws.record(&mut pass, class, phase);
             }
+            if !hiz && let Some(trees) = after_blocks {
+                trees.draw(&mut pass, None);
+            }
         }
         if hiz && let Some(pyramid) = &mut self.hiz {
             let layouts = &self.hiz_layouts;
@@ -2715,6 +3088,32 @@ impl VoxelRenderer {
                 pass.set_pipeline(class_pipelines[class as usize]);
                 draws.record(&mut pass, class, phase);
             }
+            if let Some(trees) = after_blocks {
+                trees.draw(&mut pass, None);
+            }
+        }
+        if let (Some(id), Some(plants)) = (ids.plants, &self.plants)
+            && (plants.drawable() || self.trees.as_ref().is_some_and(Trees::drawable))
+            && layered
+            && debug == DebugView::Off
+        {
+            let (colors, depth_attachment, _) = gbuffer_pass(1, true);
+            let mut pass = frame.begin_render_pass(
+                id,
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &colors,
+                    depth_stencil_attachment: Some(depth_attachment),
+                    ..Default::default()
+                },
+            )?;
+            pass.set_bind_group(0, &self.geometry_bind_group, &[]);
+            pass.set_bind_group(1, &self.texture_bind_group, &[]);
+            if plants.drawable() {
+                plants.draw(&mut pass, &self.buffers.indices);
+            }
+            if let Some(trees) = &self.trees {
+                trees.draw(&mut pass, None);
+            }
         }
         let record_overdraw = |mut pass: wgpu::RenderPass<'_>| {
             draws.bind(
@@ -2741,12 +3140,13 @@ impl VoxelRenderer {
         if let Some(state) = &self.light
             && let Some((_, maps)) = state.illumination.shadows
         {
-            state.shadows.record_maps(
+            state.shadows.record_with_trees(
                 &mut frame,
                 maps,
                 &self.geometry_bind_group,
                 &self.texture_bind_group,
                 &self.buffers.indices,
+                self.trees.as_ref(),
             )?;
         }
         let eclipse_groups = bindings.eclipse.as_ref().filter(|_| self.has_eclipse);
@@ -2818,6 +3218,7 @@ impl VoxelRenderer {
                         light: &state.uniform,
                         taa: &self.buffers.taa,
                         normal,
+                        material,
                         depth,
                         velocity: &views[7],
                         target: &mask,
@@ -2902,6 +3303,13 @@ impl VoxelRenderer {
                     sky_view: &sky,
                 },
             )?;
+            let diffuse = work.soft_half.filter(|_| use_diffuse).map(|(id, target)| {
+                (
+                    id,
+                    self.soft_half.as_ref().expect("prepared diffuse pass"),
+                    frame.view(target),
+                )
+            });
             state.shading.bind(
                 gpu,
                 &state.uniform,
@@ -2916,7 +3324,17 @@ impl VoxelRenderer {
                     state.atmosphere.table_view().clone(),
                     state.atmosphere.cloud_view().clone(),
                 ],
+                diffuse
+                    .as_ref()
+                    .map(|(_, pipeline, view)| (*pipeline, view.clone())),
             )?;
+            if let Some((id, pipeline, _)) = diffuse {
+                let mut pass = frame.begin_compute_pass(id)?;
+                pass.set_pipeline(&pipeline.pipeline);
+                pass.set_bind_group(0, &bindings.lighting, &[]);
+                pass.set_bind_group(3, state.shading.source_bindings(), &[]);
+                pass.dispatch_workgroups(render_size.0.div_ceil(16), render_size.1.div_ceil(16), 1);
+            }
             state.reset = false;
             aerial = Some(transmission);
         }
@@ -2946,12 +3364,11 @@ impl VoxelRenderer {
                 },
             )?;
             let e5 = self.light.as_ref().filter(|_| layered);
-            let lighting = if let Some(state) = e5 {
-                &state.shading.variants[usize::from(self.has_eclipse)][0]
-            } else if self.has_eclipse {
-                &universe.expect("universe pass").lighting_eclipse
-            } else if self.scene.universe_lighting {
-                &universe.expect("universe pass").lighting_active
+            let variants = e5
+                .map(|state| &state.shading.variants)
+                .or_else(|| universe.and_then(|u| u.e4.as_ref()));
+            let lighting = if self.scene.universe_lighting {
+                &variants.expect("universe lighting configured")[usize::from(self.has_eclipse)][0]
             } else {
                 &self.pipelines.lighting
             };
@@ -2960,8 +3377,7 @@ impl VoxelRenderer {
                 pass.set_bind_group(3, state.shading.bindings(), &[]);
             } else if layered {
                 pass.set_pipeline(
-                    &universe.expect("universe pass").simple_lighting
-                        [usize::from(self.has_eclipse)],
+                    &variants.expect("E4 lighting configured")[usize::from(self.has_eclipse)][1],
                 );
             } else {
                 pass.set_pipeline(lighting);
@@ -3357,7 +3773,13 @@ impl VoxelRenderer {
             sun_color: rgbw(light.sun_color, self.cloud_opacity),
             sky_zenith: rgbw(light.sky_zenith, now.jitter[0]),
             sky_horizon: rgbw(light.sky_horizon, now.jitter[1]),
-            ground: rgb(light.ground),
+            ground: rgbw(
+                light.ground,
+                ground_light_tag(
+                    self.painted_ground,
+                    self.light.as_ref().is_some_and(|s| s.airless_eye),
+                ),
+            ),
             up: rgbw(up, if hiz { 1.0 } else { 0.0 }),
             tints: light.tints.map(rgb),
             viewport: [width, height, 1.0 / width, 1.0 / height],

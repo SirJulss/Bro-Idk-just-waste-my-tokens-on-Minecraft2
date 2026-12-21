@@ -674,7 +674,9 @@ point-rule surface of every level is analytic (the boundary above the last cell 
   sliced equals eight padded fills.
 - **Timing** (release, `#[ignore]`, run in WP-B's first three days): padded fill ≤ 3.0 ms mean and
   ≤ 6.0 ms p99 over 300 surface chunks of levels 0–6; family fill ≤ 12 ms mean (≤ 1.5 ms per child);
-  meshing ≤ 0.2 ms mean.
+  meshing ≤ 0.2 ms mean. These fills run without the far cover that the game draws. For `cube_land` gate G3 of
+  `GELAENDE.md` §7 measures with the cover, on every level from 0 to the root and on every body, against the
+  same mean and P99; for `cube_hills` the gate above stays as it is (E6, 2026-12-20).
 - The existing flat, hills and structure-field goldens stay green.
 
 ### 4.10 Generator factory and content

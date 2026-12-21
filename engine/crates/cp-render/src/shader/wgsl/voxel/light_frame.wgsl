@@ -13,7 +13,7 @@ struct LightFrame {
     volume: vec4<u32>,
     // Limb steps, resolution divisor, emission strength and ray range (f32 bits).
     limb: vec4<u32>,
-    // E5, clouds, bloom, haze blur (0 or 1).
+    // E5 flags (bit 0 enabled, bit 1 half-size diffuse), clouds, bloom, haze blur.
     features: vec4<u32>,
     // Shadow range and contact range in metres, effective render scale and reciprocal.
     ranges: vec4<f32>,

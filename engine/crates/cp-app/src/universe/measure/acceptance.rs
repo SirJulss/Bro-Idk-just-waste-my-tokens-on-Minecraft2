@@ -1,7 +1,8 @@
 //! Run the §9 suites and evaluate their recorded evidence. Missing observations cannot pass.
-use super::{bench, failure, instruments, probe};
+use super::{Setup, bench, failure, instruments, probe};
 use crate::{
     Failure,
+    content_check::Pack,
     json::Json,
     universe::{RouteName, options::ProbeName},
     write_file,
@@ -111,22 +112,36 @@ fn record(
     data.insert(key.to_owned(), value);
     Ok(())
 }
-pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
+/// Where the evidence for `pack` lies: the frozen pack's in E4's own folder, so that a run on the
+/// live pack never overwrites or reuses it.
+fn evidence(pack: Pack) -> PathBuf {
+    engine().join(match pack {
+        Pack::Frozen => "docs/bench/e4",
+        Pack::Live => "docs/bench/e4-live",
+    })
+}
+/// Measures and judges every E4 gate on `pack`. The test suites among them choose their packs
+/// themselves, whatever `pack` says.
+pub(super) fn run(pack: Pack, out: &mut dyn Write) -> Result<(), Failure> {
     if cfg!(debug_assertions) {
         return Err(failure("universe acceptance requires the release build"));
     }
     if std::env::var_os("CP_E4_ACCEPTANCE_ACTIVE").is_some() {
         return Err(failure("nested acceptance invocation"));
     }
-    let dir = engine()
-        .join("docs/bench/e4")
+    let dir = evidence(pack)
         .canonicalize()
         .or_else(|_| {
-            let dir = engine().join("docs/bench/e4");
+            let dir = evidence(pack);
             std::fs::create_dir_all(&dir)?;
             dir.canonicalize()
         })
         .map_err(failure)?;
+    let setup = Setup {
+        settings: None,
+        pack,
+    };
+    let named = |report: Json| report.with("pack", pack.id());
     let evaluate_only =
         std::env::var_os("CP_E4_EVALUATE_REPORTS").as_deref() == Some(std::ffi::OsStr::new("1"));
     if evaluate_only {
@@ -140,7 +155,7 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
                 data.insert(key.to_owned(), read(&path)?);
             }
         }
-        return finish(out, &dir, data, true);
+        return finish(out, &dir, data, true, pack);
     }
     let reuse =
         std::env::var_os("CP_E4_REUSE_REPORTS").as_deref() == Some(std::ffi::OsStr::new("1"));
@@ -177,7 +192,7 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
             &dir,
             &format!("e4-{name}"),
             reuse,
-            || bench::measure(r, false, None),
+            || bench::with_setup(r, false, None, setup).map(named),
             &mut data,
         )?;
         if matches!(
@@ -188,7 +203,7 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
                 &dir,
                 &format!("e4-{name}-check"),
                 reuse,
-                || bench::measure(r, true, None),
+                || bench::with_setup(r, true, None, setup).map(named),
                 &mut data,
             )?;
         }
@@ -200,7 +215,7 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
             .cloned()
             .ok_or_else(|| failure(format!("missing validated readbacks in {key}")))
     });
-    record(&dir, "probe-holes", false, || holes, &mut data)?;
+    record(&dir, "probe-holes", false, || holes.map(named), &mut data)?;
     for probe in [
         ProbeName::Positions,
         ProbeName::Phases,
@@ -213,21 +228,27 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
             &dir,
             &format!("probe-{probe:?}").to_lowercase(),
             reuse,
-            || probe::measure(probe),
+            || probe::with_setup(probe, setup).map(named),
             &mut data,
         )?;
     }
     for (name, f) in [
         (
             "transfer",
-            instruments::transfer as fn() -> Result<Json, Failure>,
+            instruments::transfer as fn(Setup) -> Result<Json, Failure>,
         ),
         ("zoom", instruments::zoom),
         ("telescope", instruments::telescope),
         ("observer", instruments::observer),
         ("resources", instruments::resources),
     ] {
-        record(&dir, &format!("inspection-{name}"), reuse, f, &mut data)?;
+        record(
+            &dir,
+            &format!("inspection-{name}"),
+            reuse,
+            || f(setup).map(named),
+            &mut data,
+        )?;
     }
     record(&dir, "u11-tests", reuse, || suite(&dir, "11"), &mut data)?;
     record(&dir, "e3-tests", reuse, || suite(&dir, "e3"), &mut data)?;
@@ -236,10 +257,16 @@ pub(super) fn run(out: &mut dyn Write) -> Result<(), Failure> {
     if let Ok(j) = read(&dir.join("beauty-scores.json")) {
         data.insert("beauty-scores".into(), j);
     }
-    finish(out, &dir, data, reuse)
+    finish(out, &dir, data, reuse, pack)
 }
 
-fn finish(out: &mut dyn Write, dir: &Path, mut data: Records, reuse: bool) -> Result<(), Failure> {
+fn finish(
+    out: &mut dyn Write,
+    dir: &Path,
+    mut data: Records,
+    reuse: bool,
+    pack: Pack,
+) -> Result<(), Failure> {
     let baseline = engine().join("target/u11-baseline/a-gates");
     for (key, name) in [
         ("e3-baseline", "acceptance.json"),
@@ -269,7 +296,9 @@ fn finish(out: &mut dyn Write, dir: &Path, mut data: Records, reuse: bool) -> Re
     }
     // U22's guarded runs: every attempt's guard log and the idle recordings (L36 (7)–(11)).
     data.insert(evaluate::GUARDED.into(), evaluate::load_guarded(&engine()));
-    let report = evaluate(&data).with("reused_existing_reports", reuse);
+    let report = evaluate(&data)
+        .with("reused_existing_reports", reuse)
+        .with("pack", pack.id());
     let path = dir.join("acceptance.json");
     write_file(&path, super::encode::report(&report).as_bytes())?;
     writeln!(out, "{}", path.display()).map_err(failure)?;

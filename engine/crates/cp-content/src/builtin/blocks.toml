@@ -8,6 +8,7 @@ density = 0.0
 
 [[block]]
 key = "cubeplanet:stone"
+ext.painted.fringe = 1
 faces = { all = "cubeplanet:stone" }
 hardness = 6.0
 density = 2700.0
@@ -15,6 +16,7 @@ tags = ["rock"]
 
 [[block]]
 key = "cubeplanet:dirt"
+ext.painted.fringe = 4
 faces = { all = "cubeplanet:dirt" }
 hardness = 1.0
 density = 1500.0
@@ -22,6 +24,7 @@ tags = ["soil"]
 
 [[block]]
 key = "cubeplanet:grass"
+ext.painted.fringe = 5
 orient = "up6"
 faces = { top = "cubeplanet:grass_top", side = "cubeplanet:grass_side", bottom = "cubeplanet:dirt" }
 hardness = 1.2
@@ -30,6 +33,7 @@ tags = ["soil"]
 
 [[block]]
 key = "cubeplanet:sand"
+ext.painted.fringe = 3
 faces = { all = "cubeplanet:sand" }
 hardness = 0.8
 density = 1600.0
@@ -50,8 +54,8 @@ bottom = "cubeplanet:log_oak_top"
 [[block]]
 key = "cubeplanet:leaves_oak"
 render = "cutout"
-faces = { all = "cubeplanet:leaves_oak" }
 cull_group = "leaves"
+faces = { all = "cubeplanet:leaves_oak" }
 hardness = 0.3
 density = 150.0
 tags = ["leaves", "oak"]

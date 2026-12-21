@@ -188,6 +188,49 @@ fn kiesel_timing() {
     }
 }
 
+/// Heimat as the game draws it: the gate above fills the plain source, while every distant chunk
+/// on screen comes from [`CubeHillsSource::render_cover`], whose cells from level 4 on take the
+/// highest of many fine heights.
+#[test]
+#[ignore = "release benchmark: --ignored --nocapture heimat_cover_timing"]
+#[allow(clippy::print_stdout)]
+fn heimat_cover_timing() {
+    let source = cube_hills(HEIMAT_SEED);
+    let cover = source.render_cover();
+    let mut out = vec![BlockStateId::AIR; region_volume(padded_cells(LodKey::lod0(IVec3::ZERO)))];
+    let mut all = Vec::new();
+    for level in 0..=9_u8 {
+        let mut times = Vec::new();
+        for key in surface_keys(&source, level, 43, 2026) {
+            let mut best = f64::INFINITY;
+            for _ in 0..2 {
+                let start = Instant::now();
+                cover
+                    .fill(key.level, padded_cells(key), &mut out, &|| false)
+                    .unwrap();
+                best = det::min(best, start.elapsed().as_secs_f64() * 1.0e3);
+                black_box(&out);
+            }
+            times.push(best);
+        }
+        let times = sorted(times);
+        println!(
+            "  level {level}: covered fill {:.3} ms mean, max {:.3} ms",
+            mean(&times),
+            percentile(&times, 1.0)
+        );
+        if level <= 6 {
+            all.extend(times);
+        }
+    }
+    let all = sorted(all);
+    println!(
+        "  covered fill, levels 0-6: mean {:.3} ms, p99 {:.3} ms",
+        mean(&all),
+        percentile(&all, 0.99)
+    );
+}
+
 /// The family region of `parent` (level ≥ 1): the cells `[64 · pos − 1, 64 · pos + 65)³` of
 /// level `parent.level − 1`.
 pub fn family_region(parent: LodKey) -> IAabb {

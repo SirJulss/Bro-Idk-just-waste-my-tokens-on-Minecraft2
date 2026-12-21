@@ -161,9 +161,9 @@ impl AtmospherePass {
     /// Invalid shaders, a lost device or an unsupported resource allocation.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         let library = ShaderLibrary::builtin();
-        let sky = library.create_module(gpu, "atmosphere/sky.wgsl")?;
-        let aerial = library.create_module(gpu, "atmosphere/aerial.wgsl")?;
-        let froxel = library.create_module(gpu, "atmosphere/froxel.wgsl")?;
+        let sky = library.create_e5_module(gpu, "atmosphere/sky.wgsl")?;
+        let aerial = library.create_e5_module(gpu, "atmosphere/aerial.wgsl")?;
+        let froxel = library.create_e5_module(gpu, "atmosphere/froxel.wgsl")?;
         capture(gpu, "E5 atmosphere", |device| {
             let pipeline = |module: &wgpu::ShaderModule, entry| {
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -346,6 +346,7 @@ impl AtmospherePass {
                             entry(0, inputs.frame.as_entire_binding()),
                             entry(1, inputs.light.as_entire_binding()),
                             params(),
+                            entry(3, TextureView(inputs.depth)),
                             table(),
                             universe(),
                             entry(8, TextureView(&volumes.views[1 - write])),

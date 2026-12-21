@@ -175,7 +175,7 @@ fn the_layout_is_pinned() {
     empty.resize(231, 0);
     assert_eq!(encoded(&ChunkMesh::new()), empty);
     assert_eq!(ChunkMesh::decode(&empty), Ok(ChunkMesh::new()));
-    assert_eq!((MESH_FORMAT_VERSION, MESH_CODEC_VERSION), (3, 1));
+    assert_eq!((MESH_FORMAT_VERSION, MESH_CODEC_VERSION), (4, 1));
 }
 
 /// Decodes `bytes`; a record that is accepted re-encodes to exactly these bytes.
@@ -424,8 +424,12 @@ fn inconsistent_meshes_are_errors() {
         decode_changed(mesh, |m| m.quads[3].w1 |= 1 << 19),
         Err(MeshDecodeError::Payload { index: 3 })
     );
+    // Flip the reserved bit in the frozen v3 bytes. Encoding after the
+    // mutation would intentionally create a fractional v4 record.
+    let mut legacy = encoded(mesh);
+    legacy[12 + 2 * 8 + 3] |= 1 << 4;
     assert!(matches!(
-        decode_changed(mesh, |m| m.quads[2].w0 |= 1 << 28),
+        ChunkMesh::decode(&legacy),
         Err(MeshDecodeError::InvalidQuad {
             index: 2,
             error: QuadError::ReservedBits { .. }

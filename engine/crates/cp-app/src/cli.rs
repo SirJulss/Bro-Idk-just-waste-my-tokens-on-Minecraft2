@@ -70,7 +70,7 @@ pub enum Command {
     /// `cpe record`: a route of the cube scene as a numbered JPEG sequence.
     Record(RecordArgs),
     /// Universe tools (UNIVERSUM §8.1).
-    Universe(crate::universe::options::UniverseArgs),
+    Universe(crate::universe::options::E4Args),
     /// Universe tools with explicit lighting settings (LICHT §2).
     UniverseE5(crate::universe::options::E5Args),
 }
@@ -182,6 +182,13 @@ impl Subcommand {
                 shot, bench and probe render at 100 % resolution. With --scale own they use\n    \
                 the scale of the tier or file. Dynamic resolution stays off either way.\n    \
                 Without --e5 these commands keep the original E4 renderer.\n    \
+                run, shot, bench and probe read content/base with --e5 and the frozen E4\n    \
+                content without it. --pack-set live|frozen chooses the pack by name.\n    \
+                cpe universe shot --e5 trees [--leaf-blocks | --no-leaves] [--out FILE]\n    \
+                compares live crowns, leaf blocks or bare wood on the same meadow.\n    \
+                cpe universe shot --e5 tree-solo --species oak|spruce|birch|cherry|bush|autumn\n    \
+                --template 0..19 --distance M --angle DEG --light noon|evening|overcast [--out FILE]\n    \
+                puts one tree on a flat meadow. Use 2 m for the view up the trunk.\n    \
                 cpe universe bench --e5 --guarded reads the saved G2 and G6 timing evidence.\n    \
                 cpe universe probe transfer|zoom|telescope|observer|resources --e5 runs a G6 inspection.\n    \
                 cpe universe tour [--bodies key,key] [--out DIR]\n    \
@@ -227,7 +234,7 @@ impl Subcommand {
                  \x20                    (smoke tests)\n    \
                  --route <name>       cube: play flight, lowpass, descent, edge or edits\n    \
                  \x20                    once the world has settled\n    \
-                 --generator <name>   cube: cube_hills or cube_flat instead of the\n    \
+                 --generator <name>   cube: cube_hills, cube_flat or cube_land instead of the\n    \
                  \x20                    generator the body names\n"
             }
             Self::Shot => {
@@ -241,7 +248,7 @@ impl Subcommand {
                  \x20                    the time on --route (needs --route)\n    \
                  --route <name>       cube: replay this route deterministically for 8 s\n    \
                  \x20                    up to --time\n    \
-                 --generator <name>   cube: cube_hills or cube_flat\n    \
+                 --generator <name>   cube: cube_hills, cube_flat or cube_land\n    \
                  --sun <el>,<az>      sun elevation and azimuth in degrees (default\n    \
                  \x20                    elevation 45, azimuth behind the camera; cube:\n    \
                  \x20                    azimuth clockwise from the view direction)\n    \
@@ -283,7 +290,7 @@ impl Subcommand {
                  --hiz on|off         two-phase Hi-Z culling of path A (default off)\n    \
                  --warm-cache <dir>   cube: keep the disk mesh cache in this directory\n    \
                  \x20                    (default: a fresh one, deleted at exit)\n    \
-                 --generator <name>   cube: cube_hills or cube_flat\n"
+                 --generator <name>   cube: cube_hills, cube_flat or cube_land\n"
             }
             Self::Probe => {
                 "    Image probes of the cube scene (docs/STREAMING.md section 8.7), each a\n    \
@@ -314,7 +321,7 @@ impl Subcommand {
                  \x20                    (default 15)\n    \
                  --families <n>       pop: stop after this many families (default 240);\n    \
                  \x20                    fade: families to pick at most (default 2000)\n    \
-                 --generator <name>   cube_hills (default) or cube_flat (pop: the analytic\n    \
+                 --generator <name>   cube_hills, cube_land or cube_flat (pop: the analytic\n    \
                  \x20                    steps of the flat cube)\n    \
                  --out <file.json>    also write the measurements as JSON\n    \
                  --width <px>         image width (default 1920)\n    \

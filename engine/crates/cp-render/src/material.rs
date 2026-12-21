@@ -72,6 +72,18 @@ pub mod variation {
     pub const VARIANT_SHIFT: u32 = 8;
     /// Most extra texture layers a material may have.
     pub const MAX_VARIANTS: u32 = 15;
+    /// E5 natural contact order in bits 13–15. Zero excludes built surfaces.
+    pub const FRINGE_SHIFT: u32 = 13;
+    /// E5 painted layers, six choices starting at variant_layer.
+    pub const PAINTED: u32 = 1 << 16;
+    /// Each choice consists of sixteen layers of a single four-metre field.
+    pub const FIELD: u32 = 1 << 17;
+    /// Vary the wear on a laid surface without moving its construction joints.
+    pub const WEAR: u32 = 1 << 18;
+    /// A thin deposit ends on the side of its own block, unlike deep snow.
+    pub const THIN: u32 = 1 << 19;
+    /// Painted birch bark and cut ends share a soft daylight response.
+    pub const BIRCH_LOG: u32 = 1 << 20;
 }
 
 /// One material as the shaders see it: 48 bytes, the layout of WGSL `struct Material`.
@@ -94,7 +106,7 @@ pub struct GpuMaterial {
     /// Variation flags ([`variation`]): the [`TextureTurn`] in bits 0–1, [`variation::FOLIAGE`]
     /// in bit 2, [`variation::GROUND_COVER`] in bit 3, [`variation::COLUMN`] in bit 4,
     /// [`variation::TERRAIN`] in bit 5, [`variation::TOP_LAYER`] in bit 6, the number of extra
-    /// texture layers in bits 8–11; every other bit is zero.
+    /// texture layers in bits 8–11. Bits 13–20 select contact, painting and birch daylight.
     pub variation: u32,
     /// First of the extra texture layers (variants of the texture painted with other seeds,
     /// one of which or the texture itself each cell shows, then the ground cover layers);
@@ -165,13 +177,19 @@ impl GpuMaterial {
             | variation::GROUND_COVER
             | variation::COLUMN
             | variation::TERRAIN
+            | variation::PAINTED
+            | variation::FIELD
+            | variation::WEAR
+            | variation::THIN
+            | variation::BIRCH_LOG
+            | (7 << variation::FRINGE_SHIFT)
             | variation::TOP_LAYER
             | (variation::MAX_VARIANTS << variation::VARIANT_SHIFT);
         if self.variation & !known != 0 {
             return out_of_range(
                 "variation",
                 format!("{:#x}", self.variation),
-                "bits 0-6 and 8-11",
+                "bits 0-6, 8-11 and 13-20",
             );
         }
         if self.variation & variation::TOP_LAYER == 0 && self.top_layer != 0 {
@@ -233,6 +251,7 @@ pub enum MaterialError {
 pub struct MaterialTable {
     buffer: wgpu::Buffer,
     len: usize,
+    painted: bool,
 }
 
 impl MaterialTable {
@@ -268,6 +287,9 @@ impl MaterialTable {
         Ok(Self {
             buffer,
             len: materials.len(),
+            painted: materials
+                .iter()
+                .any(|m| m.variation & (variation::PAINTED | variation::WEAR) != 0),
         })
     }
 
@@ -300,6 +322,11 @@ impl MaterialTable {
             bytemuck::cast_slice(materials),
         );
         Ok(())
+    }
+
+    /// Array layout is fixed at creation, including the optional painted layers.
+    pub(crate) fn has_fringe(&self) -> bool {
+        self.painted
     }
 
     /// The storage buffer.
@@ -429,6 +456,14 @@ mod tests {
         assert_eq!(variation::COLUMN, 16);
         assert_eq!(variation::TERRAIN, 32);
         assert_eq!(variation::TOP_LAYER, 64);
+        let gbuffer = ShaderLibrary::builtin()
+            .file("voxel/gbuffer.wgsl")
+            .unwrap()
+            .source;
+        assert!(gbuffer.contains(&format!(
+            "const BIRCH_LOG: u32 = {}u;",
+            variation::BIRCH_LOG
+        )));
         let source = ShaderLibrary::builtin()
             .file("common/material.wgsl")
             .unwrap()

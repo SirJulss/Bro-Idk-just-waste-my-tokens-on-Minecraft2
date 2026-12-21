@@ -126,7 +126,10 @@ fn e5_orbit_rim(slot: u32, ray: vec3f, pixel: f32) -> vec3f {
         * exp(-gap/(0.3*wide));
     let day = saturate(max(max(lit.w,0.8*ahead),0.8*dusk));
     let veil = wide*mix(0.22,0.5,day);
-    let fall = mix(0.7,1.5,day)*exp(-gap/(0.07*wide))+0.16*exp(-gap/(0.22*wide))+mix(0.03,0.27,day)*exp(-gap/veil);
+    // Nine pixel widths in wide gave the bright core just 0.63 pixel.
+    // A live backlit rim needs the diagonal footprint even at a far corner.
+    let core = max(0.07*wide, ahead * universe.lights[slot].shine_rgb.w);
+    let fall = mix(0.7,1.5,day)*exp(-gap/core)+0.16*exp(-gap/(0.22*wide))+mix(0.03,0.27,day)*exp(-gap/veil);
     // Towards the sun the haze shines, in light that the long way through the air has reddened.
     let low = e5_dusk_colour(slot,mix(16.,8.,saturate(dusk)))*0.12;
     let light = mix(lit.rgb,low,0.93*saturate(dusk))*mix(vec3f(1.),2.5*exp(-air.rgb*7.),ahead);
@@ -134,7 +137,18 @@ fn e5_orbit_rim(slot: u32, ray: vec3f, pixel: f32) -> vec3f {
     // The gold of dusk is haze in front of the sun, as dense in red as in blue.
     let clear = e5_orbit_depth(air.rgb);
     let depth = mix(clear,vec3f(max(clear.r,max(clear.g,clear.b))*0.6),0.9*saturate(dusk));
-    return light*(1.+0.9*day)*(vec3f(1.)-exp(-depth*(3.4*fall*(1.-smoothstep(0.35,1.,gap/end)))));
+    let rim = light*(1.+0.9*day)*(vec3f(1.)-exp(-depth*(3.4*fall*(1.-smoothstep(0.35,1.,gap/end)))));
+    if universe.lights[slot].shine_rgb.w <= 0. || ahead <= 0. { return rim; }
+    // Relief can hide the entire low line. Conversely a sight line over a
+    // valley can intersect the reference cube, where away has no direction.
+    // Carry a fraction of the same low sunlight through the inner veil,
+    // independent of which pair of faces the nearest point selected.
+    let inner = max(core,0.22*height);
+    let beam = e5_dusk_colour(slot,9.5) * (0.12 * ahead * exp(-gap/inner));
+    // Keep the original bright core on a dark-adapted surface. As in the
+    // dusk band over the ground, only the extra glow rolls off at 0.3.
+    let gain = 1. / (1. + max(beam.r,max(beam.g,beam.b)) * universe.exposure_fill.x / 0.3);
+    return max(rim,beam * gain * (1.-smoothstep(0.35,1.,gap/end)));
 }
 
 // Daylight on air that hangs over the faces along `out` (body axes), A its strength. Where the

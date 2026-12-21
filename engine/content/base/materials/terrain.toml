@@ -24,8 +24,7 @@ key = "cubeplanet:grass_top"
 texture = "cubeplanet:grass_top"
 tint = "grass"
 
-# Tinted like the top, so that the fringe of grass on the side matches it in every climate. The
-# soil below the fringe is too strongly coloured to take the tint.
+# Fully tinted hanging turf.
 [[material]]
 key = "cubeplanet:grass_side"
 texture = "cubeplanet:grass_side"

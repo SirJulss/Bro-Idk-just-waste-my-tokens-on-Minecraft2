@@ -1,0 +1,307 @@
+# Heimat. The temperate +Z face has no climate offset.
+# Heights in metres, relative to the cube. Steps use 0 for smooth ground.
+# Datum is within -4096..4096. Hill and mountain amplitudes are in 0..4096.
+rim = "sea"
+datum = 125
+hills = 110
+mountains = 1050
+# +Z meadow and bearing across the lake, in chart columns.
+start = [789, -755, 580, -265]
+# Non-conifers take the autumn palette where this form dominates.
+autumn_landform = "yellow_plain"
+
+[noise]
+# Longest octave in metres (256..65536, at least 32 times the tallest step).
+# Octave, cliff and fracture mixes and spur coefficients are nonnegative
+# and each group sums to one. The first spur coefficient covers the second.
+# Fracture wavelengths decrease within 2..1024 m. Ridge width is in (0,16].
+# Mask, select and phase use gain 0..8 and offset -8..8. Block share is 0..1.
+base_m = 2048
+octave = [0.5333333333333333, 0.2666666666666667, 0.1333333333333333, 0.0666666666666667]
+cliff_mix = [0, 0.18, 0.55, 0.27]
+fracture_m = [64, 24, 8]
+fracture_mix = [0.20, 0.49, 0.31]
+mask = [1.7, -0.09]
+ridge_width = 1.65
+spurs = [0.58, 0.12, 0.30]
+# Gain and offset for the two slow channels.
+select = [1, 0.5]
+phase = [0.48, 0.5]
+block_share = 0.018
+# Edge and corner shoulders. Width 0..8192 m, shares 0..1 in descending order.
+edge_m = 2560
+edge_share = [0.25, 0.002]
+# Broken crest, full height in 0..64 m, zero disables.
+crest_m = 20
+# Paired marine basins. Half widths in radii for +X -X +Y -Y +Z -Z.
+# A negative width swaps chart axes. Depth ranges from 0 to 4096 m.
+sea_width = [0.372, -0.368, 0.386, -0.365, 0.393, -0.383]
+sea_depth_m = 175
+# Tread roughness 0..4 m, local cliff collapses 0..32 m.
+tread_m = 3.35
+lip_m = 22
+
+[climate]
+# Offsets in [-1, 1], ordered +X -X +Y -Y +Z -Z.
+select = [0.04, -0.1, 0.12, 0.05, 0, -0.15]
+phase = [-0.5, 0.15, 0.65, 0.55, 0, -0.35]
+
+[steps]
+# Phase and retreat 0..4096 m, threshold -1..1. Taper has the same
+# limits as mask. Width is 0.001..1 of the shortest octave, apron 0..1.
+phase_m = 32
+threshold = 0.25
+retreat_m = 35
+taper = [1.65, 0.75]
+width = 0.125
+apron = 0.15
+
+[valley]
+# Offset within the face, slope -16..16, half width 1..4096 m,
+# depth and meander 0..4096 m.
+offset = 0
+slope = 0.42
+half_width = 320
+depth = 85
+meander_m = 275
+
+[palette]
+grass = "cubeplanet:grass"
+dirt = "cubeplanet:dirt"
+stone = "cubeplanet:stone"
+sand = "cubeplanet:sand"
+gravel = "cubeplanet:gravel"
+snow = "cubeplanet:snow"
+water = "cubeplanet:water"
+log = "cubeplanet:log_oak"
+leaves = "cubeplanet:leaves_oak"
+log_birch = "cubeplanet:log_birch"
+leaves_birch = "cubeplanet:leaves_birch"
+log_spruce = "cubeplanet:log_spruce"
+leaves_spruce = "cubeplanet:leaves_spruce"
+log_cherry = "cubeplanet:log_cherry"
+leaves_cherry = "cubeplanet:leaves_cherry"
+clay = "cubeplanet:clay"
+slate = "cubeplanet:slate"
+limestone = "cubeplanet:limestone"
+
+# Weights sum to one per node across all landforms. Each triple goes
+# from low to high select, the three triples go from low to high phase.
+# Shares and density are fractions. Woodland (0..1, default 0) allows
+# crowns to close in sheltered groves. Grid pitch is 1, 2 or 4 metres.
+# Height 0..64 m, riser 0.01..1, jitter and carving 0..4096 m.
+# Soil depth 0..16 m, snow line -4096..4096 m.
+
+[[landform]]
+key = "snow_range"
+weights = [0.00, 0.00, 0.45, 0.00, 0.00, 0.25, 0.00, 0.00, 0.72]
+cliff_share = 0.28
+height = 36
+riser = 0.12
+mountain_share = 1
+grid = 1
+jitter_m = 0
+carve_m = 16
+top = "grass"
+rock = "slate"
+soil_m = 1
+snow_m = 305
+tree_density = 0.70
+
+[[landform]]
+key = "cliff_plateau"
+weights = [0.00, 0.20, 0.20, 0.00, 0.80, 0.22, 0.00, 0.17, 0.10]
+cliff_share = 1
+height = 64
+riser = 0.08
+mountain_share = 0.54
+grid = 1
+jitter_m = 0
+carve_m = 9
+top = "grass"
+rock = "stone"
+soil_m = 2
+snow_m = 398
+tree_density = 0.72
+
+[[landform]]
+key = "high_forest"
+woodland = 1
+weights = [0.00, 0.00, 0.12, 0.00, 0.15, 0.53, 0.00, 0.18, 0.08]
+cliff_share = 0.85
+height = 52
+riser = 0.09
+mountain_share = 0.92
+grid = 1
+jitter_m = 0
+carve_m = 12
+top = "grass"
+rock = "slate"
+soil_m = 3
+snow_m = 370
+tree_density = 1
+
+[[landform]]
+key = "stack_forest"
+woodland = 1
+weights = [0.00, 0.00, 0.00, 0.23, 0.05, 0.00, 0.06, 0.40, 0.00]
+cliff_share = 0.78
+height = 44
+riser = 0.12
+mountain_share = 0.43
+grid = 1
+jitter_m = 0
+carve_m = 10
+top = "grass"
+rock = "limestone"
+soil_m = 2
+snow_m = 440
+tree_density = 0.96
+
+[[landform]]
+key = "yellow_plain"
+weights = [0.15, 0.15, 0.00, 0.51, 0.00, 0.00, 0.09, 0.00, 0.00]
+cliff_share = 0
+height = 0
+riser = 1
+mountain_share = 0.04
+grid = 1
+jitter_m = 0
+carve_m = 1.3
+top = "grass"
+rock = "stone"
+soil_m = 3
+snow_m = 490
+tree_density = 0.25
+
+[[landform]]
+key = "brown_coast"
+weights = [0.08, 0.40, 0.00, 0.26, 0.00, 0.00, 0.11, 0.00, 0.00]
+cliff_share = 0.08
+height = 20
+riser = 0.17
+mountain_share = 0.1
+grid = 1
+jitter_m = 0
+carve_m = 2
+top = "clay"
+rock = "limestone"
+soil_m = 1
+snow_m = 465
+tree_density = 0
+
+[[landform]]
+key = "cold_upland"
+weights = [0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.74, 0.25, 0.10]
+cliff_share = 0.55
+height = 42
+riser = 0.14
+mountain_share = 0.82
+grid = 1
+jitter_m = 0
+carve_m = 8
+top = "grass"
+rock = "slate"
+soil_m = 1
+snow_m = 315
+tree_density = 0.35
+
+[[landform]]
+key = "dry_steppe"
+weights = [0.77, 0.25, 0.23, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00]
+cliff_share = 0.33
+height = 26
+riser = 0.1
+mountain_share = 0.38
+grid = 1
+jitter_m = 0
+carve_m = 5
+top = "grass"
+rock = "stone"
+soil_m = 1
+snow_m = 620
+tree_density = 0
+
+# Metres, degrees, branch diameter in blocks and leaf density per square metre.
+# Mature oak and spruce share one site per 24 m square. Sheltered stands
+# recruit smaller trees and bushes in the remaining 8 m cells.
+[[trees]]
+key = "oak"
+crown = "dome"
+height = [13.8, 18.0]
+radius = 9.6
+fork = 4.5
+diameter = [2, 2]
+angle_deg = 77.0
+gnarl = 0.27
+points = 87
+influence = 6.8
+kill = 1.58
+lump = 2.3
+aspect = 0.76
+leaves_per_m2 = 25.0
+
+[[trees]]
+key = "spruce"
+crown = "spire"
+height = [18.0, 34.0]
+# The lower sprays overlap across neighbouring 8 m planting cells.
+radius = 7.1
+fork = 4.3
+diameter = [1, 1]
+angle_deg = 94.0
+gnarl = 0.12
+points = 128
+influence = 5.5
+kill = 0.91
+lump = 1.96
+aspect = 0.84
+leaves_per_m2 = 9.0
+
+[[trees]]
+key = "birch"
+crown = "oval"
+height = [14.8, 21.6]
+radius = 4.65
+fork = 5.0
+diameter = [1, 1]
+angle_deg = 36.0
+gnarl = 0.19
+points = 58
+influence = 4.8
+kill = 1.17
+lump = 1.28
+aspect = 1.44
+leaves_per_m2 = 23.0
+
+[[trees]]
+key = "cherry"
+crown = "fan"
+height = [6.8, 10.5]
+radius = 6.2
+fork = 2.5
+diameter = [1, 2]
+angle_deg = 69.0
+gnarl = 0.32
+points = 64
+influence = 5.0
+kill = 1.15
+lump = 1.9
+aspect = 0.76
+leaves_per_m2 = 23.0
+
+[[trees]]
+key = "bush"
+crown = "mound"
+height = [1.65, 2.6]
+radius = 1.64
+fork = 0.5
+diameter = [1, 1]
+angle_deg = 65.0
+gnarl = 0.21
+points = 24
+influence = 1.9
+kill = 0.49
+lump = 1.48
+aspect = 0.99
+leaves_per_m2 = 26.0

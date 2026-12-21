@@ -4,7 +4,9 @@
 
 pub(crate) mod e5;
 pub(crate) mod lighting;
+pub(crate) mod plants;
 pub(crate) mod resolve;
+pub(crate) mod trees;
 
 pub(crate) use e5::{E5GraphOptions, graph_desc_e5};
 
@@ -83,6 +85,7 @@ pub(crate) struct GraphIds {
     pub(crate) hiz: PassId,
     pub(crate) cull_late: PassId,
     pub(crate) gbuffer_late: PassId,
+    pub(crate) plants: Option<PassId>,
     pub(crate) overdraw_pass: PassId,
     pub(crate) eclipse: Option<PassId>,
     pub(crate) lighting: PassId,
@@ -120,9 +123,8 @@ pub(crate) struct Pipelines {
 
 #[derive(Debug)]
 pub(crate) struct UniversePipelines {
-    pub(crate) lighting_active: wgpu::RenderPipeline,
-    pub(crate) lighting_eclipse: wgpu::RenderPipeline,
-    pub(crate) simple_lighting: [wgpu::RenderPipeline; 2],
+    /// Full and simple surfaces, each with and without a tiled eclipse.
+    pub(crate) e4: Option<[[wgpu::RenderPipeline; 2]; 2]>,
     pub(crate) eclipse: wgpu::ComputePipeline,
     pub(crate) limit_hdr: wgpu::RenderPipeline,
     pub(crate) composite_sky: wgpu::RenderPipeline,
@@ -408,6 +410,8 @@ pub(crate) fn create_pipelines(
     target_format: wgpu::TextureFormat,
     anisotropy: u16,
     universe: bool,
+    e5_only: bool,
+    painted: bool,
 ) -> Created {
     use wgpu::ShaderStages as S;
     let float = wgpu::TextureSampleType::Float { filterable: false };
@@ -432,16 +436,18 @@ pub(crate) fn create_pipelines(
         ],
     );
     let hiz_layouts = HiZLayouts::new(device);
+    let geometry_entries = [
+        uniform_entry::<GpuFrame>(0, S::VERTEX_FRAGMENT),
+        storage_entry(1, S::VERTEX, true),
+        storage_entry(2, S::VERTEX, true),
+        storage_entry(3, S::VERTEX, true),
+        // The fragments read their material from the table (voxel/gbuffer.wgsl).
+        storage_entry(4, S::VERTEX_FRAGMENT, true),
+        storage_entry(5, S::FRAGMENT, true),
+    ];
     let geometry_layout = layout(
         "voxel geometry",
-        &[
-            uniform_entry::<GpuFrame>(0, S::VERTEX_FRAGMENT),
-            storage_entry(1, S::VERTEX, true),
-            storage_entry(2, S::VERTEX, true),
-            storage_entry(3, S::VERTEX, true),
-            // The fragments read their material from the table (voxel/gbuffer.wgsl).
-            storage_entry(4, S::VERTEX_FRAGMENT, true),
-        ],
+        &geometry_entries[..5 + usize::from(painted)],
     );
     let filtering_sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
         binding,
@@ -466,7 +472,7 @@ pub(crate) fn create_pipelines(
         "voxel textures",
         &texture_entries[..5 + usize::from(universe)],
     );
-    let lighting_entries = [
+    let mut lighting_entries = [
         uniform_entry::<GpuFrame>(0, S::FRAGMENT | S::COMPUTE),
         texture_entry(1, float, d2),
         texture_entry(2, float, d2),
@@ -480,6 +486,11 @@ pub(crate) fn create_pipelines(
         },
         uniform_entry::<UniverseData>(5, S::VERTEX_FRAGMENT | S::COMPUTE),
     ];
+    if e5_only {
+        // The diffuse prepass also reads albedo and normal.
+        lighting_entries[1].visibility |= S::COMPUTE;
+        lighting_entries[2].visibility |= S::COMPUTE;
+    }
     let lighting_layout = layout(
         "voxel lighting",
         &lighting_entries[..5 + usize::from(universe)],
@@ -812,12 +823,18 @@ pub(crate) fn create_pipelines(
         ),
         lighting: lighting("voxel lighting", 0, false),
         universe: universe.then(|| UniversePipelines {
-            lighting_active: lighting("universe lighting", 1, false),
-            lighting_eclipse: lighting("eclipse lighting", 2, false),
-            simple_lighting: [
-                lighting("simple universe lighting", 1, true),
-                lighting("simple eclipse lighting", 2, true),
-            ],
+            e4: (!e5_only).then(|| {
+                [
+                    [
+                        lighting("universe lighting", 1, false),
+                        lighting("simple universe lighting", 1, true),
+                    ],
+                    [
+                        lighting("eclipse lighting", 2, false),
+                        lighting("simple eclipse lighting", 2, true),
+                    ],
+                ]
+            }),
             eclipse: compute_in(
                 "classify_eclipse",
                 &eclipse_compute_layout,
@@ -996,6 +1013,7 @@ pub(crate) fn graph_desc(universe: bool) -> (FrameGraphDesc, GraphIds) {
         hiz,
         cull_late,
         gbuffer_late,
+        plants: None,
         overdraw_pass,
         lighting,
         taa,

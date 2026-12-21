@@ -649,7 +649,15 @@ fn sampled_air(gpu: &GpuContext, cases: &[AirCase]) -> Vec<[f32; 4]> {
     };
     let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
     use wgpu::BindingResource::{Sampler, TextureView};
-    let body = set(0, &[entry(5, data.as_entire_binding())]);
+    // The air lookup reads the frame's ground mode. Zero is an offline view: no live-only rules.
+    let frame = uniform(&[0; 16384]);
+    let body = set(
+        0,
+        &[
+            entry(0, frame.as_entire_binding()),
+            entry(5, data.as_entire_binding()),
+        ],
+    );
     let air = set(
         3,
         &[
@@ -658,6 +666,7 @@ fn sampled_air(gpu: &GpuContext, cases: &[AirCase]) -> Vec<[f32; 4]> {
             entry(3, TextureView(&scatter)),
             entry(4, TextureView(&loss)),
             entry(8, Sampler(&sampler)),
+            entry(14, Sampler(&sampler)),
         ],
     );
     let target = Surface::new(gpu, count, 1, format);
@@ -982,17 +991,7 @@ fn pcf_tap(p: vec2f, gradient: vec2f, through: f32) -> f32 {
     return e5_shadow_tap(cascade_depth, cascade_foliage, texel_sampler, 0u,
                          vec2f(0.), 0.25, gradient, p, through);
 }
-fn patch_test(offset: vec2f) -> f32 {
-    let a = vec4f(0.,1.,2.,3.) / 16.;
-    let base = vec2i(12,21);
-    let p = vec2f(base) + vec2f(0.5) + offset;
-    return e5_shadow_patch_tap(a,a+0.25,a+0.5,a+0.75,base,p);
-}
 @fragment fn donor_test(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
-    if pixel.x > 3. {
-        return vec4f(patch_test(vec2f(0.)), patch_test(vec2f(0.75,1.5)),
-                     patch_test(vec2f(1.5,2.25)), patch_test(vec2f(2.5)));
-    }
     if pixel.x > 2. {
         return vec4f(pcf_tap(vec2f(0.5), vec2f(0.), 0.2),
                      pcf_tap(vec2f(0.5), vec2f(0.25), 0.),
@@ -1023,7 +1022,7 @@ fn patch_test(offset: vec2f) -> f32 {
     .join("\n");
     let format = wgpu::TextureFormat::Rgba32Float;
     let p = pipeline(&gpu, &source, "vertex", "donor_test", format);
-    let target = Surface::new(&gpu, 4, 1, format);
+    let target = Surface::new(&gpu, 3, 1, format);
     let depth = Surface::new(&gpu, 1, 1, wgpu::TextureFormat::Depth32Float);
     let leaves = Surface::new(&gpu, 1, 1, wgpu::TextureFormat::R8Unorm);
     let array_view = |s: &Surface| {
@@ -1063,10 +1062,7 @@ fn patch_test(offset: vec2f) -> f32 {
     gpu.queue.submit([enc.finish()]);
     let result = target.read(&gpu);
     let channels: &[f32] = bytemuck::cast_slice(&result);
-    assert_eq!(channels.len(), 16);
-    let (channels, patch) = channels.split_at(12);
-    // Bilinear interpolation reproduces the affine field (x + 4y) / 16 exactly.
-    assert_eq!(patch, [0., 0.421875, 0.65625, 0.78125]);
+    assert_eq!(channels.len(), 12);
     let (channels, pcf) = channels.split_at(4);
     for (&actual, want) in pcf.iter().zip([0.75, 0.4, 0.4375, 1., 0.2, 1., 0., 1.]) {
         approx(actual, want, 1e-5);

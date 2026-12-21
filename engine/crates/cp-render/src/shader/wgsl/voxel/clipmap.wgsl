@@ -5,6 +5,7 @@
 #include "common/material.wgsl"
 #include "voxel/ambient_sample.wgsl"
 #include "voxel/shadow_sample.wgsl"
+#include "voxel/tree_common.wgsl"
 #include "universe/light.wgsl"
 
 struct ClipmapUpdate {
@@ -26,6 +27,7 @@ struct ClipmapUpdate {
 @group(0) @binding(9) var<storage, read_write> field: array<atomic<u32>>;
 @group(0) @binding(10) var<storage, read_write> scratch: array<u32>;
 @group(0) @binding(11) var destination: texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(12) var<storage, read> crowns: array<TreeInstance>;
 
 fn cell_count() -> u32 {
     let n = clip.shape.x;
@@ -203,20 +205,28 @@ fn inject(cell: vec3i, level: u32, emission: vec3f, rebuild: bool, foliage: bool
 // Rasterise the quad on its largest projection. Loop bounds are clipped
 // before iteration, even for an LOD cell larger than the entire clipmap.
 fn voxelize_quad(item: DrawItem, object: Object, quad: vec2u, level: u32, rebuild: bool) {
-    let face = (quad.x >> 25u) & 7u;
-    let axis = face >> 1u;
-    let negative = (face & 1u) != 0u;
-    let extent = vec2f(f32(((quad.x >> 15u) & 31u)+1u),f32(((quad.x >> 20u) & 31u)+1u));
-    let xyz = vec3i(vec3u(quad.x & 31u,(quad.x >> 5u) & 31u,(quad.x >> 10u) & 31u));
-    let lattice = xyz + select(axis_unit(axis),vec3i(0),negative);
-    // Where the G-buffer draws the quad. A water top moves as a whole; the side of a sea keeps
-    // its cell, of which only the upper edge moves.
-    let mirrored = far_mirror(item.origin + lattice*item_cell_size(item),item_level(item),object);
-    let local = vec3f((item.origin-object.anchor) + lattice*item_cell_size(item) + mirrored)
-        + sea_move(item,object,xyz,lattice,mirrored,frame.body.w)*vec3f(axis_unit(axis));
+    let q = decode_quad(quad, item);
+    let axis = q.face >> 1u;
+    let negative = (q.face & 1u) != 0u;
+    var extent = vec2f(f32(q.width), f32(q.height));
+    let lattice = quad_lattice(q, vec2u(0u));
+    let point = item.origin + lattice * q.size;
+    var local = vec3f(point - object.anchor);
+    if land_radius(item) != 0i {
+        let high = item.origin + quad_lattice(q, vec2u(q.width, q.height)) * q.size;
+        let shift = plane_move(item, object, point);
+        local += shift;
+        let delta = plane_move(item, object, high) - shift;
+        extent += vec2f(axis_component(delta, (axis+1u)%3u),
+                        axis_component(delta, (axis+2u)%3u)) / f32(q.size);
+    } else {
+        let mirrored = far_mirror(point,item_level(item),object);
+        local = vec3f((point-object.anchor) + mirrored)
+            + sea_move(item,object,q.cell,lattice,mirrored,frame.body.w)*vec3f(axis_unit(axis));
+    }
     let m = object.local_to_render;
     let eye = clip.eye[level];
-    let scale = f32(item_cell_size(item))/eye.w;
+    let scale = f32(q.size)/eye.w;
     let u = axis_column(m,(axis+1u)%3u).xyz;
     let v = axis_column(m,(axis+2u)%3u).xyz;
     let normal = axis_column(m,axis).xyz * select(1.0,-1.0,negative);
@@ -251,13 +261,66 @@ fn voxelize_quad(item: DrawItem, object: Object, quad: vec2u, level: u32, rebuil
     }
 }
 
+// Most lobes span only a few cells on the coarser levels. Share a group
+// between four lobes. Each has independent lanes, including on a scroll.
+const LOBES_PER_GROUP: u32 = 4u;
+const LOBE_LANES: u32 = 64u / LOBES_PER_GROUP;
+
+// Atomic occupancy unions the ellipsoids used to grow the surface. The
+// sub-cell blend at the seams falls within the coverage margin below.
+fn voxelize_lobe(index: u32, level: u32, rebuild: bool, lane: u32) {
+    let tree = crowns[index];
+    let object = objects[u32(update.shift[1].w)];
+    if object_fade_level(object.flags) <= 8u ||
+       tree_level(tree.words[1].w, frame.scratch.w) <= 8u { return; }
+    let root = bitcast<vec3i>(tree.words[0].xyz);
+    let chart = tree_chart(tree);
+    let local = vec3f(root - object.anchor) + chart.origin + chart.axes * tree.words[1].xyz;
+    let m = object.local_to_render;
+    let eye = clip.eye[level];
+    let centre = eye.xyz + (m * vec4f(local, 1.0)).xyz / eye.w;
+    let u = (m * vec4f(chart.axes[0], 0.0)).xyz;
+    let v = (m * vec4f(chart.axes[1], 0.0)).xyz;
+    let w = (m * vec4f(chart.axes[2], 0.0)).xyz;
+    let radius = tree.words[2].xyz / eye.w + vec3f(0.35);
+    let span = abs(u)*radius.x + abs(v)*radius.y + abs(w)*radius.z;
+    let lower = vec3i(floor(eye.xyz)) - vec3i(i32(clip.shape.x)/2);
+    let upper = lower + vec3i(i32(clip.shape.x));
+    let lo = max(lower, vec3i(floor(centre-span)));
+    let hi = min(upper, vec3i(ceil(centre+span)));
+    if any(hi <= lo) { return; }
+    if !rebuild {
+        // On a scroll only the entering slabs need new occupancy. Reject
+        // fully resident bounds before visiting their individual cells.
+        let shift = update.shift[level].xyz;
+        if all(lo + shift >= lower) && all(hi + shift <= upper) { return; }
+    }
+    let extent = vec3u(hi-lo);
+    for (var i = lane; i < extent.x*extent.y*extent.z; i += LOBE_LANES) {
+        let cell = lo + vec3i(vec3u(i%extent.x, i/extent.x%extent.y, i/(extent.x*extent.y)));
+        let d = vec3f(cell) + vec3f(0.5) - centre;
+        let p = vec3f(dot(d,u), dot(d,v), dot(d,w)) / radius;
+        if dot(p,p) <= 1.0 {
+            inject(cell, level, vec3f(0.0), rebuild, true);
+        }
+    }
+}
+
 @compute @workgroup_size(64)
 fn cs_voxelize(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
     let index = group.x + 32768u*group.y;
     let level = group.z;
-    if index >= frame.cull.x { return; }
+    var caster = 0u;
+    if index >= frame.cull.x {
+        caster = (index - frame.cull.x) * LOBES_PER_GROUP + lane / LOBE_LANES;
+        if caster >= u32(update.shift[0].w) { return; }
+    }
     let rebuild = full_update();
     if !rebuild && all(update.shift[level].xyz == vec3i(0)) { return; }
+    if index >= frame.cull.x {
+        voxelize_lobe(caster, level, rebuild, lane % LOBE_LANES);
+        return;
+    }
     let item = items[index];
     let object = objects[item.object];
     if !included(item,object) { return; }

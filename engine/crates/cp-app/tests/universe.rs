@@ -2,11 +2,12 @@
 #![allow(clippy::print_stderr)] // Acceptance archives adapter skips and the measured U23 pixel differences.
 use cp_app::{
     cli,
+    content_check::Pack,
     json::Json,
     universe::{
         self,
         measure::metrics,
-        options::{self, ProbeName, RouteName, ShotSource, UniverseArgs},
+        options::{self, E4Args, ProbeName, RouteName, ShotSource, UniverseArgs},
     },
 };
 use cp_render::gpu::{GpuContext, GpuError, GpuOptions};
@@ -81,6 +82,7 @@ fn options_and_errors() {
         "shot --camera 0 --route transfer --time 0 --out p",
         "bench --route kiesel --frames 0 --out b",
         "bench --acceptance --check",
+        "shot --camera 0 --out p --pack-set live",
         "probe nope",
         "probe switch x",
         "bench --route night --route zoom --out b",
@@ -152,11 +154,14 @@ fn kiesel_600_frames_schema_3() {
         return;
     }
     let path = dir("kiesel").join("report.json");
-    let cmd = cli::Command::Universe(UniverseArgs::Bench {
-        route: RouteName::Kiesel,
-        check: false,
-        frames: Some(600),
-        out: path.clone(),
+    let cmd = cli::Command::Universe(E4Args {
+        command: UniverseArgs::Bench {
+            route: RouteName::Kiesel,
+            check: false,
+            frames: Some(600),
+            out: path.clone(),
+        },
+        pack_set: Some(Pack::Live),
     });
     cp_app::run(&cmd, &mut Vec::new()).unwrap();
     let report = Json::parse(&fs::read_to_string(path).unwrap()).unwrap();
@@ -231,9 +236,12 @@ fn transfer_repeat() {
     let [a, b] = ["a.png", "b.png"].map(|file| {
         let p = d.join(file);
         universe::run_command(
-            &UniverseArgs::Shot {
-                source: source.clone(),
-                out: p.clone(),
+            &E4Args {
+                command: UniverseArgs::Shot {
+                    source: source.clone(),
+                    out: p.clone(),
+                },
+                pack_set: Some(Pack::Live),
             },
             &mut Vec::new(),
         )
@@ -518,6 +526,7 @@ fn u23_high_repeated_transfer_shots_under_the_gpu_lock() {
                 },
                 settings: E5Settings::Tier(Tier::High),
                 scale: Default::default(),
+                pack_set: None,
             },
             &mut Vec::new(),
         )
@@ -560,6 +569,7 @@ fn own_scale_shot_renders_low_below_native_size_under_the_gpu_lock() {
             },
             settings: E5Settings::Tier(Tier::Low),
             scale,
+            pack_set: None,
         };
         universe::run_e5(&args, &mut Vec::new()).expect("capture the Low forest shot");
         let text = fs::read_to_string(directory.join(format!("{}.png.json", scale.id())))
@@ -577,6 +587,75 @@ fn own_scale_shot_renders_low_below_native_size_under_the_gpu_lock() {
     let diff = cp_app::metrics::image_difference(&native, &own, 1920, 1080);
     eprintln!("Low at 70 %: {}/{} pixels differ", diff.pixels, diff.total);
     assert!(diff.share() > 0.01, "the scale did not reach the renderer");
+}
+
+/// GELAENDE.md §8: the scenes of E2 and E3 and E4's renderer read nothing of `content/base`, not
+/// even its graphics tiers or clouds. The program runs beside a live pack whose files are all
+/// broken, so a single read would end the command. Their built-in copies are reached only by the
+/// same two readers.
+#[test]
+fn frozen_scenes_read_nothing_of_the_live_pack_under_the_gpu_lock() {
+    fn copy(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).expect("create the pack directory");
+        for entry in fs::read_dir(src).expect("read the frozen pack") {
+            let entry = entry.expect("read a pack entry");
+            let path = dst.join(entry.file_name());
+            if entry.file_type().expect("inspect a pack entry").is_dir() {
+                copy(&entry.path(), &path);
+            } else {
+                fs::copy(entry.path(), path).expect("copy a pack file");
+            }
+        }
+    }
+    fn break_files(dir: &Path) {
+        for entry in fs::read_dir(dir).expect("read the live copy") {
+            let path = entry.expect("read a live entry").path();
+            if path.is_dir() {
+                break_files(&path);
+            } else {
+                fs::write(path, "broken on purpose =").expect("break a live file");
+            }
+        }
+    }
+    let _guard = GPU.lock().expect("lock the frozen pack test GPU");
+    if !adapter() {
+        return;
+    }
+    let root = dir("broken-live-pack");
+    let frozen = cp_app::content_check::pack_dir(Pack::Frozen).expect("find the frozen pack");
+    copy(&frozen, &root.join("content/frozen/e4"));
+    copy(&frozen, &root.join("content/base"));
+    break_files(&root.join("content/base"));
+    let program = root.join(format!("cpe{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_cpe"), &program).expect("copy the program beside the packs");
+    let run = |line: &str| {
+        std::process::Command::new(&program)
+            .args(line.split_whitespace())
+            .current_dir(&root)
+            .output()
+            .expect("start the program")
+    };
+    for line in [
+        "shot --scene structures --width 320 --height 180 --out e2.png",
+        "shot --scene cube --width 320 --height 180 --out e3.png",
+        "universe shot --camera 0 --out e4.png",
+    ] {
+        let output = run(line);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{line}: {log}");
+    }
+    // The trap works: the game and the override do read the live pack.
+    for line in [
+        "universe shot --camera 0 --e5 --out live.png",
+        "universe shot --camera 0 --e5 --pack-set frozen --out live.png",
+        "universe shot --camera 0 --pack-set live --out live.png",
+    ] {
+        let output = run(line);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{line} ignored the broken pack");
+        assert!(!log.contains("panicked"), "{line}: {log}");
+    }
+    fs::remove_dir_all(root).expect("remove the broken pack");
 }
 
 #[test]

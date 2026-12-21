@@ -9,7 +9,8 @@
 //! quick subtree is empty are left out; children the class cache knows void are delivered
 //! without work; disk lookups for the others (all hits: done). Up to two children left to
 //! build are sampled one by one (two padded fills evaluate fewer columns than one family
-//! fill); three or more come from one `try_sample_padded_family`, each child's class from its
+//! fill). Two subdivided children already share a family fill to reuse the fine apron.
+//! Three or more come from one family fill, each child's class from its
 //! interior cells (all air Empty, all `OPAQUE` Opaque, else Mixed). Both paths give exactly the
 //! outcome of a single job for every child, because the family sample equals the padded sample
 //! cell for cell (cp-voxel, STREAMING.md §3.2).
@@ -98,6 +99,7 @@ struct Scratch {
     mesh: ChunkMesh,
     padded: Option<Box<[BlockStateId]>>,
     family: FamilyScratch,
+    samples: crate::subdivision::Samples,
 }
 
 impl Scratch {
@@ -107,6 +109,7 @@ impl Scratch {
             mesh: ChunkMesh::new(),
             padded: None,
             family: FamilyScratch::new(),
+            samples: crate::subdivision::Samples::default(),
         }
     }
 }
@@ -368,7 +371,10 @@ fn build_from_cells<B: MeshBackend>(
         .padded
         .take()
         .unwrap_or_else(|| vec![BlockStateId::AIR; PADDED_VOLUME].into_boxed_slice());
-    let padded = match snapshot.try_sample_padded_with(key, cancel, buffer) {
+    let padded = match scratch
+        .samples
+        .single(snapshot, key, request.cube.as_ref(), buffer, cancel)
+    {
         Ok(padded) => padded,
         Err(SampleCancelled { cells }) => {
             scratch.padded = Some(cells);
@@ -376,18 +382,10 @@ fn build_from_cells<B: MeshBackend>(
         }
     };
     ms.fill += ms_since(start);
-    let outcome = mesh_padded(
-        ctx,
-        request,
-        &padded,
-        store,
-        &mut scratch.mesher,
-        &mut scratch.mesh,
-        ms,
-    );
+    let outcome = mesh_padded(ctx, request, &padded, store, scratch, ms, cancel);
     let (_, cells, _) = padded.into_parts();
     scratch.padded = Some(cells);
-    Some(outcome)
+    outcome
 }
 
 /// The eight children of `parent`, see the [module documentation](self).
@@ -426,7 +424,15 @@ fn build_family<B: MeshBackend>(
             }
         }
     }
-    if need.count_ones() <= 2 {
+    // Two L4 misses also share one read of their L3 apron.
+    if need.count_ones() <= 1
+        || (need.count_ones() == 2
+            && request
+                .snapshot
+                .base()
+                .subdivision(parent.level - 1)
+                .is_none())
+    {
         for i in (0..8).filter(|i| need & (1 << i) != 0) {
             let outcome = build_from_cells(
                 ctx,
@@ -440,24 +446,25 @@ fn build_family<B: MeshBackend>(
             outcomes[i] = Some((outcome, Origin::Built));
         }
     } else {
-        let Scratch {
-            mesher,
-            mesh,
-            family,
-            ..
-        } = scratch;
         let start = Instant::now();
-        let padded = request
-            .snapshot
-            .try_sample_padded_family(parent, cancel, family)
+        let padded = scratch
+            .samples
+            .family(
+                &request.snapshot,
+                parent,
+                request.cube.as_ref(),
+                &mut scratch.family,
+                cancel,
+            )
             .ok()?;
         ms.fill += ms_since(start);
         for (i, child) in padded.into_iter().enumerate() {
             if need & (1 << i) != 0 {
-                let outcome = mesh_padded(ctx, request, &child, stores[i], mesher, mesh, &mut ms);
+                let outcome =
+                    mesh_padded(ctx, request, &child, stores[i], scratch, &mut ms, cancel)?;
                 outcomes[i] = Some((outcome, Origin::Built));
             }
-            family.recycle(child);
+            scratch.family.recycle(child);
         }
     }
     let mut items = Vec::with_capacity(8);
@@ -493,18 +500,36 @@ fn mesh_padded<B: MeshBackend>(
     request: &BuildRequest,
     padded: &PaddedChunk,
     store: Option<DiskKey>,
-    mesher: &mut Mesher,
-    mesh: &mut ChunkMesh,
+    scratch: &mut Scratch,
     ms: &mut BuildMs,
-) -> BuildOutcome<B::Mesh> {
+    cancel: &dyn Fn() -> bool,
+) -> Option<BuildOutcome<B::Mesh>> {
     let key = padded.key();
-    let class = class_of_cells(padded.cells(), &ctx.tables.flags);
+    let mut class = class_of_cells(padded.cells(), &ctx.tables.flags);
     if class == NodeClass::Empty {
         // All air: no cell of the chunk shows a face.
         store_void(ctx, store, class);
-        return void_outcome(&request.snapshot, key, class);
+        return Some(void_outcome(&request.snapshot, key, class));
     }
     let start = Instant::now();
+    if cancel() {
+        return None;
+    }
+    let changes = scratch.samples.patches(key);
+    if class == NodeClass::Opaque
+        && changes.iter().any(|(p, octet)| {
+            p.iter().all(|c| (0..32).contains(c))
+                && octet.iter().any(|s| {
+                    !ctx.tables
+                        .flags
+                        .get(s.index())
+                        .is_some_and(|f| f.contains(BlockFlags::OPAQUE))
+                })
+        })
+    {
+        class = NodeClass::Mixed;
+    }
+    let Scratch { mesher, mesh, .. } = scratch;
     let input = MeshInput {
         cells: padded.cells(),
         authored: padded.authored(),
@@ -515,29 +540,33 @@ fn mesh_padded<B: MeshBackend>(
             cull_group: &ctx.tables.cull_group,
         },
     };
-    if let Err(error) = mesher.mesh_into(&input, mesh) {
-        return BuildOutcome::Failed(format!("meshing {key:?}: {error}"));
+    if let Err(error) = mesher.mesh_refined_into(&input, &changes, mesh) {
+        return Some(BuildOutcome::Failed(format!("meshing {key:?}: {error}")));
     }
     ms.mesh += ms_since(start);
     let summary = summarize(mesh);
     if summary.quads == 0 {
         store_void(ctx, store, class);
-        return void_outcome(&request.snapshot, key, class);
+        return Some(void_outcome(&request.snapshot, key, class));
     }
     let start = Instant::now();
     let prepared = match ctx.backend.prepare(ChunkKey::new(request.grid, key), mesh) {
         Ok(prepared) => prepared,
-        Err(message) => return BuildOutcome::Failed(format!("preparing {key:?}: {message}")),
+        Err(message) => {
+            return Some(BuildOutcome::Failed(format!(
+                "preparing {key:?}: {message}"
+            )));
+        }
     };
     ms.prepare += ms_since(start);
     if let (Some(record), Some(writes), Some(disk)) = (store, &ctx.writes, &ctx.disk) {
         writes.push(record, disk.encode_value(class, mesh));
     }
-    BuildOutcome::Mesh {
+    Some(BuildOutcome::Mesh {
         class,
         mesh: prepared,
         summary,
-    }
+    })
 }
 
 /// The class of a padded chunk's 32³ interior cells: all air Empty, all `OPAQUE` Opaque, else
@@ -669,6 +698,9 @@ pub(crate) fn build_group_part<B: MeshBackend>(
 }
 
 // The tests print what they measure (as the other crates' measurement tests do).
+#[cfg(test)]
+mod timing;
+
 #[cfg(test)]
 #[allow(clippy::print_stdout)]
 mod tests {
@@ -1072,6 +1104,225 @@ mod tests {
         // The scratch was rebuilt and works.
         let again = build_group_part(&ctx, &members[..1], &AtomicBool::new(false));
         assert!(!matches!(again.items[0].2, BuildOutcome::Failed(_)));
+    }
+
+    #[test]
+    fn edits_suppress_the_same_parent_in_both_halos() {
+        fn overridden(snapshot: &VoxelSnapshot, key: LodKey, p: [i8; 3]) -> bool {
+            let [x, y, z] = p.map(i32::from);
+            let target = key.pos * 32 + IVec3::new(x, y, z);
+            let mut found = None;
+            snapshot.visit_overrides(key.level, cp_voxel::padded_cells(key), |at, state| {
+                if at == target {
+                    found = Some(state);
+                }
+            });
+            if let Some(state) = found {
+                assert_eq!(
+                    snapshot.sample_padded(key).cells()[padded_index(x, y, z)],
+                    state
+                );
+            }
+            found.is_some()
+        }
+        let mut world = hills_world(11);
+        let p = IVec3::new(-512, 512, 512);
+        // Two pairs of structural children survive downsampling to L4.
+        // The lone marker in the cell above leaves only its authored bit.
+        world.apply(&[0, 4, 8, 12, 16].map(|x| CellEdit {
+            cell: p + if x == 16 { IVec3::Y * 16 } else { IVec3::X * x },
+            state: BlockStateId(17),
+        }));
+        let snapshot = world.snapshot();
+        let owner = LodKey::containing(4, p);
+        assert!(overridden(&snapshot, owner, [0, 0, 0]));
+        assert!(overridden(
+            &snapshot,
+            LodKey::new(4, owner.pos - IVec3::X),
+            [32, 0, 0]
+        ));
+        assert!(overridden(
+            &snapshot,
+            LodKey::new(4, owner.pos - IVec3::Z),
+            [0, 0, 32]
+        ));
+        assert!(
+            snapshot
+                .override_layer(owner)
+                .unwrap()
+                .is_authored(cp_core::coords::cell_index(0, 1, 0))
+        );
+        assert!(!overridden(&snapshot, owner, [0, 1, 0]));
+        assert!(!overridden(
+            &snapshot,
+            LodKey::new(4, owner.pos - IVec3::X),
+            [32, 1, 0]
+        ));
+    }
+
+    #[test]
+    fn a_single_missing_half_cell_opens_the_boundary_quadrant() {
+        let tables = hills_tables();
+        let stone = BlockStateId(17);
+        let cells = vec![stone; PADDED_VOLUME];
+        let input = MeshInput {
+            cells: &cells,
+            authored: None,
+            level: 4,
+            tables: MeshTables {
+                flags: &tables.flags,
+                render: &tables.render,
+                cull_group: &tables.cull_group,
+            },
+        };
+        let mut mesher = Mesher::new();
+        let mut mesh = mesher.mesh(&input).unwrap();
+        let full = solid_faces(&mesh);
+        assert_eq!(full, 0x00ff_ffff);
+        let mut octet = [stone; 8];
+        octet[1] = BlockStateId::AIR;
+        mesher
+            .mesh_refined_into(&input, &[([31, 8, 8], octet)], &mut mesh)
+            .unwrap();
+        assert_eq!(solid_faces(&mesh), full & !1);
+    }
+
+    #[test]
+    fn refined_land_seals_each_l3_l4_seam() {
+        use crate::{CubeFrame, land_mesh_source, land_patches, walls::solid_towards};
+        use cp_core::{face::Face, math::DVec3};
+        use cp_worldgen::{CubeShape, land::LandSource};
+
+        // Rasterise the actual boundary rectangles on the common 8 m grid.
+        // Include only the wall direction allowed by the neighbour's summary.
+        fn boundary(mesh: &ChunkMesh, face: Face, scale: usize, walls: bool) -> [[bool; 64]; 64] {
+            let mut covered = [[false; 64]; 64];
+            for layer in [Layer::Opaque, Layer::Fluid] {
+                let wall = if walls {
+                    mesh.wall_quads(layer, face)
+                } else {
+                    &[]
+                };
+                for q in mesh.regular_quads(layer, face).iter().chain(wall) {
+                    let cell = q.cell_half();
+                    if cell[face.axis()] != if face.is_negative() { 0 } else { 63 } {
+                        continue;
+                    }
+                    let u = cell[face.u_axis()] as usize / scale;
+                    let v = cell[face.v_axis()] as usize / scale;
+                    for row in &mut covered[v..v + q.height_half() as usize / scale] {
+                        row[u..u + q.width_half() as usize / scale].fill(true);
+                    }
+                }
+            }
+            covered
+        }
+
+        let tables = hills_tables();
+        let shape = CubeShape {
+            edge: 40960,
+            grid_offset: 1365,
+            sea_level: 0.,
+        };
+        let cube = CubeFrame {
+            centre: DVec3::splat(1365.),
+            half_edge: 20480.,
+        };
+        let source = LandSource::from_toml(
+            14159,
+            shape,
+            include_str!("../../../cp-worldgen/content/base/land/heimat.toml"),
+            |key| {
+                let name = key.strip_prefix("cubeplanet:")?.trim_end_matches("_oak");
+                tables
+                    .state_keys
+                    .iter()
+                    .position(|k| k.strip_prefix("test:") == Some(name))
+                    .map(|id| BlockStateId(id as u32))
+            },
+            &tables.flags,
+        )
+        .unwrap();
+        let base = land_mesh_source(Arc::new(source.cover_from_three()), cube);
+        let mut mesher = Mesher::new();
+        let mut build = |key: LodKey| {
+            let mut cells = vec![BlockStateId::AIR; PADDED_VOLUME];
+            base.fill(key.level, cp_voxel::padded_cells(key), &mut cells, &|| {
+                false
+            })
+            .unwrap();
+            let edits = land_patches(&*base, key, Some(&cube), &|| false).unwrap();
+            let input = MeshInput {
+                cells: &cells,
+                authored: None,
+                level: key.level,
+                tables: MeshTables {
+                    flags: &tables.flags,
+                    render: &tables.render,
+                    cull_group: &tables.cull_group,
+                },
+            };
+            let mut mesh = ChunkMesh::new();
+            mesher.mesh_refined_into(&input, &edits, &mut mesh).unwrap();
+            let patches: std::collections::BTreeMap<_, _> = edits.into_iter().collect();
+            (mesh, move |p: [i32; 3]| {
+                let parent = p.map(|x| x >> (key.level - 3));
+                let [x, y, z] = parent;
+                let Some(children) = patches.get(&parent.map(|i| i as i8)) else {
+                    return cells[padded_index(x, y, z)];
+                };
+                let [a, b, c] = p.map(|d| (d & 1) as usize);
+                children[a + 2 * c + 4 * b]
+            })
+        };
+        let coarse = LodKey::containing(4, IVec3::new(2154, 610, 21967));
+        let (parent, coarse_state) = build(coarse);
+        assert!(parent.quads.iter().any(|q| q.is_half()));
+        let mut exposed = 0;
+        for face in [Face::PosX, Face::NegX, Face::PosY, Face::NegY] {
+            let other = LodKey::new(4, coarse.pos + face.normal());
+            for child in other.children() {
+                let offset = child.pos - other.pos * 2;
+                if offset[face.axis()] != i32::from(face.is_negative()) {
+                    continue;
+                }
+                let (fine, fine_state) = build(child);
+                let coarse_faces = boundary(
+                    &parent,
+                    face,
+                    1,
+                    !solid_towards(coarse, face, child, solid_faces(&fine)),
+                );
+                let fine_faces = boundary(
+                    &fine,
+                    face.opposite(),
+                    2,
+                    !solid_towards(child, face.opposite(), coarse, solid_faces(&parent)),
+                );
+                for v in 0..32 {
+                    for u in 0..32 {
+                        let edge = face.u_dir() * u + face.v_dir() * v;
+                        let mut p = offset * 32 + edge;
+                        let mut q = edge;
+                        p[face.axis()] = if face.is_negative() { 0 } else { 63 };
+                        q[face.axis()] = if face.is_negative() { 31 } else { 0 };
+                        let a = coarse_state(p.to_array()).is_air();
+                        let b = fine_state(q.to_array()).is_air();
+                        if a == b {
+                            continue;
+                        }
+                        exposed += 1;
+                        let visible = if a {
+                            fine_faces[v as usize][u as usize]
+                        } else {
+                            coarse_faces[p[face.v_axis()] as usize][p[face.u_axis()] as usize]
+                        };
+                        assert!(visible, "unsealed {face:?} at {p:?} / {q:?} in {child:?}");
+                    }
+                }
+            }
+        }
+        assert!(exposed > 0);
     }
 
     #[test]

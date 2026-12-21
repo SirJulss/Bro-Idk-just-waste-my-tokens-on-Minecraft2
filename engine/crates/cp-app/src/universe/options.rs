@@ -1,6 +1,7 @@
 //! CLI options for the universe viewer and measurements.
 use crate::{
     cli::{Subcommand, UsageError},
+    content_check::Pack,
     settings::ScalePolicy,
 };
 use cp_core::time::Tick;
@@ -8,8 +9,8 @@ use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
 mod e5;
 pub use e5::{
-    E5Args, E5Command, E5Instrument, E5Interface, E5Probe, E5Route, E5Settings, E5Shot,
-    E5ShotSource, ParsedUniverse,
+    E4Args, E5Args, E5Command, E5Instrument, E5Interface, E5Probe, E5Route, E5Settings, E5Shot,
+    E5ShotSource, LandView, ParsedUniverse, TreeLeaves, TreeLight, TreeSolo,
 };
 
 #[cfg(test)]
@@ -55,7 +56,7 @@ pub enum UniverseArgs {
     Run {
         route: Option<RouteName>,
         warp: u32,
-        start_tick: Tick,
+        start_tick: Option<Tick>,
         view: InitialView,
     },
     Shot {
@@ -142,7 +143,11 @@ fn tour(mut args: impl Iterator<Item = OsString>) -> Result<UniverseArgs, UsageE
 /// accepting E5 commands, even when the camera also exists in E4.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<UniverseArgs, UsageError> {
     match parse_with_settings(args)? {
-        ParsedUniverse::E4(args) => Ok(args),
+        ParsedUniverse::E4(E4Args {
+            command,
+            pack_set: None,
+        }) => Ok(command),
+        ParsedUniverse::E4(_) => Err(err("--pack-set requires a pack-aware caller")),
         ParsedUniverse::E5(_) => Err(err("--e5 requires a settings-aware caller")),
     }
 }
@@ -165,12 +170,15 @@ fn read_flags(args: impl Iterator<Item = OsString>, shot: bool) -> Result<Flags,
             "--e5" if shot => {
                 inline.or_else(|| args.next_if(|s| !s.as_encoded_bytes().starts_with(b"-")))
             }
-            "--e5" | "--check" | "--acceptance" | "--guarded" if inline.is_some() => {
-                return Err(err(format!("{flag} takes no value")));
+            "--e5" | "--check" | "--acceptance" | "--guarded" | "--no-leaves" | "--leaf-blocks" => {
+                if inline.is_some() {
+                    return Err(err(format!("{flag} takes no value")));
+                }
+                None
             }
-            "--e5" | "--check" | "--acceptance" | "--guarded" => None,
             "--out" | "--time" | "--frames" | "--route" | "--camera" | "--start-tick"
-            | "--warp" | "--view" | "--tier" | "--settings" | "--scale" => Some(
+            | "--warp" | "--view" | "--tier" | "--settings" | "--scale" | "--pack-set"
+            | "--species" | "--template" | "--distance" | "--angle" | "--light" => Some(
                 inline
                     .or_else(|| args.next())
                     .ok_or_else(|| err(format!("missing value for {flag}")))?,
@@ -184,7 +192,7 @@ fn read_flags(args: impl Iterator<Item = OsString>, shot: bool) -> Result<Flags,
             s.to_string_lossy().trim().is_empty()
                 || bytes == b"-h"
                 || bytes.starts_with(b"--")
-                || (!matches!(flag, "--out" | "--settings") && bytes.starts_with(b"-"))
+                || (!matches!(flag, "--out" | "--settings" | "--angle") && bytes.starts_with(b"-"))
         }) {
             return Err(err(format!("missing value for {flag}")));
         }
@@ -223,6 +231,15 @@ fn scale(flags: &mut Flags, command: &str) -> Result<ScalePolicy, UsageError> {
     ScalePolicy::from_id(&string(name)?).ok_or_else(|| err("--scale is native or own"))
 }
 
+fn pack_set(flags: &mut Flags) -> Result<Option<Pack>, UsageError> {
+    let Some(name) = flags.remove("--pack-set") else {
+        return Ok(None);
+    };
+    Pack::from_id(&string(name)?)
+        .map(Some)
+        .ok_or_else(|| err("--pack-set is live or frozen"))
+}
+
 fn probe(name: Option<OsString>) -> Result<E5Probe, UsageError> {
     let existing = match name.as_deref().and_then(|s| s.to_str()) {
         Some("positions") => ProbeName::Positions,
@@ -254,6 +271,23 @@ fn shot_source(
             let id = shot.to_str().ok_or_else(|| err("invalid E5 shot name"))?;
             if let Some(screen) = E5Interface::from_id(id) {
                 return Ok(E5ShotSource::Interface(screen));
+            }
+            if id == "colours" {
+                return Ok(E5ShotSource::Colours);
+            }
+            if id == "tree-solo" {
+                return TreeSolo::parse(flags).map(E5ShotSource::TreeSolo);
+            }
+            if id == "trees" {
+                let leaves = match (flags.remove("--no-leaves"), flags.remove("--leaf-blocks")) {
+                    (None, None) => TreeLeaves::Instances,
+                    (Some(_), None) => TreeLeaves::Bare,
+                    (None, Some(_)) => TreeLeaves::Blocks,
+                    (Some(_), Some(_)) => {
+                        return Err(err("--no-leaves and --leaf-blocks exclude each other"));
+                    }
+                };
+                return Ok(E5ShotSource::Trees { leaves });
             }
             if let Some(metres) = id.strip_prefix("night-air-") {
                 return metres
@@ -296,7 +330,7 @@ pub fn parse_with_settings(
     let command = args.next().unwrap_or_else(|| "run".into());
     let command = command.to_str().ok_or_else(|| err("invalid command"))?;
     if command == "tour" {
-        return tour(args).map(ParsedUniverse::E4);
+        return tour(args).map(|args| ParsedUniverse::E4(args.into()));
     }
     let probe_name = if command == "probe" {
         args.next()
@@ -319,14 +353,20 @@ pub fn parse_with_settings(
             command: E5Command::Acceptance,
             settings,
             scale,
+            pack_set: None,
         }));
     }
     if command == "bench" && flags.remove("--acceptance").is_some() {
+        let pack_set = pack_set(&mut flags)?;
         if e5.is_some() || !flags.is_empty() {
-            return Err(err("use bench --acceptance on its own"));
+            return Err(err("use bench --acceptance on its own or with --pack-set"));
         }
-        return Ok(ParsedUniverse::E4(UniverseArgs::Acceptance));
+        return Ok(ParsedUniverse::E4(E4Args {
+            command: UniverseArgs::Acceptance,
+            pack_set,
+        }));
     }
+    let pack_set = pack_set(&mut flags)?;
     let name = flags
         .remove("--route")
         .map(string)
@@ -352,14 +392,13 @@ pub fn parse_with_settings(
                 Some("telescope") => InitialView::Telescope,
                 _ => return Err(err("invalid view")),
             };
-            let start_tick = Tick(
-                flags
-                    .remove("--start-tick")
-                    .map(string)
-                    .transpose()?
-                    .map_or(Ok(0), |s| s.parse())
-                    .map_err(|_| err("invalid starting tick"))?,
-            );
+            let start_tick = flags
+                .remove("--start-tick")
+                .map(string)
+                .transpose()?
+                .map(|s| s.parse().map(Tick))
+                .transpose()
+                .map_err(|_| err("invalid starting tick"))?;
             E5Command::Run {
                 route: name,
                 warp,
@@ -388,17 +427,48 @@ pub fn parse_with_settings(
                 route: name.ok_or_else(|| err("missing --route"))?,
             }
         }
-        "shot" => E5Command::Shot {
-            source: shot_source(&mut flags, e5.as_ref(), name)?,
-            out: flags
-                .remove("--out")
-                .ok_or_else(|| err("missing --out"))?
-                .into(),
-        },
+        "shot" => {
+            let source = shot_source(&mut flags, e5.as_ref(), name)?;
+            if matches!(source, E5ShotSource::Trees { .. }) && pack_set == Some(Pack::Frozen) {
+                return Err(err("shot trees requires the live pack"));
+            }
+            if matches!(source, E5ShotSource::TreeSolo(_)) && pack_set == Some(Pack::Frozen) {
+                return Err(err("shot tree-solo requires the live pack"));
+            }
+            let out = match (flags.remove("--out"), source) {
+                (Some(path), _) => path.into(),
+                (None, E5ShotSource::TreeSolo(solo)) => solo.path(),
+                (None, E5ShotSource::Trees { leaves }) => match leaves {
+                    TreeLeaves::Instances => "target/e6-p4/trees.png".into(),
+                    TreeLeaves::Blocks => "target/e6-p4/trees-blocks.png".into(),
+                    TreeLeaves::Bare => "target/e6-p4/trees-bare.png".into(),
+                },
+                _ => return Err(err("missing --out")),
+            };
+            E5Command::Shot { source, out }
+        }
         _ => return Err(err(format!("unknown universe command {command}"))),
     };
     if let Some(flag) = flags.keys().next() {
         return Err(err(format!("unexpected {flag}")));
+    }
+    if pack_set == Some(Pack::Frozen)
+        && matches!(
+            result,
+            E5Command::Shot {
+                source: E5ShotSource::Named(
+                    E5Shot::Land(_)
+                        | E5Shot::EclipseFromSpace
+                        | E5Shot::EclipseFromHome
+                        | E5Shot::EclipseFromKiesel
+                        | E5Shot::EclipseRingFar
+                        | E5Shot::NightApproach
+                ),
+                ..
+            }
+        )
+    {
+        return Err(err("land and lunar views require --pack-set live"));
     }
     // Keep diagnostic captures entirely independent of player files, even
     // when an explicit path would otherwise be legal for a measurement.
@@ -417,8 +487,10 @@ pub fn parse_with_settings(
             command: result,
             settings,
             scale,
+            pack_set,
         }))
     } else {
-        result.into_e4().map(ParsedUniverse::E4)
+        let command = result.into_e4()?;
+        Ok(ParsedUniverse::E4(E4Args { command, pack_set }))
     }
 }

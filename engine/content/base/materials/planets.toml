@@ -1,0 +1,97 @@
+# Ground materials of the other planets. None takes a tint: each texture carries its own colour,
+# and only Heimat's grass, leaves and water follow the climate. Ice and glass are calm smears like
+# clay, made glossy by their roughness.
+
+[[material]]
+key = "cubeplanet:world_cinder_ash"
+texture = "cubeplanet:world_cinder_ash"
+
+[[material]]
+key = "cubeplanet:world_cinder_char"
+texture = "cubeplanet:world_cinder_char"
+
+[[material]]
+key = "cubeplanet:world_cinder_slag"
+texture = "cubeplanet:world_cinder_slag"
+
+[[material]]
+key = "cubeplanet:world_ignis_basalt"
+texture = "cubeplanet:world_ignis_basalt"
+
+[[material]]
+key = "cubeplanet:world_ignis_crust_top"
+texture = "cubeplanet:world_ignis_crust_top"
+
+[[material]]
+key = "cubeplanet:world_ignis_ground"
+texture = "cubeplanet:world_ignis_ground"
+
+[[material]]
+key = "cubeplanet:world_ignis_lava"
+texture = "cubeplanet:world_ignis_lava"
+emissive = 1.0
+
+[[material]]
+key = "cubeplanet:world_thalassa_salt"
+texture = "cubeplanet:world_thalassa_salt"
+
+[[material]]
+key = "cubeplanet:world_thalassa_crust_top"
+texture = "cubeplanet:world_thalassa_crust_top"
+
+[[material]]
+key = "cubeplanet:world_thalassa_brine"
+texture = "cubeplanet:world_thalassa_brine"
+flags = ["translucent"]
+
+[[material]]
+key = "cubeplanet:world_glacia_firn_top"
+texture = "cubeplanet:world_glacia_firn_top"
+
+[[material]]
+key = "cubeplanet:world_glacia_firn_side"
+texture = "cubeplanet:world_glacia_firn_side"
+
+[[material]]
+key = "cubeplanet:world_glacia_ice"
+texture = "cubeplanet:world_glacia_ice"
+roughness = 0.3
+
+[[material]]
+key = "cubeplanet:world_glacia_deep"
+texture = "cubeplanet:world_glacia_deep"
+roughness = 0.3
+
+[[material]]
+key = "cubeplanet:world_zephyr_crag"
+texture = "cubeplanet:world_zephyr_crag"
+
+[[material]]
+key = "cubeplanet:world_zephyr_lichen_top"
+texture = "cubeplanet:world_zephyr_lichen_top"
+
+[[material]]
+key = "cubeplanet:world_zephyr_vein"
+texture = "cubeplanet:world_zephyr_vein"
+
+[[material]]
+key = "cubeplanet:world_relikt_rust_top"
+texture = "cubeplanet:world_relikt_rust_top"
+
+[[material]]
+key = "cubeplanet:world_relikt_crag"
+texture = "cubeplanet:world_relikt_crag"
+
+[[material]]
+key = "cubeplanet:world_relikt_glass"
+texture = "cubeplanet:world_relikt_glass"
+roughness = 0.35
+
+[[material]]
+key = "cubeplanet:world_relikt_pale"
+texture = "cubeplanet:world_relikt_pale"
+
+[[material]]
+key = "cubeplanet:moss"
+texture = "cubeplanet:moss"
+tint = "grass"

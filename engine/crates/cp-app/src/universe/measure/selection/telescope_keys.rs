@@ -1,8 +1,8 @@
 //! U20's key comparison on the CPU: the `telescope` route's poses through the real streamer.
 //!
-//! The whole route at the bias 1.5 that E5's GPU time gives the eye on the ground reproduces the
-//! measured share exactly: 1,575 of 1,904 keys, 0.8272058823529411. At bias 1.0 the eye settles
-//! from the roots, holds nothing by hysteresis alone and gets its cut back without help.
+//! The eye first settles at bias 1.0, then plays at E5's ground bias of 1.5. This keeps
+//! keys by merge hysteresis alone. The shared budget releases distant ones to the scope,
+//! so the control must lose keys even though this route fixes the bias.
 use super::super::super::{
     TelescopeDesc,
     camera::look,

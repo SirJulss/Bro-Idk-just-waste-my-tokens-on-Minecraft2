@@ -15,6 +15,9 @@
 //! surface_gravity_m_s2 = 147.5       # mu = g * R² (R = radius, or half edge for cubes)
 //! rotation_period_s = 43200.0        # sidereal; or `tidally_locked = true` for children
 //! rotation_phase_deg = 0.0           # optional, default 0; not with tidally_locked
+//! locked_direction = [-1, 1, 1]      # optional, only with tidally_locked: the direction of the
+//!                                    # body (here a corner) that looks at its parent instead of
+//!                                    # its -X face (crate::Rotation::SynchronousToward)
 //! axial_tilt_deg = 0.0               # spin axis against the system's +Y, leaning to -X;
 //!                                    # tidally locked: against the orbit normal, leaning
 //!                                    # to the system's +Y (crate::Rotation::Synchronous)
@@ -98,6 +101,7 @@ const BODY_KEYS: &[&str] = &[
     "rotation_period_s",
     "rotation_phase_deg",
     "tidally_locked",
+    "locked_direction",
     "axial_tilt_deg",
     "orbit",
     "temperature_k",
@@ -620,21 +624,35 @@ fn parse_tint(text: &str) -> Option<[f64; 3]> {
 }
 
 fn rgb(r: &mut Reader<'_>, field: &'static str) -> Read<Option<[f64; 3]>> {
+    let words = [
+        "an RGB array",
+        "expected three channels",
+        "expected numeric RGB channels",
+    ];
+    triple(r, field, words)
+}
+/// An array of three numbers; `words` are what was expected, and the messages for a wrong count
+/// and for an element that is no number.
+fn triple(
+    r: &mut Reader<'_>,
+    field: &'static str,
+    words: [&'static str; 3],
+) -> Read<Option<[f64; 3]>> {
     let Some(e) = r.entry(field) else {
         return Ok(None);
     };
     let Value::Array(values) = &e.value else {
-        return Err(r.wrong_type(e, field, "an RGB array"));
+        return Err(r.wrong_type(e, field, words[0]));
     };
     if values.len() != 3 {
-        return Err(r.error(e.line, field, "expected three channels"));
+        return Err(r.error(e.line, field, words[1]));
     }
     let mut result = [0.0; 3];
     for (out, v) in result.iter_mut().zip(values) {
         *out = match v.value {
             Value::Float(x) => x,
             Value::Integer(i) if i.unsigned_abs() <= EXACT_INTEGER => i as f64,
-            _ => return Err(r.error(v.line, field, "expected numeric RGB channels")),
+            _ => return Err(r.error(v.line, field, words[2])),
         };
     }
     Ok(Some(result))
@@ -673,6 +691,19 @@ fn read_rotation(reader: &mut Reader<'_>) -> Read<Rotation> {
     let period = reader.optional_number("rotation_period_s")?;
     let locked = reader.optional_boolean("tidally_locked")?.unwrap_or(false);
     let phase = reader.optional_number("rotation_phase_deg")?;
+    let words = [
+        "an array of three numbers",
+        "expected three components",
+        "expected numeric components",
+    ];
+    let direction = triple(reader, "locked_direction", words)?;
+    if direction.is_some() && !locked {
+        return Err(reader.error(
+            reader.lines.of(Some("locked_direction")),
+            "locked_direction",
+            "only a body with `tidally_locked = true` keeps a direction towards its parent",
+        ));
+    }
     match (period, locked) {
         (Some(_), true) => Err(reader.error(
             reader.lines.of(Some("tidally_locked")),
@@ -687,9 +718,9 @@ fn read_rotation(reader: &mut Reader<'_>) -> Read<Rotation> {
         (None, true) if phase.is_some() => Err(reader.error(
             reader.lines.of(Some("rotation_phase_deg")),
             "rotation_phase_deg",
-            "a tidally locked body turns its -X face to its parent; it has no free phase",
+            "a tidally locked body keeps one side to its parent; it has no free phase",
         )),
-        (None, true) => Ok(Rotation::Synchronous),
+        (None, true) => Ok(direction.map_or(Rotation::Synchronous, Rotation::SynchronousToward)),
         (None, false) => Err(reader.error(
             reader.table.line,
             "rotation_period_s",

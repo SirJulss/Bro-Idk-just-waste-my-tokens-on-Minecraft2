@@ -83,9 +83,10 @@ fn compare_showcases(live: bool) {
             let mut command = Command::new(&binary);
             command.env_remove("CP_DXC").env_remove("CP_E4_I14_SHOTS");
             if live {
-                command.env("CP_E4_I14_SHOTS", "1").env("CP_LOG", "info");
+                command.env("CP_E4_I14_SHOTS", "1");
             }
             let result = command
+                .env("CP_LOG", "info")
                 .env(
                     "CP_BACKEND",
                     env::var_os("CP_BACKEND").unwrap_or_else(|| "vulkan".into()),
@@ -111,6 +112,10 @@ fn compare_showcases(live: bool) {
                 log.contains("I14: live renderer, universe inactive"),
                 live,
                 "{name}: wrong shot renderer: {log}"
+            );
+            assert!(
+                log.contains("content pack: frozen"),
+                "{name}: the references belong to the frozen pack: {log}"
             );
             let (w, h, actual) = pixels(&path);
             assert_eq!((w, h), (width, height));

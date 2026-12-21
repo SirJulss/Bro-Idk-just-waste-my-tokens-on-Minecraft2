@@ -8,7 +8,7 @@ pub(in crate::universe) fn original_ground(
     scene: &UniverseScene,
     image: &RgbaImage,
     path: &Path,
-    settings: Settings,
+    (settings, pack): (Settings, Pack),
 ) -> Result<(), Failure> {
     let pose = scene
         .showcase(16)
@@ -22,7 +22,7 @@ pub(in crate::universe) fn original_ground(
         .with("height", image.height);
     let mut name = path.as_os_str().to_owned();
     name.push(".ground.json");
-    let report = crate::universe::measure::e5_report(info, settings);
+    let report = crate::universe::measure::e5_report(info, settings, pack);
     write_file(Path::new(&name), report.render().as_bytes())
 }
 

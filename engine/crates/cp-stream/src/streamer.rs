@@ -782,11 +782,13 @@ impl<M: Clone + Send + 'static> Core<M> {
     /// or turns can change `inside_v` only for nodes that meet its demand frustum before or
     /// after, which become due (its distances are covered by the travel).
     fn ingest(&mut self, frame: &StreamFrame<'_>, produce: &mut dyn Produce<M>) {
-        let pressure_bias = if matches!(self.mode, StreamMode::Deterministic { .. }) {
-            1.0
+        let pressure = if matches!(self.mode, StreamMode::Deterministic { .. }) {
+            Pressure::default()
         } else {
-            self.pressure.bias()
+            self.pressure
         };
+        let pressure_bias = pressure.bias();
+        self.pressure.land_release = 1.;
         let mut full = false;
         let mut retarget: Vec<(usize, Turn)> = Vec::new();
         // The largest gain a node of an omni view can carry (the metric takes the larger one).
@@ -796,6 +798,8 @@ impl<M: Clone + Send + 'static> Core<M> {
         );
         let threshold_factor = self.config.merge_factor() / self.config.tau_px;
         let mut seen = vec![false; self.grids.len()];
+        let joint = ViewParams::joint_steps(frame.grids.iter().map(|g| g.snapshot.as_ref())) > 0;
+        let aside = frame.views.iter().any(|v| v.kind != ViewKind::Primary);
         for gf in frame.grids {
             let Some(g) = self.grid_slot(gf.grid) else {
                 log::warn!("cp-stream: frame names unknown grid {:?}", gf.grid);
@@ -811,14 +815,47 @@ impl<M: Clone + Send + 'static> Core<M> {
                 let Some(desc) = frame.views.iter().find(|d| d.id == view.view) else {
                     continue;
                 };
-                let bias = det::clamp(det::max(desc.lod_bias, pressure_bias), 1.0, 1.5);
+                let cube = self.grids[g].desc.cube.as_ref();
+                let secondary = joint
+                    && cube.is_some_and(|c| {
+                        let previous = self.grids[g]
+                            .views
+                            .iter()
+                            .find(|v| v.id == desc.id && v.kind == desc.kind)
+                            .and_then(|v| v.secondary);
+                        c.secondary(view.eye, previous)
+                    });
+                // The aggregate pressure bias must not undo the optical
+                // limit on a body seen through a second view.
+                let bias = det::clamp(
+                    if secondary {
+                        desc.lod_bias
+                    } else {
+                        det::max(desc.lod_bias, pressure_bias)
+                    },
+                    1.,
+                    1.5,
+                );
                 let mut params = ViewParams::new(
                     desc,
                     view,
                     &self.config,
                     bias,
-                    self.grids[g].desc.cube.as_ref(),
+                    cube,
+                    &gf.snapshot.base().identity().key,
+                    !secondary && pressure.level > u8::from(joint),
                 );
+                if params.land_pressure && !secondary && pressure.level == 1 + u8::from(joint) {
+                    self.pressure.land_release =
+                        det::max(self.pressure.land_release, params.bias / bias);
+                }
+                if joint && let Some(cube) = &self.grids[g].desc.cube {
+                    params.secondary = Some(secondary);
+                    // Deterministic mode fixes the bias. Admission still
+                    // shares the cut between sky and ground at the same
+                    // step as the skyline and silhouette levers.
+                    params.share_budget(cube, self.pressure.level, aside);
+                }
                 if self.eyepiece == Some((gf.grid, desc.id)) {
                     params.request_eyepiece_detail(self.config.tau_px);
                 }
@@ -852,6 +889,9 @@ impl<M: Clone + Send + 'static> Core<M> {
                     fov_y: v.fov_y,
                     aspect: v.aspect,
                     bias: v.bias,
+                    land_pressure: v.land_pressure,
+                    reserve: v.reserve,
+                    sky_pixel: v.sky_pixel,
                     kind: v.kind,
                     demand: v.demand,
                 })
@@ -867,6 +907,10 @@ impl<M: Clone + Send + 'static> Core<M> {
                         || now.focal != before.focal
                         || now.fov_y != before.fov_y
                         || now.aspect != before.aspect
+                        // The band's gain can change even at fixed bias.
+                        || now.land_pressure != before.land_pressure
+                        || now.reserve != before.reserve
+                        || now.sky_pixel != before.sky_pixel
                     {
                         full = true;
                     }
@@ -1183,6 +1227,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                 .is_some_and(|d| key.level >= d.min_level);
         BuildRequest {
             grid: grid.desc.grid,
+            cube: grid.desc.cube,
             kind: BuildKind::Single { key },
             snapshot: Arc::clone(&grid.snapshot),
             revisions,
@@ -2594,6 +2639,128 @@ mod tests {
         };
         test(&mut stream, grid, &mut ingest);
         stream.shutdown(&mut ImmediateSink(0));
+    }
+
+    #[test]
+    fn secondary_role_holds_across_the_half_edge_in_both_directions() {
+        let cube = crate::CubeFrame {
+            centre: DVec3::splat(21.),
+            half_edge: 1000.,
+        };
+        let mut previous = None;
+        for (height, expected) in [
+            (980., false),
+            (1010., false),
+            (1099., false),
+            (1100., true),
+            (1000., true),
+            (901., true),
+            (900., false),
+            (1080., false),
+        ] {
+            let eye = cube.centre - (height + cube.half_edge) * DVec3::Z;
+            let role = cube.secondary(eye, previous);
+            assert_eq!(role, expected, "altitude {height}");
+            previous = Some(role);
+        }
+    }
+
+    #[test]
+    fn joint_forecast_requires_land_and_another_grid() {
+        use crate::produce::tests_support::{ShapedCube, voxel_tables};
+        use cp_voxel::{VoxelWorld, WorldConfig};
+
+        let other = shaped_world().snapshot();
+        let land = VoxelWorld::new(
+            Arc::new(ShapedCube::land(1000)),
+            voxel_tables(),
+            WorldConfig::for_root_level(6),
+        )
+        .snapshot();
+        let steps = |grids: &[&VoxelSnapshot]| crate::Forecast::joint_steps(grids.iter().copied());
+        assert_eq!(steps(&[&land]), 0);
+        assert_eq!(steps(&[&other, &other]), 0);
+        assert_eq!(steps(&[&other, &land]), 4);
+        assert_eq!(steps(&[&land, &other]), 4);
+    }
+
+    // Use real ingestion and the admission clock. Only the cost of the
+    // stationary cut is modelled, by the area law used by the jump lever.
+    #[test]
+    fn stationary_land_pressure_does_not_cycle_for_sixty_seconds() {
+        use crate::produce::tests_support::{ShapedCube, voxel_tables};
+        use cp_voxel::{VoxelWorld, WorldConfig};
+        with_telescope(|s, grid, _| {
+            let snapshot = Arc::new(
+                VoxelWorld::new(
+                    Arc::new(ShapedCube::land(1000)),
+                    voxel_tables(),
+                    WorldConfig::for_root_level(6),
+                )
+                .snapshot(),
+            );
+            let desc = ViewDesc {
+                id: ViewId(0),
+                kind: ViewKind::Primary,
+                fov_y: std::f64::consts::FRAC_PI_3,
+                aspect: 16. / 9.,
+                viewport_px: [1920, 1080],
+                lod_bias: 1.,
+                priority_weight: 1.,
+            };
+            let pose = |s: &mut Streamer<RecordingBackend>, tick: u32, z: f64| {
+                let clock_ms = tick * 50;
+                let input = StreamFrame {
+                    frame: tick.into(),
+                    clock_ms,
+                    taa_cut: false,
+                    views: &[desc],
+                    grids: &[GridFrame {
+                        grid,
+                        snapshot: &snapshot,
+                        receipts: &[],
+                        views: &[GridView {
+                            view: desc.id,
+                            eye: DVec3::Z * z,
+                            view_to_grid: DQuat::IDENTITY,
+                            velocity: DVec3::ZERO,
+                            up: DVec3::Z,
+                            draw: true,
+                        }],
+                    }],
+                };
+                s.core.clock_ms = clock_ms;
+                s.core.ingest(&input, s.producer.as_mut());
+                s.core.grids[0].views[0].bias
+            };
+            let mut changes = Vec::new();
+            for tick in 1..=1200 {
+                let bias = pose(s, tick, 1002.);
+                let demand = 1.04 / (bias * bias);
+                let fill = det::min(demand, 1.);
+                let c = &mut s.core;
+                c.resident_count = (fill * f64::from(c.config.max_resident)) as u32;
+                c.in_frustum_count = (fill * f64::from(c.config.max_in_frustum)) as u32;
+                let before = c.pressure.level;
+                c.levers(demand > 1., fill, fill);
+                if before != c.pressure.level {
+                    changes.push((tick, c.pressure.level));
+                }
+            }
+            assert_eq!(changes.len(), 1, "{changes:?}");
+            assert_eq!(s.core.pressure.level, 1);
+            s.core.mode = StreamMode::Deterministic { latency_frames: 1 };
+            assert_eq!(pose(s, 1201, 1002.), 1.);
+            assert!(!s.core.grids[0].views[0].land_pressure);
+            s.core.mode = StreamMode::Inline;
+            for tick in 1202..=1260 {
+                pose(s, tick, 5000.);
+                s.core.resident_count = 64;
+                s.core.in_frustum_count = 30;
+                s.core.levers(false, 0.1, 0.1);
+            }
+            assert_eq!(s.core.pressure.level, 0);
+        });
     }
 
     fn detail(s: &Streamer<RecordingBackend>, level: u8, x: i32) -> (metric::Eval, f64) {

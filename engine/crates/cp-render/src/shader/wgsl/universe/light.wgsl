@@ -235,6 +235,7 @@ fn universe_self_shadow(slot: u32, local: vec3<f32>, dir: vec3<f32>) -> f32 {
 var<private> near_fast: bool;
 var<private> near_altitude: f32;
 var<private> near_curve: vec4f;
+var<private> flat_receiver: BodySurface;
 
 // The level surface under a pixel of N, off the fast face (edges, risers below the
 // slab, grazing light). The sun, the planetshine and the ambient scale of one pixel
@@ -420,10 +421,33 @@ fn e5_face_index(local: vec3f) -> u32 {
 // radiance of a white surface. The twin is space_light in light.rs.
 fn e5_space_light(slot: u32, k: u32, light: vec3f) -> vec3f {
     if universe.lights[slot].rim.z <= 0. { return vec3f(0.); }
+    return e5_space_fill(light, e5_space_sky(slot,k), e5_space_floor(slot));
+}
+
+fn e5_space_fill(light: vec3f, sky: vec3f, least: vec3f) -> vec3f {
     let luma = vec3f(0.2126,0.7152,0.0722);
-    let sky = e5_space_sky(slot, k);
-    let least = e5_space_floor(slot);
     return sky + least * saturate(1. - dot(light + sky, luma) / max(dot(least, luma), 1e-20));
+}
+
+// Only an airless live receiver can carry a diffuse umbral floor in haze.
+// The difference between the transmitted channels vanishes as the geometric
+// visibility overtakes the glow, including on the tiled eclipse path.
+fn e5_umbra_share(slot: u32, eclipse: vec3f) -> f32 {
+    let orbital = universe.lights[slot].haze.w;
+    if orbital <= 0. || universe.lights[slot].extinction_top.w > 0. || eclipse.r <= eclipse.g {
+        return 0.;
+    }
+    let glow = universe.occluders[universe.lights[slot].occluders.y].glow;
+    return orbital * saturate((eclipse.r - eclipse.g) / max(0.01 * (glow.r - glow.g), 1e-8));
+}
+
+fn e5_umbra_profile(slot: u32, position: vec3f) -> f32 {
+    let caster = universe.occluders[universe.lights[slot].occluders.y];
+    let offset = body_unrotate(caster.rotation, position - caster.centre.xyz);
+    let sun = body_unrotate(caster.rotation, normalize(universe.star.xyz - position));
+    let width = (abs(sun.yzx) + abs(sun.zxy)) * caster.half_extents.x;
+    let f = abs(cross(offset,sun)) / max(width,vec3f(1e-6));
+    return 0.55 + 0.45 * saturate(max(f.x,max(f.y,f.z)));
 }
 
 // The E5 receiver writes (face coverage, unresolved share, live). E4 and
@@ -445,7 +469,12 @@ fn e5_sunlit_face(rgb: vec3f) -> vec3f {
 
 // How far a live frame already shades the environment body as the far body that it becomes when
 // its neighbour takes over the environment (light.rs, handover). Zero in measured frames.
-fn e5_handover() -> f32 { return bitcast<f32>(universe.reserved_header[5].z); }
+fn e5_handover() -> f32 {
+    // Airless ground treats high sun as hard daylight and suppresses diffuse
+    // light. In the umbra use the orbital receiver as the eye leaves the
+    // surface, even before another body takes over the environment.
+    return max(bitcast<f32>(universe.reserved_header[5].z), e5_umbra_share(0u,pixel_eclipse));
+}
 
 fn universe_far_model(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
                       albedo: vec3<f32>, emissive: vec3<f32>, e5: bool, transmission: vec3f) -> vec4<f32> {
@@ -491,7 +520,18 @@ fn universe_far_model(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
         cosine = e5_relief_sun(slot,cosine,max(sine,0.),sine);
     }
     let eclipse = universe_eclipse(slot,position);
-    let direct = universe.lights[slot].solar_rgb.rgb * (cosine*horizon) * eclipse;
+    var direct = universe.lights[slot].solar_rgb.rgb * (cosine*horizon) * eclipse;
+    var umbra = 0.;
+    var profile = 1.;
+    if e5 {
+        umbra = e5_umbra_share(slot,eclipse);
+        if umbra > 0. {
+            profile = e5_umbra_profile(slot,position);
+            // From a dark meadow the capped direct term already exceeds
+            // the floor. Keep the same gradient in both regimes.
+            direct *= mix(1.,profile,umbra);
+        }
+    }
     var shine = universe.lights[slot].shine_rgb.rgb * max(dot(normal,universe.lights[slot].shine_dir.xyz),0.0);
     // The map's fill (§6.2) lights slot 0 here too, so the home body's night side stays readable
     // where the orbital shading takes over from the near shading (far.y); slots ≥ 1 keep none.
@@ -503,7 +543,13 @@ fn universe_far_model(slot: u32, position: vec3<f32>, sample_normal: vec3<f32>,
     }
     if e5 {
         let k = e5_face_index(s.local);
-        radiance += material * e5_space_light(slot, k, (direct+shine)/3.14159265359);
+        let light = (direct+shine)/3.14159265359;
+        if umbra > 0. {
+            let least = mix(e5_space_floor(slot), universe.lights[slot].haze.rgb * profile, umbra);
+            radiance += material * e5_space_fill(light, vec3f(0.), least);
+        } else {
+            radiance += material * e5_space_light(slot, k, light);
+        }
         radiance = e5_night_face(slot,s.up,material,radiance,1.);
     }
     // The orbital footprint already covers unresolved relief before N is
@@ -573,17 +619,25 @@ fn universe_near_face() -> NearFace {
 }
 
 fn universe_set_near_face(position: vec3f, face: NearFace) {
-    let light = universe.lights[0];
-    let local = body_unrotate(light.rotation, position - light.centre_radius.xyz);
+    let rotation = universe.lights[0].rotation;
+    let centre = universe.lights[0].centre_radius;
+    let local = body_unrotate(rotation, position - centre.xyz);
     let height = dot(local, face.axis.xyz);
     let other = abs(local) * (1. - abs(face.axis.xyz));
     let middle = max(other.x, max(other.y, other.z));
-    let altitude = height - light.centre_radius.w;
-    let shape = light.shadow.outer_shape;
+    let altitude = height - centre.w;
+    let shape = universe.lights[0].shadow.outer_shape;
     // On the unrounded face above the shrunken slab, outward rays cannot hit
     // this body. Edges, risers below the slab and inward grazing rays use §6.2.
     near_fast = face.axis.w > 0. && height > middle && height - middle >= 1.25 * shape.x &&
-                altitude >= -min(shape.w, light.shadow.inner_slab.y) && altitude <= shape.y;
+                altitude >= -min(shape.w, universe.lights[0].shadow.inner_slab.y) && altitude <= shape.y;
     near_altitude = altitude;
     near_curve = face.curve;
+    if simple_surface {
+        // A surviving simple pixel meets body_level_gradient's first
+        // return exactly. Reuse its face and altitude for diffuse sky
+        // and cloud fill. Keep it separate from the position-keyed
+        // cache, which other samples can overwrite.
+        flat_receiver = BodySurface(local, body_rotate(rotation, face.axis.xyz), altitude);
+    }
 }

@@ -1312,6 +1312,12 @@ pub(crate) mod tests_support {
     }
 
     impl ShapedCube {
+        pub(crate) fn land(half: i32) -> Self {
+            let mut source = Self::new(IVec3::ZERO, half);
+            source.identity.key = "cubeplanet:cube_land".into();
+            source
+        }
+
         pub(crate) fn new(centre: IVec3, half: i32) -> Self {
             Self::with_margin(centre, half, 0)
         }
@@ -1468,6 +1474,7 @@ pub(crate) mod tests_support {
     ) -> BuildRequest {
         BuildRequest {
             grid,
+            cube: None,
             kind,
             snapshot: Arc::clone(snapshot),
             revisions: [0; 8],

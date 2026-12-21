@@ -57,7 +57,16 @@ impl<'a> ResidentMesh<'a> {
         // The box of the chunk as it is drawn, as WGSL `item_bounds`: the far levels move its
         // upper corner with its planes.
         let edge = IVec3::splat(CHUNK_SIZE << self.level);
-        let edge = (edge + self.corners.mirror(self.origin + edge, self.level)).as_dvec3();
+        let lo = self
+            .corners
+            .plane_move(self.origin, self.level)
+            .min(cp_core::math::Vec3::ZERO)
+            .as_dvec3();
+        let edge = edge.as_dvec3()
+            + self
+                .corners
+                .plane_move(self.origin + edge, self.level)
+                .as_dvec3();
         let point = self.pose.frame_to_grid(eye) - self.origin.as_dvec3();
         if !point.is_finite() {
             return Err("non-finite ray mesh coordinates");
@@ -65,8 +74,8 @@ impl<'a> ResidentMesh<'a> {
         // Exact point-to-oriented-chunk distance, including negative axes and
         // cases where the chunk's min corner is outside the pickup radius.
         let mut squared = 0.;
-        for (axis, edge) in point.to_array().into_iter().zip(edge.to_array()) {
-            let d = axis - cp_core::det::clamp(axis, 0., edge);
+        for axis in 0..3 {
+            let d = point[axis] - cp_core::det::clamp(point[axis], lo[axis], edge[axis]);
             squared += d * d;
         }
         Ok(squared)
@@ -126,7 +135,8 @@ impl BlasInput {
         let mut indices = Vec::with_capacity(quads.len() * 6);
         let mut surfaces = Vec::with_capacity(quads.len());
         for (i, &quad) in quads.iter().enumerate() {
-            quad.validate().map_err(|_| "invalid packed ray quad")?;
+            quad.validate_at_level(level)
+                .map_err(|_| "invalid packed ray quad")?;
             let base = vertices.len() as u32;
             vertices.extend(
                 corners

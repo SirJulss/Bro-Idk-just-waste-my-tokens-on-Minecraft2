@@ -6,7 +6,8 @@
 //!
 //! Level `L+1` overrides are a pure function of the eight level-`L` composites and the base: a
 //! parent cell carries an override only if at least one of its children carries one and the
-//! downsampled result ([`crate::downsample_cell`]) differs from `base(L+1)`; it is authored
+//! downsampled result ([`crate::downsample_cell`] or a subdivided source's own
+//! parent rule) differs from `base(L+1)`. It is authored
 //! iff a child is. `composite(L) = O_L.or(base(L))`. [`EditStore::apply`] keeps this pyramid
 //! up to date synchronously, touching only the parent cells of changed cells, level by level.
 //! The simulation never reads levels above 0.
@@ -61,6 +62,8 @@ pub struct ClassChange {
 pub struct EditReceipt {
     /// The edit sequence number of this apply; every dirty key's revision is now this value.
     pub revision: u64,
+    /// A subdivided mesh also depends on child states in its fine apron,
+    /// even when the parent state and its authored bit do not change.
     /// Every chunk whose cells, authored mask or face halo changed, sorted: the level-0 chunks
     /// with changed cells, the face neighbours whose halo contains a cell whose state changed,
     /// and the same for every affected pyramid level. A chunk whose authored mask alone changed
@@ -412,6 +415,26 @@ impl EditStore {
                 chunk.blocks.set(index, change.state);
                 // A face halo carries states only: an authored bit alone never reaches it.
                 mark_halo_neighbours(&mut work.dirty, key, change.index);
+                if key.level < self.top_level
+                    && let Some(sub) = base.subdivision(key.level + 1)
+                {
+                    // Inverse of the padded fine footprint used by apron_stamp.
+                    let p = key.pos * CHUNK_SIZE
+                        + IVec3::from_array(index_to_cell(index).map(i32::from));
+                    let pad = IVec3::splat(sub.fine_padding());
+                    let lo = (p - pad) >> 6_i32;
+                    let hi = (p + pad) >> 6_i32;
+                    for y in lo.y..=hi.y {
+                        for z in lo.z..=hi.z {
+                            for x in lo.x..=hi.x {
+                                let parent = LodKey::new(key.level + 1, IVec3::new(x, y, z));
+                                if parent.is_valid() {
+                                    work.dirty.insert(parent);
+                                }
+                            }
+                        }
+                    }
+                }
                 if first_state_change.is_none() {
                     first_state_change = Some(change.index);
                 }
@@ -557,19 +580,24 @@ impl EditStore {
                             own
                         };
                     }
-                    let down = downsample_cell(
-                        &composite,
-                        cell.authored,
-                        parent.level,
-                        &self.tables.flags,
-                        &self.tables.lod,
-                    );
+                    let down = if let Some(sub) = base.subdivision(parent.level) {
+                        sub.parent_state(parent_cell, composite)
+                    } else {
+                        downsample_cell(
+                            &composite,
+                            cell.authored,
+                            parent.level,
+                            &self.tables.flags,
+                            &self.tables.lod,
+                        )
+                        .state
+                    };
                     let base_state =
                         tile.parent_cells[region_index(tile.parent_region, parent_cell)];
-                    if down.state == base_state {
+                    if down == base_state {
                         BlockStateId::UNCHANGED
                     } else {
-                        down.state
+                        down
                     }
                 }
                 _ => BlockStateId::UNCHANGED,

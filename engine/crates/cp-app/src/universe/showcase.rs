@@ -5,9 +5,15 @@ mod owner;
 use super::{camera::look, route::camera, *};
 use cp_core::{math::DVec3, time::Tick};
 use cp_universe::{PARSEC, RefFrame, SimTime};
-#[cfg(test)]
-pub(super) use e5::noon_test_view;
 pub use e5::{E5Capture, resolve_e5};
+pub(super) use e5::{NIGHT_ALTITUDES_KM, land_opening, night_approach};
+#[cfg(test)]
+pub(super) use e5::{land_pose, noon_test_view};
+
+#[cfg(test)]
+pub(super) fn heimat_rise_test_view(sys: &cp_universe::SystemDef, home: BodyId) -> RouteSample {
+    owner::resolve(sys, home, DVec3::ZERO, &|_, _, _, _| None, 32).unwrap()
+}
 
 #[cfg(test)]
 pub(super) fn relic_test_view(
@@ -284,6 +290,14 @@ pub(super) fn mid_totality(
     }
     None
 }
+/// `body`'s ground view at noon ([`owner::noon_ground`]); `None` for Heimat.
+pub(super) fn noon_ground(scene: &UniverseScene, body: &str) -> Option<RouteSample> {
+    owner::noon_ground(
+        scene.system(),
+        &|id, face, a, b| scene.surface_eye(id, face, a, b),
+        body,
+    )
+}
 pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
     SHOWCASE.get(i)?;
     if i >= FIXED_SHOTS {
@@ -437,8 +451,20 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
             );
         }
         13..=16 => {
+            let rotation = sys.body(r.moon).rotation;
+            let cornered = matches!(rotation, cp_universe::Rotation::SynchronousToward(_));
+            let near = rotation.near_side()?;
+            let half = sys.body(r.moon).reference_radius();
             let p = match i {
+                13 if cornered => near * (3f64.sqrt() * half + 20000.0),
                 13 => r.landing + DVec3::NEG_X * 20000.0,
+                // With a corner towards Heimat the face -Z never sees it; stand on +Z instead.
+                15 if cornered => {
+                    scene.surface_eye(r.moon, cp_core::face::Face::PosZ, -479.5, 600.5)?
+                }
+                16 if cornered => {
+                    scene.surface_eye(r.moon, cp_core::face::Face::PosZ, -479.5, 1360.5)?
+                }
                 15 => scene.surface_eye(r.moon, cp_core::face::Face::NegZ, -2475., 0.)?,
                 16 => scene.surface_eye(r.moon, cp_core::face::Face::NegZ, -2747.25, 1100.)?,
                 _ => r.landing,
@@ -458,6 +484,12 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
                     sys.gravity(r.moon).up(p)
                 },
             );
+            if matches!(i, 14 | 15) && cornered {
+                // Heimat, 35° high, above the horizon instead of in the middle of the frame.
+                let up = sys.gravity(r.moon).up(p);
+                let horizontal = (dir - up * up.dot(dir)).normalize();
+                s.camera.orientation = look(horizontal + up * 18f64.to_radians().tan(), up);
+            }
             if i == 16 {
                 let up = sys.gravity(r.moon).up(p);
                 let horizontal = (dir - up * up.dot(dir)).normalize();
@@ -548,13 +580,13 @@ pub(super) fn resolve(scene: &UniverseScene, i: usize) -> Option<RouteSample> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, source_systems};
 
     /// R1: shot 7's search lands in the middle of a total lunar eclipse in a night sky.
     #[test]
     fn shot_7_takes_the_middle_of_a_total_lunar_eclipse_at_night() {
         use crate::scene::cube::{HEIMAT, load_body};
-        let systems =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let systems = source_systems(Pack::Live);
         let (sys, home) = load_body(&systems, HEIMAT).unwrap();
         let moon = sys.find("cubeplanet:kiesel").unwrap();
         let ground = DVec3::Z * (sys.body(home).reference_radius() + 1.7);

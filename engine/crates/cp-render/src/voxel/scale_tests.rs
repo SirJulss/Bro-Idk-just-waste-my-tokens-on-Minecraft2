@@ -3,7 +3,7 @@ use super::*;
 use crate::atmosphere::Profile;
 use crate::settings::{RenderSettings, Tier};
 
-fn settings(render_scale: f32) -> RenderSettings {
+pub(super) fn settings(render_scale: f32) -> RenderSettings {
     RenderSettings {
         tier: Some(Tier::High),
         render_scale,

@@ -145,7 +145,9 @@ pub(super) fn record(
     receipt.push(".coast.json");
     crate::write_file(
         Path::new(&receipt),
-        super::e5_report(report, settings).render().as_bytes(),
+        super::e5_report(report, settings, session.pack)
+            .render()
+            .as_bytes(),
     )
 }
 

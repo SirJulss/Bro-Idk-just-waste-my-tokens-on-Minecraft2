@@ -548,6 +548,19 @@ fn e5_cloud_inside(surface: BodySurface) -> f32 {
     return 3.*envelope*e5_cloud_cover(surface.local,layer,0.,3u)*e5_cloud_fade()/(layer.y-layer.x);
 }
 
+// The standard 300 m layer has optical depth 0.075 even on a world
+// whose entire green column is only 0.03. In thin air and low sunlight,
+// limit that extra neutral haze to 6% of the body's vertical column.
+// The volume and the analytic fallback must use the same coefficient.
+fn e5_ground_fog_share() -> f32 {
+    if e5_face_width() <= 0. { return 1.; }
+    let tau = universe.lights[0].extinction_top.g;
+    let height = dot(universe.air.up_column.xyz, universe.lights[0].sun_angle.xyz);
+    let day = smoothstep(-0.04,0.08,height);
+    let strength = day * (1.-smoothstep(0.35,0.65,height)*smoothstep(0.03,0.075,tau));
+    return mix(1.,min(1.,0.8*tau),strength);
+}
+
 // A vertical column fraction difference gives mean molecular extinction
 // per metre. The second term is the analytic integral of §6.3's ground fog.
 // A one-metre derivative avoids cancellation on a horizontal segment.
@@ -555,7 +568,7 @@ fn e5_air_column_rate(h0:f32,h1:f32,air:vec4f,fog_share:f32) -> vec3f {
     let lo = max(0.,min(h0,h1));
     let hi = max(lo+1.,max(h0,h1));
     let gas = universe_column(lo,air.w)-universe_column(hi,air.w);
-    let fog = 0.075 * (exp(-lo/300.)-exp(-hi/300.));
+    let fog = (0.075 * e5_ground_fog_share()) * (exp(-lo/300.)-exp(-hi/300.));
     return (air.rgb*gas + vec3f(fog*fog_share))/(hi-lo);
 }
 

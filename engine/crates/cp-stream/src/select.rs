@@ -130,6 +130,8 @@ pub(crate) struct Prefetch {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Pressure {
     pub level: u8,
+    /// Largest land bias ratio that the next step down would undo.
+    pub land_release: f64,
     pub refused_since: Option<u32>,
     pub relaxed_since: Option<u32>,
     /// Frame clock of the last frame with a refused split.
@@ -1314,7 +1316,7 @@ impl<M: Clone + Send + 'static> Core<M> {
     /// the pressure bias before the count went over: the count falls with the square of the
     /// bias, and only a bias above the merge hysteresis frees chunks that were split at `b₀`. One step per half second took four seconds of refusals to get
     /// there (the `edge` route's corner, gate A2).
-    fn levers(&mut self, refused: bool, fill: f64, over: f64) {
+    pub(crate) fn levers(&mut self, refused: bool, fill: f64, over: f64) {
         let clock = self.clock_ms;
         let before = self.pressure.level;
         let merge_factor = self.config.merge_factor();
@@ -1397,7 +1399,11 @@ impl<M: Clone + Send + 'static> Core<M> {
             let calm = p
                 .last_pressure_ms
                 .is_none_or(|at| clock.wrapping_sub(at) >= calm_ms);
+            // Land jumps to the final bias in one step. Apply the same
+            // area estimate as on the way up, including the 30% margin
+            // for the restored silhouette and the other bodies' demand.
             let low = calm
+                && (p.land_release <= 1. || fill * p.land_release * p.land_release < 0.7)
                 && f64::from(self.resident_count) < 0.7 * f64::from(self.config.max_resident)
                 && f64::from(self.in_frustum_count) < 0.7 * f64::from(self.config.max_in_frustum);
             if low {
@@ -1493,6 +1499,7 @@ impl<M: Clone + Send + 'static> Core<M> {
                 .is_some_and(|d| level >= d.min_level);
         BuildRequest {
             grid: grid.desc.grid,
+            cube: grid.desc.cube,
             kind,
             snapshot: grid.snapshot.clone(),
             revisions,

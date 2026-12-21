@@ -96,12 +96,12 @@ pub(super) fn for_bench(
     name: RouteName,
     count: u32,
     check: bool,
-    settings: Option<super::Settings>,
+    setup: super::Setup,
 ) -> Result<Json, Failure> {
-    if check || settings.is_some() {
+    if check || setup.settings.is_some() {
         return Ok(Json::Null);
     }
-    replay(name, count)
+    replay(name, count, setup)
 }
 
 #[test]
@@ -113,14 +113,18 @@ fn g6_does_not_mix_an_e4_control_into_a_paced_e5_capture() {
         (RouteName::Forest, false, Some(settings)),
         (RouteName::Orbit, true, Some(settings)),
     ] {
-        assert_eq!(for_bench(name, 3, check, settings).unwrap(), Json::Null);
+        let setup = super::Setup {
+            settings,
+            ..super::Setup::e4()
+        };
+        assert_eq!(for_bench(name, 3, check, setup).unwrap(), Json::Null);
     }
 }
 
 /// Pair two submissions of the same prepared scene with the same unjittered camera,
 /// clock, legacy lighting inputs and item buffers. Only the 8 KiB universe table changes.
-pub(super) fn replay(name: RouteName, count: u32) -> Result<Json, Failure> {
-    let mut s = Session::configured(StreamMode::DETERMINISTIC, Some(false))?;
+pub(super) fn replay(name: RouteName, count: u32, setup: super::Setup) -> Result<Json, Failure> {
+    let mut s = Session::open_render(StreamMode::DETERMINISTIC, Some(false), false, setup)?;
     let route = s.scene.route(name)?;
     let first = route.sample(0.);
     s.settle(&first)?;

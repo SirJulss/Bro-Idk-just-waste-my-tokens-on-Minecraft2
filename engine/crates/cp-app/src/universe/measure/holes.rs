@@ -631,9 +631,75 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires staged land pack"]
+    fn staged_l19_land_rays_match_full_resolution() {
+        use crate::universe::generators;
+        let engine = generators::staged_engine();
+        let (sys, home) = crate::scene::cube::load_body(
+            &engine.assets.packs()[0].join("systems"),
+            crate::scene::cube::HEIMAT,
+        )
+        .unwrap();
+        let (_, base) = generators::render(&sys, home, &engine).unwrap();
+        assert_eq!(base.identity().key, "cubeplanet:cube_land");
+        let cube = sys.body(home).cube().unwrap();
+        let snapshot = VoxelWorld::new(
+            base,
+            engine.assets.voxel_tables(),
+            WorldConfig::for_root_level(cube.root_level()),
+        )
+        .snapshot();
+        for (u, v) in [
+            (789.5, -754.5),
+            (-893.5, 2616.5),
+            (cube.half_edge() - 40.5, 2.5),
+        ] {
+            let above = cube.body_to_lattice(DVec3::new(u, v, cube.half_edge() + 600.));
+            let mut hits = 0;
+            for (a, b) in (-3..=3).flat_map(|a| (-3..=3).map(move |b| (a, b))) {
+                let centre = DVec3::new(f64::from(a) * 0.25, f64::from(b) * 0.25, -1.);
+                // Check both sides of grid-aligned grazing rays as well as the centre.
+                for side in [-1., 0., 1.] {
+                    let dir = (centre + side * DVec3::new(0.000317, -0.000531, 0.)).normalize();
+                    let direct = snapshot.raycast(above, dir, 4000.);
+                    let mut oracle = None;
+                    for root in cp_stream::RootSet::body(cube.root_level()).keys() {
+                        first_hit(&snapshot, root, above, dir, &mut oracle);
+                    }
+                    // L19 counts occupied rays. Restarting a DDA at a chunk
+                    // can pick the other incident voxel at an exact edge.
+                    assert_eq!(direct.is_some(), oracle.is_some(), "{above} {dir}");
+                    if let (Some(hit), Some((t, cell))) = (&direct, oracle) {
+                        for (d, p) in [(hit.distance, hit.cell), (t, cell)] {
+                            let local = above + dir * d - p.as_dvec3();
+                            assert!(local.min_element() >= -1e-5 && local.max_element() <= 1.00001);
+                        }
+                        if (hit.distance - t).abs() >= 1e-5 {
+                            // Only a zero-length intersection with the earlier
+                            // voxel can depend on axis tie order. Prove that
+                            // even its slightly expanded box is grazed.
+                            assert_eq!(side, 0.);
+                            let early = if hit.distance < t { hit.cell } else { cell }.as_dvec3();
+                            let (enter, leave) = slab(
+                                above,
+                                dir,
+                                early - DVec3::splat(1e-8),
+                                early + DVec3::splat(1.00000001),
+                            )
+                            .unwrap();
+                            assert!(leave - enter < 1e-6, "{above} {dir} {enter}..{leave}");
+                        }
+                    }
+                    hits += usize::from(direct.is_some());
+                }
+            }
+            assert!(hits > 0);
+        }
+    }
+
+    #[test]
     fn the_octree_walk_and_the_chunk_walk_agree_with_the_level_zero_raycast() {
-        let engine = crate::stage::Engine::new().unwrap();
-        let (sys, home) = crate::universe::tests::home();
+        let (engine, sys, home) = crate::universe::tests::frozen();
         let (source, base) = crate::universe::generators::build(&sys, home, &engine).unwrap();
         let cube = sys.body(home).cube().unwrap();
         let snapshot = VoxelWorld::new(
@@ -686,8 +752,7 @@ mod tests {
     /// six faces of every body, so no level border is a step on open water.
     #[test]
     fn covered_seas_are_drawn_at_the_sea_level_on_every_face() {
-        let engine = crate::stage::Engine::new().unwrap();
-        let (sys, home) = crate::universe::tests::home();
+        let (engine, sys, home) = crate::universe::tests::frozen();
         let tables = engine.assets.voxel_tables();
         let mut beyond_half = 0;
         for id in sys.ids() {
@@ -773,8 +838,7 @@ mod tests {
     /// the sea level, 85 m outside the cell's lattice place.
     #[test]
     fn the_chunk_walk_meets_mirrored_far_cells_where_they_are_drawn() {
-        let engine = crate::stage::Engine::new().unwrap();
-        let (sys, home) = crate::universe::tests::home();
+        let (engine, sys, home) = crate::universe::tests::frozen();
         let (source, base) = crate::universe::generators::render(&sys, home, &engine).unwrap();
         let mirror = drawn_planes(&source);
         let cube = sys.body(home).cube().unwrap();

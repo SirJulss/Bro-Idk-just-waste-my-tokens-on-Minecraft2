@@ -134,6 +134,13 @@ fn quiet_frames(before: u32, flags: u32) -> u32 {
     if flags == 0 { (before + 1).min(255) } else { 0 }
 }
 
+// One workgroup per mesh item or four field lobes, with the clip level in Z.
+// The X stride is shared with cs_voxelize, including on the last row.
+fn voxel_grid(items: u32, lobes: u32) -> [u32; 2] {
+    let sources = items + lobes.div_ceil(4);
+    [sources.min(32_768), sources.div_ceil(32_768)]
+}
+
 const _: () = assert!(CLIPMAP_FRAME_BYTES == 80);
 
 fn invalid(reason: &'static str) -> FrameGraphError {
@@ -166,9 +173,13 @@ pub struct ClipmapView<'a> {
 
 #[derive(Debug)]
 struct Bindings {
-    source: [wgpu::Buffer; 6],
+    source: [wgpu::Buffer; 7],
+    work: [wgpu::Buffer; 3],
     update: wgpu::Buffer,
     group: wgpu::BindGroup,
+    tree_count: u32,
+    tree_object: u32,
+    trees_changed: bool,
 }
 
 /// Local occupancy, sky visibility and block light, with persistent GPU history.
@@ -206,8 +217,18 @@ impl Clipmap {
         let capacity = u32::try_from(items.size() / size_of::<GpuDrawItem>() as u64)
             .map_err(|_| invalid("too many clipmap items"))?;
         let storage = Storage::checked(gpu, settings, capacity)?;
-        let source = [frame, items, objects, universe, quads, materials.buffer()].map(Clone::clone);
-        let shader = ShaderLibrary::builtin().create_module(gpu, "voxel/clipmap.wgsl")?;
+        // Without trees, reuse a read-only binding. No extra storage or dispatch.
+        let source = [
+            frame,
+            items,
+            objects,
+            universe,
+            quads,
+            materials.buffer(),
+            objects,
+        ]
+        .map(Clone::clone);
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/clipmap.wgsl")?;
         capture(gpu, "light clipmap", |device| {
             let uniform = |size| {
                 device.create_buffer(&wgpu::BufferDescriptor {
@@ -226,7 +247,8 @@ impl Clipmap {
             let update = uniform(size_of::<Update>() as u64);
             let uniform = uniform(CLIPMAP_FRAME_BYTES);
             let layout = group_layout(device);
-            let (volume, group) = resources(device, &layout, storage, &source, &uniform, &update);
+            let (volume, work, group) =
+                resources(device, &layout, storage, &source, &uniform, &update);
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("clipmap"),
                 bind_group_layouts: &[Some(&layout)],
@@ -256,8 +278,12 @@ impl Clipmap {
                 pipelines,
                 bindings: Bindings {
                     source,
+                    work,
                     update,
                     group,
+                    tree_count: 0,
+                    tree_object: 0,
+                    trees_changed: false,
                 },
                 storage,
                 capacity,
@@ -299,16 +325,17 @@ impl Clipmap {
     ) -> Result<(), RenderError> {
         let storage = Storage::checked(gpu, settings, self.capacity)?;
         if storage != self.storage {
-            (self.volume, self.bindings.group) = capture(gpu, "resize clipmap", |device| {
-                resources(
-                    device,
-                    &self.pipelines[0].get_bind_group_layout(0),
-                    storage,
-                    &self.bindings.source,
-                    &self.uniform,
-                    &self.bindings.update,
-                )
-            })?;
+            (self.volume, self.bindings.work, self.bindings.group) =
+                capture(gpu, "resize clipmap", |device| {
+                    resources(
+                        device,
+                        &self.pipelines[0].get_bind_group_layout(0),
+                        storage,
+                        &self.bindings.source,
+                        &self.uniform,
+                        &self.bindings.update,
+                    )
+                })?;
             self.storage = storage;
             self.previous = None;
             if storage.levels == 0 {
@@ -319,6 +346,38 @@ impl Clipmap {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Append the crown field prefix to voxelisation. Even a removal must
+    /// invalidate the previous field so a cut bough stops occluding the sky.
+    pub(crate) fn set_trees(
+        &mut self,
+        gpu: &GpuContext,
+        trees: Option<(&wgpu::Buffer, u32, u32)>,
+    ) -> Result<(), RenderError> {
+        let b = &mut self.bindings;
+        let (buffer, count, object) = trees.unwrap_or((&b.source[2], 0, 0));
+        if buffer != &b.source[6] {
+            let mut source = b.source.clone();
+            source[6] = buffer.clone();
+            b.group = capture(gpu, "clipmap crowns", |device| {
+                bind(
+                    device,
+                    &self.pipelines[0].get_bind_group_layout(0),
+                    &source,
+                    &self.uniform,
+                    &b.update,
+                    &self.volume,
+                    &b.work,
+                )
+            })?;
+            b.source = source;
+        }
+        b.tree_count = count;
+        b.tree_object = object;
+        // Refresh occupancy like a changed mesh. Keep the toroidal history.
+        b.trees_changed = true;
         Ok(())
     }
 
@@ -352,9 +411,13 @@ impl Clipmap {
         } else {
             self.previous
         };
-        let (mut info, shift) = movement(storage, position, previous);
+        let (mut info, mut shift) = movement(storage, position, previous);
+        // Movement uses only xyz. Keep the existing update uniform size.
+        shift[0][3] = self.bindings.tree_count as i32;
+        shift[1][3] = self.bindings.tree_object as i32;
         info.shape[2] = generation;
         if view.dirty
+            || self.bindings.trees_changed
             || self.previous_count != view.item_count
             || view.emission != self.previous_emission
         {
@@ -381,13 +444,10 @@ impl Clipmap {
         }
         compute.set_pipeline(clear);
         compute.dispatch_workgroups(blocks, blocks, blocks * levels);
-        if view.item_count > 0 {
+        let [columns, rows] = voxel_grid(view.item_count, self.bindings.tree_count);
+        if rows > 0 {
             compute.set_pipeline(voxelize);
-            compute.dispatch_workgroups(
-                view.item_count.min(32768),
-                view.item_count.div_ceil(32768),
-                levels,
-            );
+            compute.dispatch_workgroups(columns, rows, levels);
         }
         for count in [levels.min(2), 1] {
             for pipeline in [ping, pong] {
@@ -398,6 +458,7 @@ impl Clipmap {
         compute.set_pipeline(publish);
         compute.dispatch_workgroups(blocks, blocks, blocks * levels);
         self.previous = Some(position);
+        self.bindings.trees_changed = false;
         self.previous_count = view.item_count;
         self.previous_emission = view.emission;
         self.generation = generation;
@@ -432,8 +493,9 @@ fn group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             format: wgpu::TextureFormat::Rgba8Unorm,
             view_dimension: wgpu::TextureViewDimension::D3,
         },
+        buffer(read, size_of::<super::TreeInstance>()),
     ];
-    let entries: [_; 12] = std::array::from_fn(|i| wgpu::BindGroupLayoutEntry {
+    let entries: [_; 13] = std::array::from_fn(|i| wgpu::BindGroupLayoutEntry {
         binding: i as u32,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: types[i],
@@ -449,10 +511,10 @@ fn resources(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     s: Storage,
-    source: &[wgpu::Buffer; 6],
+    source: &[wgpu::Buffer; 7],
     uniform: &wgpu::Buffer,
     update: &wgpu::Buffer,
-) -> (wgpu::TextureView, wgpu::BindGroup) {
+) -> (wgpu::TextureView, [wgpu::Buffer; 3], wgpu::BindGroup) {
     let label = Some("clipmap");
     let volume = device
         .create_texture(&wgpu::TextureDescriptor {
@@ -470,7 +532,7 @@ fn resources(
             view_formats: &[],
         })
         .create_view(&Default::default());
-    let [metadata, radiance, scratch] = [s.flags_bytes(), s.radiance, s.scratch].map(|size| {
+    let work = [s.flags_bytes(), s.radiance, s.scratch].map(|size| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label,
             size,
@@ -478,25 +540,38 @@ fn resources(
             mapped_at_creation: false,
         })
     });
-    let [frame, items, objects, universe, quads, materials] = source;
+    let group = bind(device, layout, source, uniform, update, &volume, &work);
+    (volume, work, group)
+}
+
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    source: &[wgpu::Buffer; 7],
+    uniform: &wgpu::Buffer,
+    update: &wgpu::Buffer,
+    volume: &wgpu::TextureView,
+    work: &[wgpu::Buffer; 3],
+) -> wgpu::BindGroup {
+    let [frame, items, objects, universe, quads, materials, trees] = source;
+    let [metadata, radiance, scratch] = work;
     let buffers = [
-        frame, uniform, update, items, objects, universe, quads, materials, &metadata, &radiance,
-        &scratch,
+        frame, uniform, update, items, objects, universe, quads, materials, metadata, radiance,
+        scratch,
     ];
-    let entries: [_; 12] = std::array::from_fn(|i| wgpu::BindGroupEntry {
+    let entries: [_; 13] = std::array::from_fn(|i| wgpu::BindGroupEntry {
         binding: i as u32,
-        resource: if i < buffers.len() {
-            buffers[i].as_entire_binding()
-        } else {
-            wgpu::BindingResource::TextureView(&volume)
+        resource: match i {
+            11 => wgpu::BindingResource::TextureView(volume),
+            12 => trees.as_entire_binding(),
+            _ => buffers[i].as_entire_binding(),
         },
     });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label,
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("clipmap"),
         layout,
         entries: &entries,
-    });
-    (volume, group)
+    })
 }
 
 #[cfg(test)]
@@ -573,6 +648,73 @@ mod tests {
         assert!(Storage::new(u32::MAX, 4, 1).is_err());
         assert!(Storage::new(128, 5, 1).is_err());
         assert!(Storage::new(127, 4, 1).is_err());
+    }
+
+    #[test]
+    fn clipmap_lobe_dispatch_covers_the_last_source_at_both_capacity_limits() {
+        use wgpu::naga::{Expression, Literal};
+        let module = ShaderLibrary::builtin()
+            .validate("voxel/clipmap.wgsl", &ShaderTarget::baseline())
+            .unwrap()
+            .module;
+        let entry = module
+            .entry_points
+            .iter()
+            .find(|e| e.name == "cs_voxelize")
+            .unwrap();
+        let (_, count) = module
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some("LOBES_PER_GROUP"))
+            .unwrap();
+        let Expression::Literal(Literal::U32(batch)) = module.global_expressions[count.init] else {
+            panic!("expected the number of lobes processed by the voxeliser")
+        };
+        assert_eq!(entry.workgroup_size, [64, 1, 1]);
+        assert_eq!(batch, 4);
+        let trees = 24_000_000 / size_of::<crate::voxel::TreeInstance>() as u32;
+        assert_eq!(voxel_grid(0, 0), [0, 0]);
+        assert_eq!(voxel_grid(0, 1), [1, 1]);
+        assert_eq!(voxel_grid(1, 4), [2, 1]);
+        assert_eq!(voxel_grid(1, 5), [3, 1]);
+        for (items, lobes) in [(7, 131_044), (7, 131_045), (1 << 20, trees)] {
+            let [x, y] = voxel_grid(items, lobes);
+            assert!(x <= 65_535 && y <= 65_535);
+            let last = items + (lobes - 1) / batch;
+            // cs_voxelize addresses both ranges with the same row stride.
+            assert!(last % 32_768 < x);
+            assert_eq!(last / 32_768, y - 1);
+        }
+    }
+
+    #[test]
+    fn clipmap_lobe_bounds_skip_only_cells_already_present_before_a_scroll() {
+        let storage = Storage::new(16, 4, 1).unwrap();
+        let from = DVec3::new(15.75, -16.25, 127.5);
+        for delta in [DVec3::new(8., -3., 1.), DVec3::new(-8., 7., -4.)] {
+            let to = from + delta;
+            let (frame, shift) = movement(storage, to, Some(from));
+            for (step, eye) in shift.into_iter().zip(frame.eye) {
+                for axis in 0..3 {
+                    let scale = f64::from(eye[3]);
+                    let old = (from[axis] / scale).floor() as i32 - 8;
+                    let new = (to[axis] / scale).floor() as i32 - 8;
+                    let base = eye[axis].floor() as i32 - 8;
+                    // Bound each lobe along one axis of the wrapped chart.
+                    // Compare the half-open bound against absolute metre cells.
+                    for lo in 0..16 {
+                        for hi in lo + 1..=16 {
+                            let resident = base + lo + step[axis] >= base
+                                && base + hi + step[axis] <= base + 16;
+                            assert_eq!(
+                                resident,
+                                (lo..hi).all(|i| (old..old + 16).contains(&(new + i)))
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

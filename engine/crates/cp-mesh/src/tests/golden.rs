@@ -32,7 +32,8 @@ use crate::{
 ///
 /// History: (2, 1) first pin. (3, 1) `LayerRanges::bounds` became the bounds of all quads of
 /// a layer and `regular_bounds` was added: range hashes re-pinned, quad hashes unchanged.
-const PINNED_VERSIONS: (u32, u32) = (3, 1);
+/// (4, 2) adds local half cells. All previous hashes remain pinned.
+const PINNED_VERSIONS: (u32, u32) = (4, 2);
 
 /// Per case: name, hash of the quads, hash of the layer ranges (over all its levels).
 const PINNED: [(&str, u64, u64); 9] = [
@@ -383,6 +384,15 @@ fn mesher_output_is_pinned() {
             };
             let mesh = mesher.mesh(&input).expect("valid golden input");
             assert!(!mesh.is_empty(), "{name} level {level} is empty");
+            let mut through_cover = ChunkMesh::new();
+            mesher
+                .mesh_refined_into(&input, &[], &mut through_cover)
+                .unwrap();
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            mesh.encode(&mut before);
+            through_cover.encode(&mut after);
+            assert_eq!(before, after, "{name} level {level}");
+            assert_eq!(&after[..4], &3u32.to_le_bytes());
             encode(&mesh, &mut quads, &mut ranges);
         }
         actual.push((name, hash_bytes(&quads), hash_bytes(&ranges)));

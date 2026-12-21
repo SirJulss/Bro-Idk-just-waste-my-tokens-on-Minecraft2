@@ -2,6 +2,7 @@
 
 [[block]]
 key = "cubeplanet:ore_copper"
+ext.painted.fringe = 1
 faces = { all = "cubeplanet:ore_copper" }
 hardness = 7.0
 density = 3100.0
@@ -9,6 +10,7 @@ tags = ["copper", "ore", "rock"]
 
 [[block]]
 key = "cubeplanet:ore_tin"
+ext.painted.fringe = 1
 faces = { all = "cubeplanet:ore_tin" }
 hardness = 7.0
 density = 3300.0
@@ -16,6 +18,7 @@ tags = ["ore", "rock", "tin"]
 
 [[block]]
 key = "cubeplanet:ore_iron"
+ext.painted.fringe = 1
 faces = { all = "cubeplanet:ore_iron" }
 hardness = 8.0
 density = 3600.0
@@ -23,6 +26,7 @@ tags = ["iron", "ore", "rock"]
 
 [[block]]
 key = "cubeplanet:ore_coal"
+ext.painted.fringe = 1
 faces = { all = "cubeplanet:ore_coal" }
 hardness = 5.0
 density = 1900.0

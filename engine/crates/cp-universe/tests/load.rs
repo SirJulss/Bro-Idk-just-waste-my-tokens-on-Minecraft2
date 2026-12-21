@@ -120,7 +120,7 @@ fn errors_name_the_real_file() {
 
 #[test]
 fn u7_loads_c1_and_an_additional_moon_from_disk() {
-    let source = include_str!("../../../content/base/systems/home.toml");
+    let source = include_str!("../../../content/frozen/e4/systems/home.toml");
     // Lay the C1 fields over the legacy data even after the content owner lands C1.
     let mut base = String::new();
     let mut skip = false;

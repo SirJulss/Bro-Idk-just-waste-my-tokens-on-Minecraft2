@@ -10,6 +10,41 @@ fn raster(width: u32, height: u32) -> RgbaImage {
 }
 
 #[test]
+fn night_approach_excludes_sky_foreground_and_limb_from_the_mean() {
+    let mut image = raster(9, 9);
+    image.pixels.fill(255);
+    let mut slot = [0; 81];
+    let mut depth = [8000.; 81];
+    let mut hdr = [[1.; 3]; 81];
+    // Two kilometres per pixel. The small central circle covers nine
+    // pixels, of which one is sky and one belongs to another body.
+    for (i, sample) in hdr.iter_mut().enumerate() {
+        let x = i % 9;
+        let y = i / 9;
+        if (1..=7).contains(&x) && (1..=7).contains(&y) && i != 39 && i != 41 {
+            image.pixels[4 * i..4 * i + 3].fill(32);
+            *sample = [0.125; 3];
+        }
+    }
+    slot[39] = 1;
+    depth[41] = 0.;
+    let frame = Frame {
+        slot: Some(&slot),
+        depth_m: Some(&depth),
+        hdr: Some(&hdr),
+        ..Frame::default()
+    };
+    let means = night_approach(&image, frame, 8, 2. * 1.125_f64.atan(), 8000.).unwrap();
+    assert_eq!(means.at("centre_3km.samples"), Some(&Json::from(7)));
+    assert_eq!(means.at("night_face.samples"), Some(&Json::from(35)));
+    for key in ["night_face", "centre_3km"] {
+        let row = means.at(key).unwrap();
+        assert_eq!(row.at("mean_code").unwrap().as_f64(), Some(32.));
+        assert!((row.at("mean_hdr").unwrap().as_f64().unwrap() - 0.125).abs() < 1e-10);
+    }
+}
+
+#[test]
 fn g1_night_distributions_keep_both_halves_and_the_original_riser_mask() {
     let mut image = raster(5, 1);
     let mut masks = Masks::new(5, 1);

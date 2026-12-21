@@ -27,12 +27,13 @@ struct Terrain<'a> {
 
 impl Terrain<'_> {
     fn height(&self, p: DVec3) -> f64 {
-        let r = self.cube.half_edge();
-        let col = |i: usize| p[i].floor().clamp(-r, r - 1.) + 0.5;
-        let h =
-            self.source
-                .surface_height(self.face, col(self.face.u_axis()), col(self.face.v_axis()));
-        (h.max(self.cube.sea_level) - 0.5).ceil()
+        crate::scene::cube::ground_top(
+            self.cube,
+            &self.source,
+            self.face,
+            p[self.face.u_axis()],
+            p[self.face.v_axis()],
+        )
     }
 
     fn air(&self, voxels: &dyn BaseSource, p: DVec3) -> bool {

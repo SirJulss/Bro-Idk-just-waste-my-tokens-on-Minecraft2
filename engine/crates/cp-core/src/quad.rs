@@ -1,4 +1,4 @@
-//! The packed quad: the one mesh primitive of the engine (contract §2.3, §4.1, v2 layout).
+//! The packed quad: the mesh primitive of the engine (contract §2.3, §4.1, extended v2 layout).
 //!
 //! A quad is an axis-aligned rectangle of `w × h` cells on one face of a chunk cell. Eight bytes
 //! describe it; the vertex shader expands them into four vertices and two triangles ("vertex
@@ -12,13 +12,17 @@
 //!     bits 15–19  w - 1    width  in cells along the face's u axis, w in 1..=32
 //!     bits 20–24  h - 1    height in cells along the face's v axis, h in 1..=32
 //!     bits 25–27  face     0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z
-//!     bits 28–31  reserved, zero
+//!     bits 28–30  halve the X,Y,Z plane (on tangent axes inset the low end)
+//!     bit  31     inset high U end by half a cell
 //! w1: bits  0–15  material
 //!     bits 16–17  uv_rot   0..4, see `face`
 //!     bit  18     authored (the cells carry a player edit)
 //!     bits 19–30  class payload, 0 for cube and cutout quads
-//!     bit  31     reserved, zero
+//!     bit  31     inset high V end by half a cell
 //! ```
+//! These five extension bits are zero for every whole face. Integer cell and size fields
+//! always describe the enclosing cells. For exact geometry use [`PackedQuad::vertices_half`].
+//! The normal flag places the face in the middle of its cell, for either sign.
 //!
 //! # Geometry and drawing order
 //! The quad lies in the plane `n = cell_n + 1` for positive faces and `n = cell_n` for negative
@@ -108,6 +112,9 @@ const W1_RESERVED: u32 = 0x8000_0000;
 /// Why a quad description is not a valid [`PackedQuad`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum QuadError {
+    /// A half-cell rectangle has no area or extends outside the chunk.
+    #[error("invalid half-cell quad geometry")]
+    InvalidHalfGeometry,
     /// A cell coordinate is not inside the chunk.
     #[error("quad cell {cell:?} is outside the chunk (each coordinate must be < 32)")]
     CellOutOfRange {
@@ -224,17 +231,60 @@ impl PackedQuad {
         })
     }
 
+    /// Packs the face of an emitting half cell. Positions and sizes are in half cells.
+    /// Whole endpoints and a whole face plane produce exactly the original encoding.
+    ///
+    /// # Errors
+    /// Rejects empty or out-of-chunk rectangles and invalid rotations.
+    pub fn new_half(
+        cell: [u8; 3],
+        w: u8,
+        h: u8,
+        face: Face,
+        material: MaterialId,
+        uv_rot: u8,
+        authored: bool,
+    ) -> Result<Self, QuadError> {
+        let u = cell[face.u_axis()];
+        let v = cell[face.v_axis()];
+        let edge = CHUNK_EDGE * 2;
+        if cell.iter().any(|&p| p >= edge) || w == 0 || h == 0 || w > edge - u || h > edge - v {
+            return Err(QuadError::InvalidHalfGeometry);
+        }
+        let mut q = Self::new(
+            cell.map(|c| c / 2),
+            ((u & 1) + w).div_ceil(2),
+            ((v & 1) + h).div_ceil(2),
+            face,
+            material,
+            uv_rot,
+            authored,
+        )?;
+        let [x, y, z] = cell.map(|c| u32::from(c & 1));
+        let positive = u32::from(!face.is_negative()) << face.axis();
+        q.w0 |= ((x | y << 1 | z << 2) ^ positive) << 28;
+        q.w0 |= u32::from((u + w) & 1) << 31;
+        q.w1 |= u32::from((v + h) & 1) << 31;
+        Ok(q)
+    }
+
     /// The same quad with the class payload replaced by `payload` (`0..=MAX_PAYLOAD`).
     ///
     /// The payload carries class-specific data of non-cube quads; cube and cutout quads keep
     /// 0 (contract §4.1).
     ///
     /// # Errors
-    /// When `payload > MAX_PAYLOAD`.
+    /// When `payload > MAX_PAYLOAD` or the class payload conflicts with a half-cell face.
     #[inline]
     pub const fn with_payload(self, payload: u16) -> Result<Self, QuadError> {
         if payload > MAX_PAYLOAD {
             return Err(QuadError::PayloadOutOfRange { payload });
+        }
+        if self.is_half() && payload != 0 {
+            return Err(QuadError::ReservedBits {
+                w0: self.w0,
+                w1: self.w1,
+            });
         }
         Ok(Self {
             w0: self.w0,
@@ -242,16 +292,48 @@ impl PackedQuad {
         })
     }
 
-    /// Checks words that did not come from [`PackedQuad::new`].
+    /// True if the face plane or either end uses half cells.
+    #[must_use]
+    pub const fn is_half(self) -> bool {
+        self.w0 & W0_RESERVED != 0 || self.w1 & W1_RESERVED != 0
+    }
+
+    /// Checks the original format, including its five reserved bits.
     ///
     /// # Errors
-    /// When the face bits hold 6 or 7, a reserved bit is set, or the rectangle leaves the chunk.
+    /// Rejects invalid quads and fractional geometry.
+    pub const fn validate_legacy(self) -> Result<(), QuadError> {
+        if self.is_half() {
+            return Err(QuadError::ReservedBits {
+                w0: self.w0,
+                w1: self.w1,
+            });
+        }
+        self.validate()
+    }
+
+    /// Checks geometry intended for upload at a specific chunk level.
+    ///
+    /// # Errors
+    /// Rejects invalid quads and fractional geometry outside L4.
+    pub const fn validate_at_level(self, level: u8) -> Result<(), QuadError> {
+        if level == 4 {
+            self.validate()
+        } else {
+            self.validate_legacy()
+        }
+    }
+
+    /// Checks words from an untrusted source.
+    ///
+    /// # Errors
+    /// Rejects invalid faces, malformed geometry and half cells carrying a payload.
     pub const fn validate(self) -> Result<(), QuadError> {
         let face_bits = ((self.w0 >> FACE_SHIFT) & FACE_MASK) as u8;
         let Some(face) = Face::from_index(face_bits as usize) else {
             return Err(QuadError::InvalidFace { bits: face_bits });
         };
-        if self.w0 & W0_RESERVED != 0 || self.w1 & W1_RESERVED != 0 {
+        if self.is_half() && self.payload() != 0 {
             return Err(QuadError::ReservedBits {
                 w0: self.w0,
                 w1: self.w1,
@@ -259,6 +341,9 @@ impl PackedQuad {
         }
         let cell = self.cell();
         let (w, h) = (self.width(), self.height());
+        if self.is_half() && (self.width_half() == 0 || self.height_half() == 0) {
+            return Err(QuadError::InvalidHalfGeometry);
+        }
         if cell[face.u_axis()] + w > CHUNK_EDGE || cell[face.v_axis()] + h > CHUNK_EDGE {
             return Err(QuadError::ExtendsBeyondChunk { cell, w, h, face });
         }
@@ -348,7 +433,68 @@ impl PackedQuad {
         ((self.w1 >> PAYLOAD_SHIFT) & PAYLOAD_MASK) as u16
     }
 
-    /// The four corners `[c0, c1, c2, c3]` as lattice points of the chunk's cell grid
+    /// Emitting half cell. A positive face lies at its far boundary.
+    ///
+    /// # Panics
+    /// Like [`PackedQuad::face`].
+    #[must_use]
+    pub const fn cell_half(self) -> [u8; 3] {
+        let f = self.face();
+        let bits = ((self.w0 >> 28) as u8) ^ ((!f.is_negative() as u8) << f.axis());
+        [
+            2 * self.x() + (bits & 1),
+            2 * self.y() + ((bits >> 1) & 1),
+            2 * self.z() + ((bits >> 2) & 1),
+        ]
+    }
+
+    /// Exact width in half cells.
+    ///
+    /// # Panics
+    /// Like [`PackedQuad::face`].
+    #[must_use]
+    pub const fn width_half(self) -> u8 {
+        2 * self.width()
+            - ((self.w0 >> (28 + self.face().u_axis())) & 1) as u8
+            - (self.w0 >> 31) as u8
+    }
+
+    /// Exact height in half cells.
+    ///
+    /// # Panics
+    /// Like [`PackedQuad::face`].
+    #[must_use]
+    pub const fn height_half(self) -> u8 {
+        2 * self.height()
+            - ((self.w0 >> (28 + self.face().v_axis())) & 1) as u8
+            - (self.w1 >> 31) as u8
+    }
+
+    /// Exact corners in half cells.
+    ///
+    /// # Panics
+    /// Like [`PackedQuad::face`].
+    #[must_use]
+    pub fn corners_half(self) -> [IVec3; 4] {
+        let face = self.face();
+        let mut p = IVec3::from_array(self.cell_half().map(i32::from));
+        p[face.axis()] += i32::from(!face.is_negative());
+        let u = face.u_dir() * i32::from(self.width_half());
+        let v = face.v_dir() * i32::from(self.height_half());
+        [p, p + u, p + u + v, p + v]
+    }
+
+    /// Exact vertices in indexed drawing order and half-cell units.
+    ///
+    /// # Panics
+    /// Like [`PackedQuad::face`].
+    #[must_use]
+    pub fn vertices_half(self) -> [IVec3; 4] {
+        let corners = self.corners_half();
+        corner_map(self.face()).map(|corner| corners[corner])
+    }
+
+    /// The four enclosing corners `[c0, c1, c2, c3]` as lattice points of the chunk's cell grid
     /// (each coordinate in `0..=32`): `c0` is the min corner in the quad's plane, `c1 = c0 + w·u`,
     /// `c2 = c0 + w·u + h·v`, `c3 = c0 + h·v`.
     ///
@@ -367,7 +513,7 @@ impl PackedQuad {
         [c0, c0 + across, c0 + across + up, c0 + up]
     }
 
-    /// The four vertices in vertex order (vertex `k` is corner [`corner_map`]`(face)[k]`), as
+    /// The four enclosing vertices in vertex order (vertex `k` is corner [`corner_map`]`(face)[k]`), as
     /// lattice points like [`PackedQuad::corners`]. [`QUAD_INDEX_PATTERN`] turns them into two
     /// counter-clockwise triangles seen from outside.
     ///
@@ -425,6 +571,73 @@ mod tests {
             x | y << 5 | z << 10 | (w - 1) << 15 | (h - 1) << 20 | face << 25,
             material | uv_rot << 16 | authored << 18 | payload << 19,
         )
+    }
+
+    #[test]
+    fn whole_planes_and_both_ends_retain_the_v2_bytes() {
+        for face in Face::ALL {
+            for i in 0..32_u8 {
+                let cell = [i; 3];
+                let w = 32 - i;
+                let h = w.div_ceil(2);
+                let old = PackedQuad::new(cell, w, h, face, MaterialId(421), 3, true).unwrap();
+                let mut half = cell.map(|c| c * 2);
+                half[face.axis()] += u8::from(!face.is_negative());
+                let q = PackedQuad::new_half(half, 2 * w, 2 * h, face, MaterialId(421), 3, true)
+                    .unwrap();
+                assert_eq!(bytemuck::bytes_of(&old), bytemuck::bytes_of(&q));
+                assert_eq!(q.validate_legacy(), Ok(()));
+                assert!(!q.is_half());
+                assert_eq!(old.corners().map(|p| p * 2), q.corners_half());
+            }
+        }
+    }
+
+    #[test]
+    fn half_steps_keep_tight_cell_bounds_on_each_axis() {
+        for face in Face::ALL {
+            for i in 0..64_u8 {
+                for w in 1..=64 - i {
+                    for j in [0, 1, 62, 63] {
+                        let mut cell = [0; 3];
+                        cell[face.axis()] = (i + j) % 64;
+                        cell[face.u_axis()] = i;
+                        cell[face.v_axis()] = j;
+                        for h in [1, 64 - j] {
+                            let q = PackedQuad::new_half(cell, w, h, face, MaterialId(7), 2, true)
+                                .unwrap();
+                            assert_eq!(q.validate(), Ok(()));
+                            assert_eq!(q.validate_legacy().is_err(), q.is_half());
+                            assert_eq!(q.cell_half(), cell);
+                            assert_eq!((q.width_half(), q.height_half()), (w, h));
+                            assert_eq!(q.cell(), cell.map(|k| k / 2));
+                            assert_eq!(i / 2 + q.width(), (i + w).div_ceil(2));
+                            assert_eq!(j / 2 + q.height(), (j + h).div_ceil(2));
+                            let mut a = IVec3::from_array(cell.map(i32::from));
+                            a[face.axis()] += i32::from(!face.is_negative());
+                            let u = face.u_dir() * i32::from(w);
+                            let v = face.v_dir() * i32::from(h);
+                            assert_eq!(q.corners_half(), [a, a + u, a + u + v, a + v]);
+                            let [a, b, _, d] = q.vertices_half();
+                            assert_eq!(
+                                (b - a).cross(d - a),
+                                face.normal() * i32::from(w) * i32::from(h)
+                            );
+                        }
+                    }
+                }
+            }
+            for (p, w) in [(0, 0), (0, 65), (63, 2), (64, 1), (255, 255)] {
+                assert!(PackedQuad::new_half([p; 3], w, 1, face, MaterialId(0), 0, false).is_err());
+            }
+        }
+        let q = PackedQuad::new_half([1; 3], 1, 1, Face::PosZ, MaterialId(1), 0, false).unwrap();
+        assert!(q.with_payload(1).is_err());
+        let empty = PackedQuad {
+            w0: q.w0 | (1 << 31),
+            ..q
+        };
+        assert!(empty.validate().is_err());
     }
 
     #[test]

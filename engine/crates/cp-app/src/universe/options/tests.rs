@@ -144,6 +144,170 @@ fn e5_night_air_takes_a_height_and_stays_out_of_the_section_11_shots() {
 }
 
 #[test]
+fn tree_fixture_pairs_share_a_view_and_keep_the_switch_local() {
+    use TreeLeaves::{Bare, Blocks, Instances};
+    for (input, leaves, path) in [
+        ("shot --e5 trees", Instances, "target/e6-p4/trees.png"),
+        (
+            "shot --e5 trees --no-leaves",
+            Bare,
+            "target/e6-p4/trees-bare.png",
+        ),
+        ("shot --no-leaves --e5=trees --out p.png", Bare, "p.png"),
+        (
+            "shot --e5 trees --leaf-blocks",
+            Blocks,
+            "target/e6-p4/trees-blocks.png",
+        ),
+        ("shot --leaf-blocks --e5=trees --out p.png", Blocks, "p.png"),
+    ] {
+        let args = e5(input);
+        assert_eq!(args.pack(), Pack::Live);
+        assert_eq!(
+            args.command,
+            E5Command::Shot {
+                source: E5ShotSource::Trees { leaves },
+                out: path.into(),
+            }
+        );
+        assert!(args.command.into_e4().is_err());
+    }
+    for input in [
+        "shot trees",
+        "shot --e5 trees --no-leaves=1",
+        "shot --e5 trees --no-leaves --no-leaves",
+        "shot --e5 trees --no-leaves --leaf-blocks",
+        "shot --e5 trees --leaf-blocks=1",
+        "shot --e5 trees --leaf-blocks --leaf-blocks",
+        "shot --e5 trees --leaf-blocks --pack-set frozen",
+        "shot --e5 noon --out p.png --leaf-blocks",
+        "shot --camera 0 --out p.png --leaf-blocks",
+        "run --e5 --leaf-blocks",
+        "shot --e5 trees --camera 0",
+        "shot --e5 trees --pack-set frozen",
+        "shot --e5 noon --out p.png --no-leaves",
+        "shot --camera 0 --out p.png --no-leaves",
+        "shot --e5 noon",
+        "run --e5 --no-leaves",
+    ] {
+        assert!(request(input).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn tree_solo_accepts_only_live_named_templates_and_finite_orbits() {
+    let input =
+        "shot --e5 tree-solo --species birch --template 19 --distance 2.5 --angle 90 --light noon";
+    let args = e5(input);
+    assert_eq!(args.pack(), Pack::Live);
+    assert!(args.command.clone().into_e4().is_err());
+    assert_eq!(
+        args.command,
+        E5Command::Shot {
+            source: E5ShotSource::TreeSolo(TreeSolo {
+                species: "birch",
+                template: 19,
+                distance: 2.5,
+                angle: 90.,
+                light: TreeLight::Noon,
+            }),
+            out: "target/tree-solo/birch-19-2.5m-90-noon.png".into(),
+        }
+    );
+    for species in ["oak", "spruce", "birch", "cherry", "bush", "autumn"] {
+        for light in ["noon", "evening", "overcast"] {
+            let args = e5(&format!(
+                "shot --e5=tree-solo --species {species} --template 0 --distance 400 --angle=-90 --light {light} --out view.png"
+            ));
+            assert!(
+                matches!(args.command, E5Command::Shot { out, .. } if out == std::path::Path::new("view.png"))
+            );
+        }
+    }
+    for (from, to) in [
+        ("--light noon", ""),
+        ("noon", "night"),
+        ("--species birch", ""),
+        ("birch", "ash"),
+        ("19", "20"),
+        ("2.5", "0"),
+        ("2.5", "inf"),
+        ("90", "NaN"),
+        ("tree-solo", "trees"),
+        ("tree-solo", "noon"),
+        ("tree-solo", "tree-solo --no-leaves"),
+        ("tree-solo", "tree-solo --pack-set frozen"),
+    ] {
+        let invalid = input.replace(from, to);
+        assert!(request(&invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn e5_colours_is_a_diagnostic_of_its_own() {
+    let args = e5("shot --e5 colours --out sheet.png");
+    assert_eq!(
+        args.command,
+        E5Command::Shot {
+            source: E5ShotSource::Colours,
+            out: "sheet.png".into(),
+        }
+    );
+    assert!(args.command.clone().into_e4().is_err());
+    assert!(E5Shot::parse("colours").is_err());
+    assert!(request("shot --e5 colours --camera 1 --out sheet.png").is_err());
+}
+
+#[test]
+fn eclipse_views_are_named_live_eye_captures() {
+    for name in [
+        "eclipse-from-space",
+        "eclipse-from-home",
+        "eclipse-from-kiesel",
+        "eclipse-ring-far",
+        "night-approach",
+    ] {
+        let command = format!("shot --e5 {name} --out view.png");
+        let args = e5(&command);
+        assert_eq!(args.pack(), Pack::Live);
+        let E5Command::Shot {
+            source: E5ShotSource::Named(shot),
+            ..
+        } = args.command
+        else {
+            panic!("expected named shot {name}")
+        };
+        assert_eq!(shot.id(), name);
+        assert!(request(&format!("{command} --pack-set frozen")).is_err());
+    }
+}
+
+#[test]
+fn land_diagnostics_are_named_live_only_and_do_not_claim_numbered_views() {
+    for view in ["start", "valley", "pass", "cliff", "edge", "space"] {
+        let name = format!("land-{view}");
+        let command = format!("shot --e5 {name} --out view.png");
+        let args = e5(&command);
+        assert_eq!(args.pack(), Pack::Live);
+        assert_eq!(
+            args.command,
+            e5(&format!("{command} --pack-set live")).command
+        );
+        let E5Command::Shot {
+            source: E5ShotSource::Named(shot @ E5Shot::Land(_)),
+            ..
+        } = args.command
+        else {
+            panic!("expected terrain view {name}")
+        };
+        assert_eq!(shot.id(), name);
+        assert!(request(&format!("{command} --pack-set frozen")).is_err());
+        assert!(request(&format!("{command} --camera 0")).is_err());
+    }
+    assert!(request("shot --e5 land-unknown --out view.png").is_err());
+}
+
+#[test]
 fn legacy_commands_keep_the_e4_preset_and_their_arguments() {
     for input in [
         "",
@@ -155,22 +319,26 @@ fn legacy_commands_keep_the_e4_preset_and_their_arguments() {
         "tour --help",
     ] {
         let legacy = parse(input.split_whitespace().map(OsString::from)).unwrap();
-        assert_eq!(request(input).unwrap(), ParsedUniverse::E4(legacy));
+        assert_eq!(request(input).unwrap(), ParsedUniverse::E4(legacy.into()));
     }
     // Both renderers must address the same 49 E4 cameras, including the owner set.
     for camera in 0..49 {
         let input = format!("shot --camera {camera} --out a");
         assert_eq!(
             request(&input).unwrap(),
-            ParsedUniverse::E4(UniverseArgs::Shot {
-                source: ShotSource::Camera(camera),
-                out: "a".into(),
-            })
+            ParsedUniverse::E4(
+                UniverseArgs::Shot {
+                    source: ShotSource::Camera(camera),
+                    out: "a".into(),
+                }
+                .into()
+            )
         );
         assert_eq!(
             e5(&format!("{input} --e5")),
             E5Args {
                 scale: ScalePolicy::Native,
+                pack_set: None,
                 command: E5Command::Shot {
                     source: E5ShotSource::Camera(camera),
                     out: "a".into(),
@@ -315,6 +483,14 @@ fn route_names_and_shot_names_are_separate_namespaces() {
 }
 
 #[test]
+fn omitted_start_time_is_distinct_from_explicit_tick_zero() {
+    assert_ne!(
+        e5("run --e5").command,
+        e5("run --e5 --start-tick 0").command
+    );
+}
+
+#[test]
 fn explicit_high_is_distinct_from_the_viewers_default() {
     assert_eq!(e5("run --e5").settings, E5Settings::Default);
     for (name, tier) in [
@@ -331,11 +507,12 @@ fn explicit_high_is_distinct_from_the_viewers_default() {
             args,
             E5Args {
                 scale: ScalePolicy::Native,
+                pack_set: None,
                 settings: E5Settings::Tier(tier),
                 command: E5Command::Run {
                     route: Some(E5Route::Forest),
                     warp: 100,
-                    start_tick: Tick(22),
+                    start_tick: Some(Tick(22)),
                     view: InitialView::Map,
                 },
             }
@@ -349,6 +526,7 @@ fn probes_and_measurements_pass_explicit_files_through_without_opening_them() {
         e5("probe shadows --e5"),
         E5Args {
             scale: ScalePolicy::Native,
+            pack_set: None,
             command: E5Command::Probe(E5Probe::Shadows),
             settings: E5Settings::Default,
         }
@@ -357,6 +535,7 @@ fn probes_and_measurements_pass_explicit_files_through_without_opening_them() {
         e5("probe shimmer --settings=probe.toml --e5"),
         E5Args {
             scale: ScalePolicy::Native,
+            pack_set: None,
             command: E5Command::Probe(E5Probe::Existing(ProbeName::Shimmer)),
             settings: E5Settings::File("probe.toml".into()),
         }
@@ -374,6 +553,7 @@ fn probes_and_measurements_pass_explicit_files_through_without_opening_them() {
         parse_with_settings(args.map(OsString::from)).unwrap(),
         ParsedUniverse::E5(E5Args {
             scale: ScalePolicy::Native,
+            pack_set: None,
             command: E5Command::Shot {
                 source: E5ShotSource::Named(E5Shot::Dusk),
                 out: "my file.png".into(),
@@ -411,6 +591,7 @@ fn non_unicode_paths_round_trip_but_names_must_be_text() {
         parse_with_settings(args).unwrap(),
         ParsedUniverse::E5(E5Args {
             scale: ScalePolicy::Native,
+            pack_set: None,
             command: E5Command::Shot {
                 source: E5ShotSource::Named(E5Shot::Night),
                 out: image.into(),
@@ -428,15 +609,19 @@ fn non_unicode_paths_round_trip_but_names_must_be_text() {
 fn a_single_leading_dash_is_valid_in_a_path_but_help_and_flags_are_not_paths() {
     assert_eq!(
         request("shot --camera 0 --out -aufnahme.png").unwrap(),
-        ParsedUniverse::E4(UniverseArgs::Shot {
-            source: ShotSource::Camera(0),
-            out: "-aufnahme.png".into(),
-        })
+        ParsedUniverse::E4(
+            UniverseArgs::Shot {
+                source: ShotSource::Camera(0),
+                out: "-aufnahme.png".into(),
+            }
+            .into()
+        )
     );
     assert_eq!(
         e5("bench --e5 --route night --settings -stufe.toml --out -bericht.json"),
         E5Args {
             scale: ScalePolicy::Native,
+            pack_set: None,
             command: E5Command::Bench {
                 route: E5Route::Existing(RouteName::Night),
                 check: false,

@@ -1,7 +1,10 @@
 use super::*;
-use crate::scene::{
-    cube::{HEIMAT, load_body},
-    generators::cube_source_with,
+use crate::{
+    content_check::{Pack, source_systems},
+    scene::{
+        cube::{HEIMAT, load_body},
+        generators::cube_source_with,
+    },
 };
 use cp_core::{
     math::{DQuat, DVec3},
@@ -10,11 +13,14 @@ use cp_core::{
 use cp_render::voxel::GridPose;
 use cp_universe::{RefFrame, SimTime, SystemDef};
 pub(super) fn home() -> (SystemDef, BodyId) {
-    load_body(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems"),
-        HEIMAT,
-    )
-    .unwrap()
+    load_body(&source_systems(Pack::Live), HEIMAT).unwrap()
+}
+
+/// The engine and home system of E4, for tests of recorded `cube_hills` ground.
+pub(super) fn frozen() -> (crate::stage::Engine, SystemDef, BodyId) {
+    let (sys, home) = load_body(&source_systems(Pack::Frozen), HEIMAT).unwrap();
+    let engine = crate::stage::Engine::load(Pack::Frozen).unwrap();
+    (engine, sys, home)
 }
 
 fn test_gpu() -> Option<cp_render::gpu::GpuContext> {
@@ -307,7 +313,7 @@ fn factories_and_transfer_periapsis() {
     let (s, h) = home();
     let engine = crate::stage::Engine::new().unwrap();
     let m = s.find("cubeplanet:kiesel").unwrap();
-    let a = generators::build(&s, h, &engine).unwrap().1;
+    let (src, a) = generators::build(&s, h, &engine).unwrap();
     let legacy = cube_source_with(
         s.body(h),
         engine.assets.registry(),
@@ -316,7 +322,28 @@ fn factories_and_transfer_periapsis() {
         true,
     )
     .unwrap();
-    assert_eq!(a.identity(), legacy.base().identity());
+    // The standalone factory reads the bundled definition. The live universe
+    // additionally identifies the parameter table that selected that file.
+    let mut expected = legacy.base().identity().clone();
+    assert_eq!(src.base().identity(), &expected);
+    let params = &s.details(h).generator_params;
+    assert!(!params.0.is_empty());
+    expected.macro_hash = cp_core::hash::hash_combine(expected.macro_hash, params.hash());
+    assert_eq!(a.identity(), &expected);
+    // Keep the original factory parity check for unparameterized Home.
+    let (frozen_engine, frozen_system, frozen_id) = frozen();
+    let old = generators::build(&frozen_system, frozen_id, &frozen_engine)
+        .unwrap()
+        .1;
+    let standalone = cube_source_with(
+        frozen_system.body(frozen_id),
+        frozen_engine.assets.registry(),
+        &frozen_engine.tables.flags,
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(old.identity(), standalone.base().identity());
     let (src, base) = generators::build(&s, m, &engine).unwrap();
     let crate::scene::generators::CubeSource::Hills(ref hills) = src else {
         panic!("expected cube hills")

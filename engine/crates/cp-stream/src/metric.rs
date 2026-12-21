@@ -174,19 +174,20 @@ pub(crate) fn evaluate(ctx: &MetricCtx<'_>, node: NodeInput) -> Eval {
         // Use the higher demand in both the threshold and its slack.
         let mut sigma = view.detail_gain(&bounds);
         if view.is_omni() {
+            let gain = view.silhouette(level, ctx.silhouette_gain);
             if let Some(cube) = ctx.cube
-                && ctx.silhouette_gain > 1.0
+                && gain > 1.0
                 && in_band(cube, view.eye_side, level, &bounds)
             {
                 eval.band = true;
-                sigma = det::max(sigma, ctx.silhouette_gain);
+                sigma = det::max(sigma, gain);
             }
             if node.skyline && ctx.skyline_gain > 1.0 {
                 sigma = det::max(sigma, ctx.skyline_gain);
             }
         }
         // Distance at which e_v = 1.
-        let base = size * view.focal * sigma / (ctx.tau * bias);
+        let base = view.threshold(level, size * view.focal * sigma / (ctx.tau * bias));
         let e_raw = base / d;
         let threshold_d = if node.split {
             base * ctx.merge_factor
@@ -286,11 +287,12 @@ pub(crate) fn priority(ctx: &MetricCtx<'_>, key: LodKey, skyline: bool) -> (f64,
         // Prioritise the same detail requested by evaluate.
         let mut sigma = view.detail_gain(&bounds);
         if view.is_omni() {
+            let gain = view.silhouette(key.level, ctx.silhouette_gain);
             if let Some(cube) = ctx.cube
-                && ctx.silhouette_gain > 1.0
+                && gain > 1.0
                 && in_band(cube, view.eye_side, key.level, &bounds)
             {
-                sigma = det::max(sigma, ctx.silhouette_gain);
+                sigma = det::max(sigma, gain);
             }
             if skyline && ctx.skyline_gain > 1.0 {
                 sigma = det::max(sigma, ctx.skyline_gain);
@@ -302,6 +304,11 @@ pub(crate) fn priority(ctx: &MetricCtx<'_>, key: LodKey, skyline: bool) -> (f64,
             view.bias
         };
         let e = size * view.focal * sigma / (ctx.tau * bias * d);
+        let e = if view.reserve < 1. || view.sky_pixel > 0. {
+            view.threshold(key.level, e * d) / d
+        } else {
+            e
+        };
         let k = if inside_true { 1.0 } else { 0.5 };
         p = det::max(p, view.weight * k * e);
     }
@@ -325,6 +332,16 @@ mod tests {
     use cp_core::math::{DQuat, IVec3};
 
     fn primary(eye: DVec3, velocity: DVec3) -> ViewParams {
+        primary_grid(eye, velocity, "", false, 1.0)
+    }
+
+    fn primary_grid(
+        eye: DVec3,
+        velocity: DVec3,
+        key: &str,
+        pressure: bool,
+        bias: f64,
+    ) -> ViewParams {
         let desc = ViewDesc {
             id: ViewId(0),
             kind: ViewKind::Primary,
@@ -342,7 +359,77 @@ mod tests {
             up: DVec3::Y,
             draw: true,
         };
-        ViewParams::new(&desc, &view, &StreamConfig::default(), 1.0, None)
+        ViewParams::new(
+            &desc,
+            &view,
+            &StreamConfig::default(),
+            bias,
+            None,
+            key,
+            pressure,
+        )
+    }
+
+    #[test]
+    fn shared_pressure_protects_zoom_and_the_ground_floor() {
+        let cube = CubeFrame {
+            centre: DVec3::ZERO,
+            half_edge: 20480.,
+        };
+        let mut v = primary_grid(
+            DVec3::Z * 20500.,
+            DVec3::ZERO,
+            "cubeplanet:cube_land",
+            true,
+            1.5,
+        );
+        v.altitude = 20.;
+        let near = v.bias1;
+        v.share_budget(&cube, 1, true);
+        assert_eq!(v.reserve, 1.);
+        v.share_budget(&cube, 5, true);
+        assert!(v.reserve < 1.);
+        assert_eq!(v.bias1, near);
+        let mut sky = primary(DVec3::Z * 600000., DVec3::ZERO);
+        sky.altitude = 579520.;
+        sky.share_budget(&cube, 1, true);
+        assert!(sky.weight < v.weight);
+        assert!(sky.threshold(5, 100000.) < 100000.);
+        assert_eq!(sky.threshold(8, 100000.), 100000.);
+        let mut zoom = primary(DVec3::Z * 600000., DVec3::ZERO);
+        zoom.kind = ViewKind::Frustum;
+        zoom.altitude = sky.altitude;
+        zoom.focal *= 100.;
+        zoom.share_budget(&cube, 5, true);
+        assert_eq!(zoom.threshold(5, 100000.), 100000.);
+    }
+
+    #[test]
+    fn only_a_pressured_land_grid_drops_near_silhouette_refinements() {
+        let land = "cubeplanet:cube_land";
+        let view =
+            |key, pressure, bias| primary_grid(DVec3::ZERO, DVec3::ZERO, key, pressure, bias);
+        for ordinary in [
+            view("cubeplanet:cube_hills", true, 1.),
+            view(land, false, 1.),
+        ] {
+            assert_eq!(ordinary.bias, 1.);
+            assert_eq!(ordinary.silhouette(1, 1.5), 1.5);
+            assert_eq!(ordinary.silhouette(6, 1.), 1.);
+        }
+        assert_eq!(
+            view("cubeplanet:cube_flat", true, 1.5).silhouette(3, 1.5),
+            1.5
+        );
+        for pressed in [view(land, true, 1.), view(land, false, 1.5)] {
+            assert_eq!(pressed.bias, 1.5);
+            assert!((2. * pressed.focal / (6. * pressed.bias1) - 240.).abs() < 1e-8);
+            for l in 1..=5 {
+                assert_eq!(pressed.silhouette(l, 1.5), 1.);
+            }
+            assert_eq!(pressed.silhouette(6, 1.), 1.5);
+            assert_eq!(pressed.silhouette(10, 1.), 1.5);
+        }
     }
 
     fn ctx<'a>(views: &'a [ViewParams], occluder: &'a Occluder) -> MetricCtx<'a> {

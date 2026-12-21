@@ -25,7 +25,7 @@ fn the_atmosphere_shaders_validate_at_baseline_with_a_matching_uniform() {
         (
             "atmosphere/froxel.wgsl",
             "cs_froxel",
-            &[0, 1, 2, 4, 5, 8, 9, 10, 11, 12, 13, 14][..],
+            &[0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14][..],
         ),
     ] {
         let shader = library.validate(path, &ShaderTarget::baseline()).unwrap();

@@ -2,6 +2,7 @@
 //! than assuming a flat reference face at a fixed height.
 use super::*;
 use crate::scene::generators::CubeSource;
+use crate::universe::plants::foliage::forest::sight::{Hit, Sight};
 use crate::universe::{Route, worlds::surface_point};
 use cp_core::face::Face;
 use cp_universe::CubeDef;
@@ -64,16 +65,7 @@ pub(super) fn forest_edge(
     snapshot: &VoxelSnapshot,
 ) -> Result<(DVec3, DVec3, DVec3), Failure> {
     let (face, a, b) = source.start_point();
-    let CubeSource::Hills(hills) = source else {
-        return Err(Failure::new("the noon camera requires a forest on Home"));
-    };
-    let palette = hills.palettes().faces[face.index()];
-    let leaves = [
-        palette.leaves,
-        palette.leaves_birch,
-        palette.leaves_spruce,
-        palette.leaves_cherry,
-    ];
+    let sight = Sight::new(source, face, snapshot)?;
     let up = face.normal().as_dvec3();
     let u = face.u_dir().as_dvec3();
     let v = face.v_dir().as_dvec3();
@@ -108,12 +100,12 @@ pub(super) fn forest_edge(
             }
             let stand = surface_point(cube, source, face, x, y, 1.7);
             let lattice = cube.body_to_lattice(stand);
-            let Some(hit) = snapshot.raycast(lattice - up * 1.6, up, 20.0) else {
+            let Some(hit) = sight.cast(lattice - up * 1.6, up, 20.0) else {
                 clear = Some(stand);
                 continue;
             };
             let Some(stand) = clear.take() else { continue };
-            if !leaves.contains(&hit.state)
+            if !matches!(hit, Hit::Crown(_))
                 || (cube.body_to_lattice(stand) - lattice).dot(up).abs() > 0.1
             {
                 continue;
@@ -122,7 +114,7 @@ pub(super) fn forest_edge(
             let tangent = up.cross(across);
             for dir in [tangent, -tangent] {
                 let forward = (dir + across * 0.2).normalize();
-                if snapshot.raycast(eye, forward, 12.0).is_none() {
+                if sight.cast(eye, forward, 12.0).is_none() {
                     return Ok((stand, forward, up));
                 }
             }

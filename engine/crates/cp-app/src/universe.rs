@@ -14,6 +14,7 @@ mod flight;
 mod forecast;
 mod frame;
 mod generators;
+pub(crate) use generators::render as render_generator;
 mod glue;
 pub mod governor;
 mod hud;
@@ -22,6 +23,7 @@ pub mod map;
 mod maps;
 mod menu;
 pub mod options;
+mod plants;
 #[cfg(test)]
 mod previews;
 mod represent;
@@ -165,11 +167,20 @@ pub fn run_e5(args: &options::E5Args, out: &mut dyn Write) -> Result<(), Failure
     } = &args.command
     {
         let route = route.map(options::E5Route::runtime);
-        return run::window_e5(route, *warp, *start_tick, *view, &args.settings, out);
+        return run::window_e5(
+            route,
+            *warp,
+            *start_tick,
+            *view,
+            &args.settings,
+            args.pack(),
+            out,
+        );
     }
     measure::run_e5(
         &args.command,
         measurement_settings(&args.settings, args.scale)?,
+        args.pack(),
         out,
     )
 }
@@ -188,18 +199,18 @@ pub(crate) fn measurement_settings(
     Settings::measurement_at(tier, file, scale).map_err(failure)
 }
 
-pub fn run_command(args: &options::UniverseArgs, out: &mut dyn Write) -> Result<(), Failure> {
-    match args {
+pub fn run_command(args: &options::E4Args, out: &mut dyn Write) -> Result<(), Failure> {
+    match &args.command {
         options::UniverseArgs::Run {
             route,
             warp,
             start_tick,
             view,
-        } => run::window(*route, *warp, *start_tick, *view, out),
+        } => run::window(*route, *warp, *start_tick, *view, args.pack(), out),
         options::UniverseArgs::Tour { bodies, out: dir } => tour::run(bodies.as_deref(), dir, out),
         options::UniverseArgs::TourHelp => out
             .write_all(crate::cli::Subcommand::Universe.description().as_bytes())
             .map_err(failure),
-        _ => measure::run_command(args, out),
+        command => measure::run_command(command, args.pack(), out),
     }
 }

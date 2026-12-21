@@ -1972,6 +1972,7 @@ enum VistaTaste {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, pack_dir};
 
     #[test]
     fn best_keeps_the_first_of_equal_scores() {
@@ -2031,7 +2032,8 @@ mod tests {
 
     #[test]
     fn the_pinned_views_fit_the_landscape() {
-        let assets = Assets::load(&[]).expect("the base pack loads");
+        let assets = Assets::load(&[pack_dir(Pack::Frozen).expect("the frozen pack")])
+            .expect("the frozen pack loads");
         let source = HillsSource::new(
             HILLS_SEED,
             landscape(),

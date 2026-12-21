@@ -208,7 +208,7 @@ impl Inspector {
         layouts: &Layouts,
         shading: &wgpu::BindGroupLayout,
     ) -> Result<Self, RenderError> {
-        let shader = ShaderLibrary::builtin().create_module(gpu, "voxel/lighting_e5.wgsl")?;
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/lighting_e5.wgsl")?;
         capture(gpu, "E5 inspection", |device| {
             let label = Some("E5 inspection");
             let source = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

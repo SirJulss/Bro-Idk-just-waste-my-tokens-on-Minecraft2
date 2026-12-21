@@ -33,6 +33,11 @@ view replaces a numbered camera or a G1 fixture.
 which stands 20 degrees below the horizon at tick 352,883 (U16's crossing). It
 shows whether the sky stays dark while climbing through the air.
 
+`shot --e5 colours --out sheet.png` measures colour gate G9 of `GELAENDE.md` §7: the eight cube
+bodies from the ground at noon and from space in one session, the single images and
+`sheet.png.json` beside the sheet. The JSON holds every pair's CIEDE2000 for ground albedo, noon
+images and space images, and the colour that the system file states for each body.
+
 The five High-only development previews use the same poses and settings
 as the first High exposures of G1. The separate `evaluate_focus` reader
 requires the matching session phase and five unique captures. It leaves

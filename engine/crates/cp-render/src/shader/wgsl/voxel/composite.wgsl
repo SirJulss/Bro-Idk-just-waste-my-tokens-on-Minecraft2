@@ -110,7 +110,10 @@ fn composite(v: FullscreenVertex, sky: vec3<f32>) -> vec4<f32> {
             // The grade of golden hour while the sun stands low (less than about 15 degrees
             // above the horizon, gone a few degrees below it).
             let height = dot(frame.sun_direction.xyz, frame.up.xyz);
-            let warmth = (1.0 - smoothstep(0.08, 0.3, height)) * smoothstep(-0.1, 0.0, height);
+            // ground.w marks a live airless view. A low sun over one face would otherwise
+            // turn even the night side across the edge pink.
+            let warmth = select((1.0 - smoothstep(0.08, 0.3, height)) * smoothstep(-0.1, 0.0, height),
+                                0.0, frame.ground.w > 0.0);
             color = agx_tonemap(textureLoad(hdr_texture, pixel, 0).rgb * frame.light.x + sky, warmth);
             lit = frame.mode.x == DEBUG_VIEW_OFF;
         }

@@ -98,6 +98,8 @@ Neue Energiequelle → neue Transportebene → **neue Reichweite** → Außenpos
 
 Wie Modell und Animationen entstehen (per Skript in Blender, mit einem 3D-Generator plus Nacharbeit oder als eigene Animationen), entscheidet der E8-Vertrag. Am meisten Arbeit machen gute Kletter- und Hochstemm-Animationen.
 
+**Owner, 19.12.:** In das endgültige Modell soll viel Zeit fließen. Der erste 3D-Versuch (`docs/ideen/kraxlerin-3d.md`) dient nur als Orientierung, weil an ihm noch alles starr ist; Haare, Tuch, Seil, Gurte und Kraxe müssen sich bewegen.
+
 **Maße.** 1,70 m groß, einen halben Block breit, Augen auf 1,55 m. Ein Block ist hüfthoch, eine Tür zwei Blöcke, ein bequemer Raum drei. Geduckt 1,25 m (durch 1,5 m hohe Durchgänge), kriechend 0,75 m (durch 1 m hohe Gänge und Fenster).
 
 **Bewegen.**
