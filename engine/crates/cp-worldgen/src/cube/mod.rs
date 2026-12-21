@@ -20,6 +20,8 @@
 
 pub(crate) mod bounds;
 pub(crate) mod craters;
+#[cfg(test)]
+mod far_bound;
 pub(crate) mod field;
 pub(crate) mod flat;
 pub(crate) mod landmarks;

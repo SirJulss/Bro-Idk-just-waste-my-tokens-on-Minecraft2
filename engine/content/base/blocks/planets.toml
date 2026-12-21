@@ -1,0 +1,187 @@
+# Ground of the other planets, in order from the sun. The palettes in systems/home.toml give them
+# their places. Names begin with `world_` and the planet.
+#
+# A crust has a top of its own: the colour lies on the upper faces, and the rock below it shows
+# on every step. Like grass it can point to any of the six faces.
+
+# Cinder: light ash in the lows, charcoal on the plains, black slag on walls and heights.
+[[block]]
+key = "cubeplanet:world_cinder_ash"
+ext.painted.fringe = 5
+faces = { all = "cubeplanet:world_cinder_ash" }
+hardness = 1.2
+density = 1800.0
+tags = ["granular"]
+
+[[block]]
+key = "cubeplanet:world_cinder_char"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_cinder_char" }
+hardness = 5.0
+density = 2500.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_cinder_slag"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_cinder_slag" }
+hardness = 8.0
+density = 2950.0
+tags = ["rock"]
+
+# Ignis: black basalt, with sulphur where fumes settle from above, so on top faces only.
+[[block]]
+key = "cubeplanet:world_ignis_basalt"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_ignis_basalt" }
+hardness = 8.0
+density = 2950.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_ignis_ground"
+ext.painted.fringe = 5
+orient = "up6"
+faces = { top = "cubeplanet:world_ignis_ground", side = "cubeplanet:world_ignis_basalt", bottom = "cubeplanet:world_ignis_basalt" }
+hardness = 7.5
+density = 2950.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_ignis_crust"
+ext.painted.fringe = 6
+orient = "up6"
+faces = { top = "cubeplanet:world_ignis_crust_top", side = "cubeplanet:world_ignis_basalt", bottom = "cubeplanet:world_ignis_basalt" }
+hardness = 7.0
+density = 2900.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_ignis_lava"
+render = "fluid"
+cull_group = "lava"
+faces = { all = "cubeplanet:world_ignis_lava" }
+hardness = 0.0
+density = 3100.0
+light = 15
+
+# Thalassa: terraces of salt that run on under clear, shallow brine.
+[[block]]
+key = "cubeplanet:world_thalassa_salt"
+ext.painted.fringe = 5
+faces = { all = "cubeplanet:world_thalassa_salt" }
+hardness = 3.0
+density = 2200.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_thalassa_crust"
+ext.painted.fringe = 6
+orient = "up6"
+faces = { top = "cubeplanet:world_thalassa_crust_top", side = "cubeplanet:world_thalassa_salt", bottom = "cubeplanet:world_thalassa_salt" }
+hardness = 2.5
+density = 2100.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_thalassa_brine"
+render = "fluid"
+cull_group = "water"
+faces = { all = "cubeplanet:world_thalassa_brine" }
+hardness = 0.0
+density = 1100.0
+
+# Glacia: white firn on every ledge, glacier ice in the walls, older ice in darker beds.
+[[block]]
+key = "cubeplanet:world_glacia_firn"
+ext.painted.fringe = 7
+orient = "up6"
+faces = { top = "cubeplanet:world_glacia_firn_top", side = "cubeplanet:world_glacia_firn_side", bottom = "cubeplanet:world_glacia_ice" }
+hardness = 0.9
+density = 700.0
+tags = ["frozen"]
+
+[[block]]
+key = "cubeplanet:world_glacia_ice"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_glacia_ice" }
+hardness = 1.5
+density = 917.0
+tags = ["frozen"]
+
+[[block]]
+key = "cubeplanet:world_glacia_deep"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_glacia_deep" }
+hardness = 1.8
+density = 917.0
+tags = ["frozen"]
+
+# Zephyr: dark violet rock with pale growth on top and gold inside.
+[[block]]
+key = "cubeplanet:world_zephyr_crag"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_zephyr_crag" }
+hardness = 6.0
+density = 2700.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_zephyr_lichen"
+ext.painted.fringe = 6
+orient = "up6"
+faces = { top = "cubeplanet:world_zephyr_lichen_top", side = "cubeplanet:world_zephyr_vein", bottom = "cubeplanet:world_zephyr_crag" }
+hardness = 6.0
+density = 2700.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_zephyr_vein"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_zephyr_vein" }
+hardness = 5.0
+density = 2700.0
+tags = ["rock"]
+
+# Relikt: rust over red rock, dark glass where the ground once melted, pale dust on the peaks.
+[[block]]
+key = "cubeplanet:world_relikt_rust"
+ext.painted.fringe = 5
+orient = "up6"
+faces = { top = "cubeplanet:world_relikt_rust_top", side = "cubeplanet:world_relikt_crag", bottom = "cubeplanet:world_relikt_crag" }
+hardness = 1.5
+density = 1900.0
+tags = ["soil"]
+
+[[block]]
+key = "cubeplanet:world_relikt_crag"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_relikt_crag" }
+hardness = 6.0
+density = 2750.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_relikt_glass"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_relikt_glass" }
+hardness = 6.5
+density = 2600.0
+tags = ["rock"]
+
+[[block]]
+key = "cubeplanet:world_relikt_pale"
+ext.painted.fringe = 1
+faces = { all = "cubeplanet:world_relikt_pale" }
+hardness = 1.2
+density = 1700.0
+tags = ["granular"]
+
+[[block]]
+key = "cubeplanet:moss"
+ext.painted.fringe = 6
+orient = "up6"
+faces = { all = "cubeplanet:moss" }
+hardness = 0.6
+density = 750.0
+tags = ["soil"]

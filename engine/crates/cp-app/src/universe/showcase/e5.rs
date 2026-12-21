@@ -1,6 +1,8 @@
 //! Named E5 captures. Numbered E4 poses are independently owned by the parent module.
 
 mod ground;
+mod land;
+mod lunar;
 mod sky;
 #[cfg(test)]
 mod tests;
@@ -12,6 +14,25 @@ use crate::universe::{
 use crate::{Failure, stage::Engine};
 use cp_core::{det, ids::BodyId, math::DVec3, time::Tick};
 use cp_universe::{PARSEC, RefFrame, SimTime, SystemDef};
+pub(in crate::universe) use land::land_opening;
+#[cfg(test)]
+pub(in crate::universe) use land::pose as land_pose;
+
+pub(in crate::universe) const NIGHT_ALTITUDES_KM: [u32; 4] = [200, 60, 20, 8];
+
+// Hold the same face normal, roll and midnight epoch throughout the descent.
+pub(in crate::universe) fn night_approach(sys: &SystemDef, home: BodyId, km: u32) -> RouteSample {
+    let eye_z = sys.body(home).reference_radius() + 1000. * f64::from(km);
+    eye(
+        SimTime::at(Tick(4500 * 60)),
+        camera(
+            RefFrame::Body(home),
+            DVec3::Z * eye_z,
+            DVec3::NEG_Z,
+            DVec3::new(0.6, 0.8, 0.),
+        ),
+    )
+}
 
 /// A fixed capture or two images from a single uninterrupted 60 Hz history.
 /// The middle sample advances the renderer without writing a third image.
@@ -105,6 +126,11 @@ pub fn resolve_e5(
         sky::Sky::new(sys, home, body.surface(face, a, b, 1.7))
     };
     let pose = match shot {
+        Land(view) => land::pose(scene, view)?,
+        NightApproach => night_approach(sys, home, NIGHT_ALTITUDES_KM[0]),
+        EclipseFromSpace | EclipseFromHome | EclipseFromKiesel | EclipseRingFar => {
+            lunar::pose(scene, shot)?
+        }
         Dusk | PlanetsDusk => sky()?.twilight(shot == PlanetsDusk)?,
         Night => ground::night(sys, home, numbered(2)?),
         Orbit => numbered(17)?,

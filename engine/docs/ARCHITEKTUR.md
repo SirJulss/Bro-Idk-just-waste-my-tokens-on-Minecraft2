@@ -592,22 +592,28 @@ E4 adds `cpe universe run|shot|bench|probe` for the multi-body scene (`UNIVERSUM
 ## 6. Later crates *(interface level)*
 
 - **`cp-worldgen`** – implements `BaseSource`. E1: deterministic test generators (flat, rolling
-  hills from `cp_core::noise`, a structure test field) for meshing and rendering. E6 (Terrain 2.0):
-  planet history → climate per face → 12–20 regions per face → stream-power erosion and hydrology →
-  biomes → landmarks with a spacing rule → strata, ores, caves → detail. Generation is column-first;
-  3D fields are sampled on a 4 m lattice or built from analytic shapes; generators poll `cancel` per
-  column. **Macro maps** per face (16 m texels for a 41 km body: height, flow, climate, region,
-  albedo, normal) are baked artefacts with a hash, cached on disk, shipped for the hand-made system.
+  hills from `cp_core::noise`, a structure test field) for meshing and rendering. E6 (Terrain 2.0;
+  binding specification in `GELAENDE.md`): one generator, `cubeplanet:cube_land`, for every body.
+  Building blocks are code; numbers, rules, palettes and lists are data per body
+  (`content/base/land/<body>.toml`): climate per face → landforms → steps → rounds, cones, basins →
+  strata, ores, caves → detail. A column is one height plus few extra spans. Generation is column-first;
+  generators poll `cancel` per column. A **site plan** per body replaces baked macro maps and stream-power
+  erosion: a pure function of land file, shape and seed, computed on loading and kept in memory, with
+  rivers, cones, basins, islands, builds and landmarks with a spacing rule (E6, 2026-12-20).
   **Stamps** (analytic CSG edits such as craters, evaluated at every level) sit between base and
   overrides. A save pins per body its `GeneratorIdentity` and the content hash; released generator
   versions stay runnable; every change of generator output bumps `version` (enforced by golden
   hashes over fixed keys at all levels).
   **Cube bodies** (E3, `STREAMING.md` §4): `cubeplanet:cube_hills` (the test body of every cube in
-  the hand-made system until E6) and the analytic `cubeplanet:cube_flat`. Cube-frame rules: a cell
+  the hand-made system until E6) and the analytic `cubeplanet:cube_flat`. Bodies switch to `cube_land`
+  one by one; `cube_hills` stays as it is for the frozen scenes and for bodies that have not switched
+  (E6, 2026-12-20). Cube-frame rules: a cell
   belongs to the face of its dominant axis (`from_dominant_axis` of cell centre − cube centre, the
   same rule on every level); each face's chart measures heights from an integer reference plane
   `Z_F`, so every level keeps the grid's own cell lattice; columns beyond an edge are clamped to the
-  edge point; a land bridge keeps the ground at or above the reference surface near edges.
+  edge point; a land bridge keeps the ground at or above the reference surface near edges. The last two
+  rules hold for `cube_hills` only: `cube_land` takes every height from the point on the cube and has the
+  edge rules of `GELAENDE.md` §6, which package 2a settles (E6, 2026-12-20).
   Generators of cube bodies are bit-continuous across edges and corners; goldens of bounded bodies
   cover levels `0..=root_level`; relief must fit the root set (validated at construction).
 - **`cp-universe`** – `SystemDef`/`BodyDef` (edge, `root_level`, `grid_offset`, sea level, generator)
@@ -741,16 +747,16 @@ level-1 floor (§6 cp-stream) guarantees this at every bias. The TAA cut distanc
 (cp-app passes `max(50 m, 0.1 · altitude)`). Until E5, a space factor fades sky, clouds and fog out
 above the atmosphere (interim orbit lighting).
 
-**VRAM plan** (limit 3 GB): render targets ≤ 400 MB, quad pool 128 MiB, macro maps ≤ 300 MB (only
-mips ≤ 512² for bodies other than the current one), clipmaps ≤ 100 MB, block textures ≤ 50 MB,
-rest ≤ 250 MB.
+**VRAM plan** (limit 3 GB): render targets ≤ 400 MB, quad pool 128 MiB, clipmaps ≤ 100 MB,
+block textures ≤ 50 MB, rest ≤ 250 MB. The row for macro maps (≤ 300 MB) is dropped, since none are
+baked; the detail layer of plants takes ≤ 8 MB on High and ≤ 64 MB on Maximum (E6, 2026-12-20).
 
 ## 8. Scale ladder
 
 | Distance | Representation |
 |---|---|
 | 0–300 m | exact blocks, full textures, light clipmap, detail vegetation |
-| to the horizon | levels 1 … root_level of the same octree (far cells are at most 6 px, at most 4 px on silhouette and skyline nodes); generated far surfaces tinted from macro maps, authored quads keep their material colour |
+| to the horizon | levels 1 … root_level of the same octree (far cells are at most 6 px, at most 4 px on silhouette and skyline nodes); generated far surfaces tinted by the ground maps per face (E6, 2026-12-20), authored quads keep their material colour |
 | another body in the sky | own octree, drawn down to 2 px edge size; from 20 to 10 px its light passes after TAA to an analytic Lambert cube of its measured per-face albedo, which hands over to a point from 4 to 2 px (`UNIVERSUM.md` §6.6, L32). Own sun direction, irradiance, eclipse visibility, planetshine and haze on the terrain (the cube and the point carry sunlight only until E5), then camera atmosphere |
 | body below 2 px | point with the Lambertian-cube flux of its measured per-face albedo |
 | system star | Sonne is an emissive cube with half-edge `radius_m` and the star's rotation. The post-TAA sky layer resolves its silhouette down to 1.5 px, then draws an equal-flux splat. Irradiance follows luminosity and distance at every orientation (UNIVERSUM §3.7, §6.4, L11). |
@@ -772,10 +778,10 @@ buildings until a ray-traced tier exists.
 | E3 | streaming + LOD (`STREAMING.md`) | gates A1–A20 (below the table) |
 | E4 | universe | gates U1–U26 in `UNIVERSUM.md` §9, with the lead decisions in §14 |
 | E5 | light + atmosphere | golden images noon/dusk/night/cave/orbit; passes within §7 |
-| E6 | terrain 2.0 | repetition test and landmark spacing test pass |
+| E6 | terrain 2.0 (`GELAENDE.md`) | gates G1–G11 in `GELAENDE.md` §7, the repetition, variety and landmark tests among them (E6, 2026-12-20) |
 | E7 | clouds, water, volumetrics, reflections, fluid channel | golden images coast/waterfall/storm sky/planet from orbit |
 | E8 | sim core (commands, tick, sites, messages), characters and items from `cp-physics`, riding on prescribed test platforms, edits with receipts to physics, saves incl. the physics section | walk, dig, build on all six faces; physics tests 11–13 and 25–27; B6 and B7; state hash identical across save/resume; save survives restart and crash |
-| E9 | weather + detail vegetation | snowstorm and rain scenes within budget |
+| E9 | weather, and the wind that moves the plants; the plants themselves come with E6 (E6, 2026-12-20) | snowstorm and rain scenes within budget |
 | P2 | contraptions, ground and water vehicles (before game step "first loop"): `MotionBoard`, `swept_clear`, assembly, docking, splits, passive joints, wheels, buoyancy, drag panels, build report | physics tests 14–19, 24, 29 and 30; B1 without routes; B2 |
 | P3 | trains, flight, routes (before "steam and electricity"): train consists, lifting parts, propellers, balloons, routes, weather wind and tornado field | physics tests 20–21; B1 with routes |
 | P4 | space (before "spaceflight"): rails, timer wheel, SOI changes, system scene, rockets, stations, floating movement, docking in orbit | physics tests 22–23 and 28; B5 complete; B6 descent counter = 0 |

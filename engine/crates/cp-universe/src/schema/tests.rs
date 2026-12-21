@@ -429,6 +429,34 @@ fn keys_that_do_not_belong_to_the_kind_are_errors() {
         "rotation_phase_deg",
         "no free phase",
     );
+    for (line, message) in [
+        ("locked_direction = [-1, 1]", "three components"),
+        ("locked_direction = [-1, 1, \"z\"]", "numeric components"),
+        ("locked_direction = \"corner\"", "an array of three numbers"),
+        ("locked_direction = [0, 0, 0]", "not all zero"),
+    ] {
+        assert_failure(
+            &edited(
+                "tidally_locked = true",
+                &format!("tidally_locked = true\n{line}"),
+            ),
+            "locked_direction",
+            "body `test:moon`",
+            "locked_direction",
+            message,
+        );
+    }
+    let text = edited(
+        "tidally_locked = true",
+        "rotation_period_s = 100.0\nlocked_direction = [-1, 1, 1]",
+    );
+    assert_failure(
+        &text,
+        "locked_direction",
+        "body `test:moon`",
+        "locked_direction",
+        "only a body with `tidally_locked = true`",
+    );
     let text = edited("rotation_period_s = 10800.0\n", "");
     assert_failure(
         &text,

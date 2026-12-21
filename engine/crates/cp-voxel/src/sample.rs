@@ -151,8 +151,15 @@ impl VoxelSnapshot {
         {
             return Err(SampleCancelled { cells });
         }
+        Ok(self.compose_padded(key, cells))
+    }
+
+    /// Apply the regular halo and authored mask to a prefilled base buffer.
+    /// The caller must supply the same 34³ cells as the base at this key.
+    #[must_use]
+    pub fn compose_padded(&self, key: LodKey, mut cells: Box<[BlockStateId]>) -> PaddedChunk {
         let authored = self.overlay_padded(key, &mut cells);
-        Ok(PaddedChunk::new(key, cells, authored))
+        PaddedChunk::new(key, cells, authored)
     }
 
     /// The eight padded children of `parent` (level `>= 1`) in [`LodKey::children`] order,
@@ -175,6 +182,19 @@ impl VoxelSnapshot {
         cancel: &dyn Fn() -> bool,
         scratch: &mut FamilyScratch,
     ) -> Result<[PaddedChunk; 8], Cancelled> {
+        self.sample_family_using(parent, scratch, |region, cells| {
+            self.base.fill(parent.level - 1, region, cells, cancel)
+        })
+    }
+
+    /// Like [Self::try_sample_padded_family], allowing a mesher to collect fine
+    /// detail during the base fill. The callback must produce identical base cells.
+    pub fn sample_family_using(
+        &self,
+        parent: LodKey,
+        scratch: &mut FamilyScratch,
+        fill: impl FnOnce(IAabb, &mut [BlockStateId]) -> Result<(), Cancelled>,
+    ) -> Result<[PaddedChunk; 8], Cancelled> {
         cp_core::profile_scope!("cp_voxel::sample_padded_family");
         let region = family_cells(parent);
         let FamilyScratch {
@@ -182,7 +202,7 @@ impl VoxelSnapshot {
             spare,
         } = scratch;
         cells.resize(FAMILY_REGION_VOLUME, BlockStateId::AIR);
-        self.base.fill(parent.level - 1, region, cells, cancel)?;
+        fill(region, cells)?;
         let children = parent.children();
         Ok(core::array::from_fn(|octant| {
             let key = children[octant];

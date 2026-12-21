@@ -39,6 +39,7 @@ use cp_render::headless::HeadlessTarget;
 use cp_render::voxel::{Camera, DrawMode, FrameInput, Lighting, VoxelRenderer};
 
 use crate::cli::{BenchArgs, CubeBenchKind};
+use crate::content_check::{Reader, pack_for};
 use crate::json::Json;
 use crate::scene::SceneName;
 use crate::scene::build::BuildReport;
@@ -122,7 +123,7 @@ pub fn run(args: &BenchArgs) -> Result<BenchInfo, Failure> {
             CubeBenchKind::Acceptance => acceptance::run(args, cube),
         };
     }
-    let engine = Engine::new()?;
+    let engine = Engine::load(pack_for(Reader::Scene, None))?;
     let gpu = open_headless()?;
     let config = renderer_config(&gpu, SHOT_FORMAT);
     let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &config)?;

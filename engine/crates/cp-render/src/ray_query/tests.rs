@@ -109,6 +109,17 @@ fn ray_settings_reject_invalid_workloads_and_zero_update_period() {
 }
 
 #[test]
+fn half_cell_rays_follow_the_exact_face_and_both_insets() {
+    let q = PackedQuad::new_half([1, 0, 2], 2, 1, Face::PosZ, MaterialId(42), 0, false).unwrap();
+    assert!(BlasInput::new(&[q], 3).is_err());
+    let input = BlasInput::new(&[q], 4).unwrap();
+    assert_eq!(
+        input.vertices,
+        [[8., 0., 24.], [24., 0., 24.], [24., 8., 24.], [8., 8., 24.],]
+    );
+}
+
+#[test]
 fn blas_has_two_ccw_float32x3_triangles_per_face_and_material() {
     let cases = [
         (Face::PosX, [2., 2., 3.], Vec3::X),

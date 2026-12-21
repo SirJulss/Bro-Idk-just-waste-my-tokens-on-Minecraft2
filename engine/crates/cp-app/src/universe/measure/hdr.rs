@@ -516,7 +516,12 @@ impl LinearReadback {
 #[test]
 fn rim_control_and_moved_window() {
     use crate::universe::{RouteName, represent::pixels};
-    let mut s = Session::configured(cp_stream::StreamMode::DETERMINISTIC, Some(false)).unwrap();
+    let setup = super::Setup {
+        pack: super::Pack::Live,
+        ..super::Setup::e4()
+    };
+    let mode = cp_stream::StreamMode::DETERMINISTIC;
+    let mut s = Session::open_render(mode, Some(false), false, setup).unwrap();
     let route = s.scene.route(RouteName::Kiesel).unwrap();
     let time = cp_universe::SimTime::ZERO;
     let sys = s.scene.system();

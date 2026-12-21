@@ -77,6 +77,12 @@ fn shadow_uniform(device: &wgpu::Device) -> wgpu::Buffer {
 }
 
 impl ShadowMaps {
+    pub(crate) fn invalidate_casters(&mut self) {
+        if let Some(casters) = &mut self.casters {
+            casters.cache = CascadeCache::default();
+        }
+    }
+
     /// Keep the common receiver layout on ray-query devices. The WGSL count
     /// stays zero in the zero-initialised frame, with two valid array views.
     pub(crate) fn placeholder(
@@ -280,6 +286,18 @@ impl ShadowMaps {
         textures: &wgpu::BindGroup,
         indices: &wgpu::Buffer,
     ) -> Result<(), RenderError> {
+        self.record_with_trees(frame, pass, geometry, textures, indices, None)
+    }
+
+    pub(crate) fn record_with_trees(
+        &self,
+        frame: &mut Frame<'_>,
+        pass: PassId,
+        geometry: &wgpu::BindGroup,
+        textures: &wgpu::BindGroup,
+        indices: &wgpu::Buffer,
+        trees: Option<&crate::voxel::pipelines::trees::Trees>,
+    ) -> Result<(), RenderError> {
         let casters = self
             .casters
             .as_ref()
@@ -314,12 +332,15 @@ impl ShadowMaps {
                 layer,
                 casters.updated,
             )?;
+            draw.set_bind_group(0, geometry, &[]);
+            draw.set_bind_group(1, textures, &[]);
+            if let Some(trees) = trees {
+                trees.draw(&mut draw, Some(layer));
+            }
             if casters.item_count == 0 {
                 continue;
             }
             draw.set_pipeline(&casters.draw);
-            draw.set_bind_group(0, geometry, &[]);
-            draw.set_bind_group(1, textures, &[]);
             draw.set_bind_group(2, &casters.draw_bindings, &[]);
             draw.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             let first = u64::from(layer) * u64::from(casters.capacity);

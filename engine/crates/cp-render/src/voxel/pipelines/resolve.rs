@@ -32,7 +32,7 @@ fn entries() -> [wgpu::BindGroupLayoutEntry; 9] {
 
 impl Resolve {
     pub(crate) fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
-        let module = ShaderLibrary::builtin().create_module(gpu, "voxel/taa_e5.wgsl")?;
+        let module = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/taa_e5.wgsl")?;
         capture(gpu, "E5 resolve", |device| {
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("E5 resolve"),

@@ -59,9 +59,45 @@ struct FarLayer {
     fov_y: f32,
 }
 
+/// The texel grid of one layer: the points `anchor + texel (i x + j y)` for whole i and j, and
+/// every depth along the light. A turning light turns the grid about its anchor. Pinned at the
+/// frame's origin, the body's centre 20 km below the eye, Heimat's sun of 0.05 degrees a second
+/// slid the grid over the scene at 18 m/s, more than a far texel a frame, and every shadow
+/// edge crawled. Before the light turns, the anchor moves to the grid point next to the layer's
+/// centre: the grid itself stays where it is and turns about its receivers instead.
+#[derive(Clone, Copy, Debug)]
+struct Grid {
+    anchor: DVec3,
+    direction: Vec3,
+    x: DVec3,
+    y: DVec3,
+    texel: f64,
+}
+
+impl Grid {
+    /// The anchor for the light `direction` and the layer centre `pivot`. A held light keeps
+    /// the anchor bit for bit, so frames under a still sun repeat exactly.
+    fn anchor(old: Option<Self>, direction: Vec3, pivot: DVec3) -> DVec3 {
+        match old {
+            None => DVec3::ZERO,
+            Some(old) if old.direction == direction => old.anchor,
+            Some(old) => {
+                // The grid point next to the pivot, at the pivot's depth along the old light.
+                let offset = pivot - old.anchor;
+                let rest = |axis: DVec3| {
+                    let along = offset.dot(axis);
+                    along - (along / old.texel).round() * old.texel
+                };
+                pivot - old.x * rest(old.x) - old.y * rest(old.y)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct CascadeCache {
     far: Option<FarLayer>,
+    grids: [Option<Grid>; 5],
 }
 
 impl CascadeCache {
@@ -126,6 +162,10 @@ impl CascadeCache {
             control: [count, updated, capacity, filter],
             ..Default::default()
         };
+        if view.reset {
+            // A cut starts from the frame's origin again, as every capture does.
+            self.grids = [None; 5];
+        }
         let mut near = Z_NEAR;
         let mut read = Z_NEAR;
         for i in 0..updated {
@@ -142,7 +182,17 @@ impl CascadeCache {
             } else {
                 0.
             };
-            let mut layer = fit(camera, aspect, direction, [read, split], slack, settings);
+            let grid = &mut self.grids[i as usize];
+            let (mut layer, next) = fit(
+                camera,
+                aspect,
+                direction,
+                [read, split],
+                slack,
+                settings,
+                *grid,
+            );
+            *grid = Some(next);
             layer.metrics[0] = near;
             result.layers[i as usize] = layer;
             read = near + BLEND_START * (split - near);
@@ -191,6 +241,8 @@ fn volume([near, far]: [f64; 2], slope2: f64) -> [f64; 2] {
     [middle, radius]
 }
 
+// The layer for the light and the grid it was snapped to. `grid` is the layer's grid of the
+// frame before, `None` after a cut.
 fn fit(
     camera: &Camera,
     aspect: f32,
@@ -198,7 +250,8 @@ fn fit(
     read: [f32; 2],
     slack: f64,
     settings: RenderSettings,
-) -> Cascade {
+    grid: Option<Grid>,
+) -> (Cascade, Grid) {
     let projection = camera.projection(aspect);
     let dx = f64::from(projection.x_axis.x).recip();
     let dy = f64::from(projection.y_axis.y).recip();
@@ -213,10 +266,13 @@ fn fit(
     let x = axis.cross(z).normalize();
     let y = z.cross(x);
     let centre = camera.orientation * DVec3::NEG_Z * middle;
+    let anchor = Grid::anchor(grid, light, camera.position + centre);
     let snap = |axis: DVec3| {
+        // Zero at the origin's grid: then exactly the sum without an anchor.
+        let pin = anchor.dot(axis);
         let eye = camera.position.dot(axis);
-        let location = eye + centre.dot(axis);
-        (location / texel).round() * texel - eye
+        let location = eye - pin + centre.dot(axis);
+        (location / texel).round() * texel + pin - eye
     };
     let span = 2. * half + f64::from(settings.shadow_range_m);
     let matrix = DMat4::from_cols(
@@ -226,10 +282,18 @@ fn fit(
         DVec4::W,
     )
     .transpose();
-    Cascade {
+    let layer = Cascade {
         matrix: matrix.as_mat4().to_cols_array_2d(),
         metrics: [read[0], read[1], texel as f32, span as f32],
-    }
+    };
+    let grid = Grid {
+        anchor,
+        direction: light,
+        x,
+        y,
+        texel,
+    };
+    (layer, grid)
 }
 
 #[cfg(test)]
@@ -507,6 +571,100 @@ mod tests {
         );
     }
 
+    /// On Heimat's +Z face, 20 km from the body's centre. The sun turns about the body's Y axis.
+    fn ground() -> Camera {
+        Camera {
+            position: DVec3::new(30., -12., 20_480.),
+            ..camera()
+        }
+    }
+
+    fn sun(angle: f32) -> Lighting {
+        let (sin, cos) = cp_core::det::sin_cos(angle);
+        Lighting {
+            sun_direction: Vec3::new(0.9 * cos, 0.435_889_9, 0.9 * sin),
+            ..Default::default()
+        }
+    }
+
+    /// Where a render-space point lies between the texel centres of a layer, in texels.
+    fn phase(c: Cascade, p: Vec3) -> Vec2 {
+        let clip = Mat4::from_cols_array_2d(&c.matrix).transform_point3(p);
+        let t = Vec2::new(clip.x, clip.y) * (0.5 * high().shadow_size as f32);
+        t - t.round()
+    }
+
+    #[test]
+    fn a_turning_sun_turns_the_texel_grid_about_each_layer_not_about_the_body() {
+        let camera = ground();
+        let mut cache = CascadeCache::default();
+        let mut before: Option<ShadowFrame> = None;
+        // Heimat turns once in 6912 s. Ten seconds of frames at 60 Hz; even frames refit all.
+        let frame = std::f32::consts::TAU / 6912. / 60.;
+        for i in 0..600u16 {
+            let light = sun(0.7 + frame * f32::from(i));
+            let item = cache
+                .prepare(
+                    high(),
+                    view(&camera, &light),
+                    16. / 9.,
+                    2 * u64::from(i),
+                    100,
+                )
+                .unwrap();
+            assert_eq!(item.control[1], 3);
+            if let Some(before) = before {
+                for (now, old) in item.layers.iter().zip(&before.layers).take(3) {
+                    let [near, far, texel, _] = now.metrics;
+                    // A receiver ahead in the slice, at most the layer's radius from its pivot.
+                    let p = Vec3::new(0., 0., -0.5 * (near + far));
+                    let moved = phase(*now, p) - phase(*old, p);
+                    let moved = (moved - moved.round()).length();
+                    // The texels of the layer's radius times the frame's turn, and rounding.
+                    let limit = 1024. * frame + 0.002;
+                    assert!(moved < limit, "frame {i}, texel {texel} m: {moved} texels");
+                }
+            }
+            before = Some(item);
+        }
+    }
+
+    #[test]
+    fn a_held_sun_repeats_the_layers_bit_for_bit_and_a_cut_returns_to_the_origin_grid() {
+        let camera = ground();
+        let held = sun(0.7);
+        let fresh = |index| {
+            CascadeCache::default()
+                .prepare(high(), view(&camera, &held), 1., index, 16)
+                .unwrap()
+        };
+        let mut cache = CascadeCache::default();
+        for index in [0, 2, 4] {
+            let item = cache
+                .prepare(high(), view(&camera, &held), 1., index, 16)
+                .unwrap();
+            assert_eq!(item, fresh(index));
+        }
+        // After a turn the grid is pinned elsewhere and stays there while the sun holds.
+        cache
+            .prepare(high(), view(&camera, &sun(0.71)), 1., 6, 16)
+            .unwrap();
+        let first = cache
+            .prepare(high(), view(&camera, &held), 1., 8, 16)
+            .unwrap();
+        for index in [10, 12] {
+            let item = cache
+                .prepare(high(), view(&camera, &held), 1., index, 16)
+                .unwrap();
+            assert_eq!(item, first);
+        }
+        let cut = ShadowView {
+            reset: true,
+            ..view(&camera, &held)
+        };
+        assert_eq!(cache.prepare(high(), cut, 1., 14, 16).unwrap(), fresh(14));
+    }
+
     #[test]
     fn night_caster_requires_sun_below_minus_two_degrees_and_a_visible_moon() {
         let camera = camera();
@@ -570,7 +728,7 @@ mod tests {
         ];
         for side in [Vec3::X, Vec3::Y] {
             let light = normal * 0.75f32.sqrt() + side * 0.5;
-            let c = fit(&camera, 16. / 9., light, [Z_NEAR, 24.], 0., high());
+            let (c, _) = fit(&camera, 16. / 9., light, [Z_NEAR, 24.], 0., high(), None);
             let [_, far, texel, span] = c.metrics;
             let m = Mat4::from_cols_array_2d(&c.matrix);
             let inv = m.as_dmat4().inverse();
@@ -647,28 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn shadow_short_filter_never_needs_a_texel_outside_its_four_by_four_patch() {
-        let offsets = shadow_disc();
-        for phase in 0..16 {
-            let (s, c) = cp_core::det::sin_cos(f64::from(phase) * std::f64::consts::TAU / 16.);
-            let axis = Vec2::new(c as f32, s as f32);
-            for &v in &offsets[..8] {
-                let tap = Vec2::new(axis.x * v.x - axis.y * v.y, axis.y * v.x + axis.x * v.y);
-                for f in [0., 0.001, 0.25, 0.5, 0.999] {
-                    let centre = Vec2::new(100.5 + f, 201.5 - f);
-                    let base = (centre - Vec2::splat(0.5)).floor() - Vec2::ONE;
-                    for radius in [0.75, 0.95, 1.] {
-                        let point = centre + radius * tap - Vec2::splat(0.5);
-                        let q = point.floor() - base;
-                        assert!(q.min_element() >= 0. && q.max_element() + 1. <= 3.);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn shadow_filter_uses_bilinear_visibility_for_both_pcf_paths() {
+    fn shadow_filter_compares_before_it_interpolates() {
         let shader = ShaderLibrary::builtin()
             .validate("voxel/shadow_sample.wgsl", &ShaderTarget::baseline())
             .unwrap();
@@ -684,11 +821,9 @@ mod tests {
                     if module.functions[*h].name.as_deref() == Some(to))
             })
         };
-        for path in ["e5_shadow_tap", "e5_shadow_patch_tap"] {
-            assert!(calls("e5_shadow_one", path), "{path}");
-            assert!(calls(path, "e5_shadow_bilinear"), "{path}");
-        }
-        assert!(calls("e5_shadow_one", "e5_shadow_quad"));
+        assert!(calls("e5_shadow_one", "e5_shadow_four"));
+        assert!(calls("e5_shadow_four", "e5_shadow_tap"));
+        assert!(calls("e5_shadow_tap", "e5_shadow_bilinear"));
         assert!(calls("e5_shadow_tap", "e5_shadow_quad"));
         assert!(calls("e5_shadow_quad", "e5_receiver_depths"));
     }
@@ -696,7 +831,7 @@ mod tests {
     #[test]
     fn shadow_plane_correction_is_bounded_at_grazing_and_used_by_both_kernels() {
         let size = high().shadow_size as f32;
-        let c = fit(&camera(), 1., Vec3::Z, [Z_NEAR, 24.], 0., high());
+        let (c, _) = fit(&camera(), 1., Vec3::Z, [Z_NEAR, 24.], 0., high(), None);
         for z in [-1f32, -0.25, -0.001, 0., 0.001, 0.25, 1.] {
             let normal = Vec3::new((1. - z * z).sqrt(), 0., z);
             let gradient = plane_gradient(c, normal, size);

@@ -118,7 +118,7 @@ impl<'a> Sky<'a> {
                 best = Some(self.pose(time, axis));
             }
         }
-        best.ok_or_else(|| {
+        let mut pose = best.ok_or_else(|| {
             if planets {
                 Failure::new("no dusk window for Thalassa and Ignis")
             } else {
@@ -126,7 +126,19 @@ impl<'a> Sky<'a> {
                     "no evening crescent over S (best side {max_crescent:.1} px)"
                 ))
             }
-        })
+        })?;
+        if !planets {
+            // Pitch down only after choosing the epoch. Leave the entire G1 sky annulus
+            // (three half edges, enclosing all eight corners) and a small border above it.
+            let home = self.sys.body_frame_at(self.home, pose.time);
+            let moon = self.sys.body_frame_at(self.moon, pose.time);
+            let distance = moon.position.distance(home.point_to_parent(self.s));
+            let radius = self.sys.body(self.moon).reference_radius();
+            let margin = det::asin(det::min(1., 3. * radius / distance)) + 0.25f64.to_radians();
+            let down = det::max(0., 0.5 * pose.camera.fov_y - margin);
+            pose.camera.orientation *= det::dquat_from_axis_angle(DVec3::X, -down);
+        }
+        Ok(pose)
     }
 
     pub(super) fn telescope(&self, relief: bool) -> Result<RouteSample, Failure> {

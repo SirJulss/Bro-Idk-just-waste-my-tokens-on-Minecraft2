@@ -44,10 +44,14 @@ pub struct Spin {
     /// of the orbit (body `+X` to the ascending node, `+Y` to the orbit normal) with the pole
     /// tilted about the line of nodes.
     pub tilt: DQuat,
+    /// How the body sits inside the turning frame, before rotation and tilt: the `Q` of
+    /// [`Rotation::SynchronousToward`]. `None`: its axes are those of the frame, and the spin axis
+    /// is body `+Y`.
+    pub seat: Option<DQuat>,
 }
 
 impl Spin {
-    /// The spin axis (body `+Y`, the north pole) in system axes.
+    /// The spin axis (the north pole; body `+Y` without a [`Spin::seat`]) in system axes.
     #[must_use]
     pub fn axis(&self) -> DVec3 {
         self.tilt * DVec3::Y
@@ -67,10 +71,14 @@ impl Spin {
     }
 
     /// Orientation at time `t`: rotation from body axes to system axes,
-    /// `tilt · R_Y(angle(t))`.
+    /// `tilt · R_Y(angle(t))`, times the seat `Q` where there is one.
     #[must_use]
     pub fn orientation(&self, t: f64) -> DQuat {
-        (self.tilt * det::dquat_from_axis_angle(DVec3::Y, self.angle(t))).normalize()
+        let frame = (self.tilt * det::dquat_from_axis_angle(DVec3::Y, self.angle(t))).normalize();
+        match self.seat {
+            Some(seat) => (frame * seat).normalize(),
+            None => frame,
+        }
     }
 
     /// Angular velocity in system axes, radians per second.
@@ -590,13 +598,19 @@ fn check_body(index: usize, bodies: &[BodyDef]) -> Result<(), DefinitionError> {
                 ));
             }
         }
-        Rotation::Synchronous if body.parent.is_none() => {
+        rotation if rotation.is_synchronous() && body.parent.is_none() => {
             return Err(error(
                 "tidally_locked",
                 "only a body that orbits another one can be tidally locked".to_owned(),
             ));
         }
-        Rotation::Synchronous => {}
+        Rotation::SynchronousToward(d) if !is_direction(d) => {
+            return Err(error(
+                "locked_direction",
+                format!("must be three finite numbers, not all zero, found {d:?}"),
+            ));
+        }
+        Rotation::Synchronous | Rotation::SynchronousToward(_) => {}
     }
     check_shape(index, body)?;
     check_hierarchy(index, bodies)?;
@@ -604,11 +618,17 @@ fn check_body(index: usize, bodies: &[BodyDef]) -> Result<(), DefinitionError> {
     check_lock(index, body)
 }
 
-/// A tidally locked body must keep its `-X` face towards its parent: the direction to the
-/// parent stays within the axial tilt (libration in latitude) plus the largest equation of the
+/// Whether `d` names a direction that [`seat`] can turn.
+fn is_direction(d: [f64; 3]) -> bool {
+    let length = DVec3::from_array(d).length();
+    length.is_finite() && length > 0.0
+}
+
+/// A tidally locked body must keep its `-X` face (or the direction it names) towards its parent:
+/// the direction to the parent stays within the axial tilt (libration in latitude) plus the largest equation of the
 /// centre (libration in longitude) of the face normal, and that must stay below 90°.
 fn check_lock(index: usize, body: &BodyDef) -> Result<(), DefinitionError> {
-    let (Rotation::Synchronous, Some(elements)) = (body.rotation, &body.orbit) else {
+    let Some(elements) = body.orbit.filter(|_| body.rotation.is_synchronous()) else {
         return Ok(());
     };
     let longitude = max_equation_of_centre(elements.eccentricity);
@@ -619,7 +639,7 @@ fn check_lock(index: usize, body: &BodyDef) -> Result<(), DefinitionError> {
         index,
         "tidally_locked",
         format!(
-            "a tidally locked body keeps its -X face towards its parent only while its axial \
+            "a tidally locked body keeps its near side towards its parent only while its axial \
              tilt (measured from the orbit normal, {:.1} degrees) plus the largest equation of \
              the centre of its orbit ({:.1} degrees at eccentricity {}) stays below 90 degrees",
             degrees(body.axial_tilt),
@@ -878,9 +898,14 @@ fn derive(index: usize, bodies: &[BodyDef]) -> Result<Derived, DefinitionError> 
             rate: TAU / period,
             phase,
             tilt: det::dquat_from_axis_angle(DVec3::Z, body.axial_tilt),
+            seat: None,
         },
         (Rotation::Synchronous, Some(orbit)) => synchronous_spin(orbit, body.axial_tilt),
-        (Rotation::Synchronous, None) => unreachable!("check_body rejects a locked root"),
+        (Rotation::SynchronousToward(direction), Some(orbit)) => Spin {
+            seat: Some(seat(direction)),
+            ..synchronous_spin(orbit, body.axial_tilt)
+        },
+        (_, None) => unreachable!("check_body rejects a locked root"),
     };
     let gravity = GravityField::for_body(body)
         .map_err(|error| DefinitionError::body(index, "surface_gravity_m_s2", error.to_string()))?;
@@ -910,7 +935,26 @@ fn synchronous_spin(orbit: &KeplerOrbit, axial_tilt: f64) -> Spin {
         rate: orbit.mean_motion(),
         phase: (elements.periapsis_argument + elements.mean_anomaly_at_epoch).rem_euclid(TAU),
         tilt: (node * pole).normalize(),
+        seat: None,
     }
+}
+
+/// The smallest rotation that takes `direction` (checked, any length) to `-X`; for `+X`, where
+/// every axis across would do, half a turn about `+Y`.
+fn seat(direction: [f64; 3]) -> DQuat {
+    let d = DVec3::from_array(direction).normalize();
+    if d.y == 0.0 && d.z == 0.0 && d.x > 0.0 {
+        return DQuat::from_xyzw(0.0, 1.0, 0.0, 0.0);
+    }
+    // Half the angle about d × -X: the quaternion (1 + cos, sin · axis), normalised.
+    let axis = d.cross(DVec3::NEG_X);
+    // 1 - x without cancellation beside +X.
+    let w = if d.x > 0.0 {
+        (d.y * d.y + d.z * d.z) / (1.0 + d.x)
+    } else {
+        1.0 - d.x
+    };
+    DQuat::from_xyzw(axis.x, axis.y, axis.z, w).normalize()
 }
 
 /// Rules that need the derived orbits and spheres of influence.

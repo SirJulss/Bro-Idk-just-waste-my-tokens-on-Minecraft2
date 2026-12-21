@@ -1179,7 +1179,8 @@ const THROUGH_AIR_COUNTS: ((usize, usize, usize), (usize, usize, usize)) =
 #[test]
 #[allow(clippy::print_stdout)]
 fn u16_cpu_pre_report_at_the_dark_instant() {
-    let engine = crate::stage::Engine::new().unwrap();
+    // Pins of measured runs: they belong to the colours and the moon of the frozen pack.
+    let engine = crate::stage::Engine::load(crate::content_check::Pack::Frozen).unwrap();
     // L37 (1): the runtime's light on the measured D19 faces, without a GPU.
     let world = Worlds::without_scene(&engine).unwrap();
     let sys: &SystemDef = &world.sys;

@@ -21,6 +21,7 @@
 @group(3) @binding(13) var cloud_mirror: texture_2d<f32>;
 // For gathers from the shadow maps, whose texels are never interpolated before the comparison.
 @group(3) @binding(14) var texel_sampler: sampler;
+@group(3) @binding(15) var diffuse_output: texture_storage_2d<rgba16float, write>;
 
 // What a dark-adapted eye makes of the light that is too weak for the exposure. Pre-exposed
 // levels of live frames, zero at a fixed exposure: x the air, y the ground, z the share of the
@@ -82,10 +83,17 @@ fn e5_lift_ground(floors: vec4f, light: vec3f) -> vec3f {
     return light + least*saturate(1.-dot(light,y)/max(dot(least,y),1e-9));
 }
 
+// The simple draw already classified this exact point before e5_receiver.
+// Half-resolution compute and the full draw still use the rounded surface.
+fn e5_receiver_surface(point: vec3f) -> BodySurface {
+    if simple_surface { return flat_receiver; }
+    return universe_near_surface(point);
+}
+
 // Irradiance follows the receiver's own altitude and local vertical.
 // The lookup is in units of incident flux, before pre-exposure.
 fn e5_sky_diffuse(point:vec3f) -> vec3f {
-    let surface = universe_near_surface(point);
+    let surface = e5_receiver_surface(point);
     let sine = dot(surface.up,universe.lights[0].sun_angle.xyz);
     let top = universe.lights[0].extinction_top.w;
     var clear = vec3f(0.);
@@ -402,6 +410,27 @@ fn sample_air(uv: vec2f, distance_km: f32, ray: vec3f, distant: bool) {
     }
     let cell = e5_air_cell(xy, size, full);
     let f = cell.fraction;
+    // High above the layer a pixel covers metres of ground, and the cover in front of a texel
+    // stands for the shadow below it: the mean of the texels is enough.
+    let above = !sky_pixel && e5_cloud_above() >= 1.;
+    if !sky_pixel && !above {
+        // On open ground the four texels lie at the receiver's depth, without a cloud in front and
+        // under one shadow. The depth weights are then equal and the filter gives the same mean.
+        let middle = (vec2f(cell.lo) + vec2f(1.)) / vec2f(size);
+        let depths = abs(textureGather(3, air_s, texel_sampler, middle) - distance_km);
+        if all(depths <= vec4f(max(0.00025, 0.025 * distance_km))) {
+            let sun = textureGather(3, air_t, texel_sampler, middle) - 4.;
+            let least = min(min(sun.x, sun.y), min(sun.z, sun.w));
+            if least >= 0. {
+                let at = (vec2f(cell.lo) + f + 0.5) / vec2f(size);
+                let most = max(max(sun.x, sun.y), max(sun.z, sun.w));
+                receiver.scatter = textureSampleLevel(air_s, sky_filter, at, 0.).rgb;
+                receiver.transmission = saturate(textureSampleLevel(air_t, sky_filter, at, 0.).rgb);
+                receiver.sun_cloud = select(-1., 0.5 * (least + most), most - least <= 0.01);
+                return;
+            }
+        }
+    }
     var s = vec3f(0.);
     var t = vec3f(0.);
     var sum = 0.;
@@ -410,15 +439,17 @@ fn sample_air(uv: vec2f, distance_km: f32, ray: vec3f, distant: bool) {
     // The same holds if every texel lies elsewhere in depth, behind a leaf or in front of a slope.
     var shade = vec2f(1e6, -1e6);
     var beside = false;
-    // High above the layer a pixel covers metres of ground, and the cover in front of a texel
-    // stands for the shadow below it: the mean of the texels is enough.
-    let above = !sky_pixel && e5_cloud_above() >= 1.;
     var mean = 0.;
     for (var k = 0u; k < 4u; k++) {
         let step = vec2u(k & 1u, k >> 1u);
         let q = vec2i(min(cell.lo + step, size - vec2u(1)));
         let item = textureLoad(air_s, q, 0);
         if (item.a == 0.) != sky_pixel { continue; }
+        // A thin foreground step can miss all four reduced samples.
+        // Normalising even tiny weights would give it the entire sunlit
+        // column behind it. Retry adjacent rays or use its finite column.
+        if frame.ground.w < 0. && !sky_pixel && distance_km < 0.064 &&
+            abs(item.a-distance_km) > max(0.001,0.1*distance_km) { continue; }
         let loss = textureLoad(air_t, q, 0);
         // A distant body's texel holds the clouds in front of it instead of its air.
         if !sky_pixel && loss.a < 0. { continue; }
@@ -527,6 +558,9 @@ fn e5_donor_shadow(c: ShadowCascade, layer: u32, point: vec3f, normal: vec3f, th
     let centre = uv * size;
     let depth_ref = clip.z + 0.35 * texel / c.metrics.w;
     let gradient = e5_receiver_gradient(c, normal, size);
+    if wall_probe == 1u {
+        return e5_shadow_raw(cascade_depth, cascade_foliage, layer, centre, depth_ref, gradient, through);
+    }
     return e5_shadow_tap(cascade_depth, cascade_foliage, texel_sampler, layer, centre, depth_ref,
                          gradient, centre, through);
 }
@@ -582,9 +616,14 @@ fn e5_floor_match(point: vec3f, normal: vec3f, up: vec3f, aim: vec3f,
 // Sample a local floor for a wall, trunk or leaf underside. Geometry
 // chooses one donor before evaluating any reflectance or shadow. A
 // missing floor, including a screen-space miss, returns no energy.
-fn e5_ground_return(point: vec3f, normal: vec3f, depth: f32, pixel: vec2i, leaf: bool) -> vec4f {
+fn e5_ground_return(point: vec3f, normal: vec3f, depth: f32, pixel: vec2i, leaf: bool, terrain: bool) -> vec4f {
+    if wall_probe == 2u { return vec4f(0.); }
     if depth >= 64. || universe.header.w != 0u || !cube_body() { return vec4f(0.); }
     let up = cube_up(point);
+    // A crown normal can face away from the eye (floor_match rejects it).
+    // At four metres above the eye even the lowest aim fails the horizon
+    // test: cube_up is axial, side is tangent and fract(height) + k <= 4.
+    if leaf && (dot(normal, -point) <= 0. || dot(point, up) >= 4.) { return vec4f(0.); }
     let tilt = dot(normal, up);
     let underside = leaf && tilt < -0.8;
     // A downward-facing leaf never normalises a zero tangent.
@@ -598,8 +637,20 @@ fn e5_ground_return(point: vec3f, normal: vec3f, depth: f32, pixel: vec2i, leaf:
     if own == 0u { return vec4f(0.); }
     // Integer grid offsets cancel on all six faces. On a tall trunk
     // the first plane may be metres above any visible floor.
-    let height = fract(dot(frame.body.xyz + point, up));
-    let first = point + side - up*height;
+    var height = fract(dot(frame.body.xyz + point, up));
+    var first = point + side - up*height;
+    if wall_probe != 3u && frame.ground.w < 0. && terrain && !leaf && depth < 24. {
+        // Adding the 20 km body origin first quantises height but not point. Along
+        // one flat wall this sawtooth can visit both rows beside a step's edge.
+        // Construct the floor plane once in eye space and sample inside the tread.
+        // Recover the longer reach as the floor becomes grazing in the distance.
+        let local_eye = fract(dot(frame.body.xyz, up));
+        let y = dot(point, up);
+        let floor_y = floor(local_eye + y) - local_eye;
+        height = y - floor_y;
+        let reach = mix(0.5, 1., smoothstep(8., 24., depth));
+        first = (point - up*y) + up*floor_y + side * reach;
+    }
     let base = frame.render_to_clip * vec4f(first, 1.);
     let stride = frame.render_to_clip * vec4f(up, 0.);
     var ground = vec3f(0.);
@@ -739,6 +790,88 @@ fn e5_space_cover(slot: u32, point: vec3f, ray: vec3f) -> vec4f {
     return vec4f((through * clouds.rgb * universe.exposure_fill.x + scatter) * share, share);
 }
 
+// A 2x2 tile holds one diffuse receiver at the centre used by half-size GTAO.
+// The signed depth separates leaves from solid faces. A zero guide rejects
+// the sky, distant bodies and ranges beyond half precision.
+@compute @workgroup_size(8, 8)
+fn cs_soft_half(@builtin(global_invocation_id) id: vec3u) {
+    let size = textureDimensions(depth_texture);
+    let q = id.xy;
+    if any(q >= size / 2u) { return; }
+    let base = vec2i(2u * q);
+    let p = base + vec2i(1);
+    let z = textureLoad(depth_texture, p, 0);
+    let surface = textureLoad(material_texture, p, 0);
+    let code = u32(round(surface.b * 255.));
+    if z <= 0. || (code & 15u) != (code >> 4u) || z < frame.light.w / 60000. {
+        textureStore(diffuse_output, base, vec4f(0.));
+        return;
+    }
+    let depth = frame.light.w / z;
+    let point = unproject(pixel_ndc(vec2f(p) + 0.5), z);
+    let geometry = textureLoad(normal_texture, p, 0);
+    let normal = octahedral_decode(geometry.xy);
+    let leaf = material_translucency(surface.b) > 0.9;
+    let guide = vec4f(normal, select(depth, -depth, leaf));
+    var sky = vec3f(6e-9 * universe.exposure_fill.x);
+    if universe.lights[0].extinction_top.w > 0. && universe.header.w == 0u {
+        sky = e5_sky_diffuse(point);
+    }
+    var ao = 1.;
+    if light_frame.ambient.y > 0u && depth <= 240. && (light_frame.frame.w == 0u || (code >> 4u) != 10u) {
+        ao = e5_ao_texel(gtao_mask, vec2u(p) / light_frame.ambient.z);
+    }
+    var indirect = vec4f(0., 0., 0., 1.);
+    if light_frame.ambient.w > 0u {
+        indirect = e5_indirect(point, normal);
+    }
+    var bounce = vec4f(0.);
+    if light_frame.shadows.x > 0u && abs(geometry.w - 0.5) >= 0.25 {
+        receiver.moonlit = dot(shadow_frame.source.xyz, frame.sun_direction.xyz) < 0.999;
+        bounce = e5_ground_return(point, normal, depth, p, leaf, geometry.w < 0.25);
+    }
+    textureStore(diffuse_output, base, guide);
+    textureStore(diffuse_output, base + vec2i(1,0), vec4f(min(sky, vec3f(60000.)), ao));
+    textureStore(diffuse_output, base + vec2i(0,1), indirect);
+    textureStore(diffuse_output, p, bounce);
+}
+
+// Binding 9 now holds the interleaved tiles. Use the full-size G-buffer as
+// the guide, falling back to native light on isolated subpixel geometry.
+fn e5_resolve_diffuse(p: vec2i, normal: vec3f, depth: f32, leaf: bool, skirt: bool) -> bool {
+    let last = vec2i(textureDimensions(gtao_mask) / 2u) - 1;
+    if any(last < vec2i(0)) || depth > 60000. { return false; }
+    let uv = (vec2f(p) - 1.) * 0.5;
+    let origin = vec2i(floor(uv));
+    let f = fract(uv);
+    let reference = select(depth, -depth, leaf);
+    let tolerance = max(0.04, depth * 0.04);
+    var sky = vec4f(0.);
+    var indirect = vec4f(0.);
+    var bounce = vec4f(0.);
+    var total = 0.;
+    for (var i = 0u; i < 4u; i++) {
+        let offset = vec2i(i32(i & 1u), i32(i >> 1u));
+        let bilinear = select(1. - f, f, offset != vec2i(0));
+        let base = 2 * clamp(origin + offset, vec2i(0), last);
+        let guide = textureLoad(gtao_mask, base, 0);
+        let weight = bilinear.x * bilinear.y * smoothstep(0.8, 0.98, dot(normal, guide.xyz))
+            * saturate(1. - abs(reference - guide.w) / tolerance);
+        if weight > 0. {
+            sky += weight * textureLoad(gtao_mask, base + vec2i(1,0), 0);
+            indirect += weight * textureLoad(gtao_mask, base + vec2i(0,1), 0);
+            bounce += weight * textureLoad(gtao_mask, base + vec2i(1), 0);
+            total += weight;
+        }
+    }
+    if total < 0.01 { return false; }
+    receiver.sky_diffuse = sky.rgb / total;
+    receiver.gtao = select(1., sky.a / total, depth <= 240.);
+    receiver.indirect = indirect / total;
+    if !skirt { receiver.ground_return = bounce / total; }
+    return true;
+}
+
 fn e5_receiver(v: UniverseLightingVertex) -> u32 {
     let xy = v.position.xy;
     let p = vec2i(xy);
@@ -767,10 +900,14 @@ fn e5_receiver(v: UniverseLightingVertex) -> u32 {
     var slot = 0u;
     var distant = false;
     var leaf = false;
+    var plant = false;
+    var turf = false;
     var far_sun = 1.;
     if z > 0. {
         let surface = textureLoad(material_texture, p, 0);
         let material = u32(round(surface.b * 255.));
+        plant = light_frame.frame.w != 0u && (material >> 4u) == 10u;
+        turf = (material >> 4u) == 9u && e5_face_width() > 0.;
         leaf = material_translucency(surface.b) > 0.9;
         far_sun = sun_openness(select(surface.w, 1., surface.w < 0.25));
         slot = (material & 15u) ^ (material >> 4u);
@@ -818,21 +955,28 @@ fn e5_receiver(v: UniverseLightingVertex) -> u32 {
     if z > 0. {
         let view_depth = frame.light.w / z;
         if !distant {
-            if receiver.air {
-                receiver.sky_diffuse = e5_sky_diffuse(point);
-            } else {
-                receiver.sky_diffuse = vec3f(6e-9 * universe.exposure_fill.x);
+            let geometry = textureLoad(normal_texture, p, 0);
+            let normal = octahedral_decode(geometry.xy);
+            let half_light = (light_frame.features.x & 2u) != 0u;
+            var sampled = false;
+            if half_light {
+                sampled = e5_resolve_diffuse(p, normal, view_depth, leaf, abs(geometry.w - 0.5) < 0.25);
             }
-            if receiver.clouds { receiver.cloud_fill = e5_cloud_fill(universe_near_surface(point).altitude); }
+            if !sampled {
+                if receiver.air {
+                    receiver.sky_diffuse = e5_sky_diffuse(point);
+                } else {
+                    receiver.sky_diffuse = vec3f(6e-9 * universe.exposure_fill.x);
+                }
+            }
+            if receiver.clouds { receiver.cloud_fill = e5_cloud_fill(e5_receiver_surface(point).altitude); }
             if floors.y > 0. {
                 // Leaves are the lightest green of the land and would glow in front of a dark sky.
                 receiver.sky_diffuse = e5_lift_ground(floors*select(1.,0.28,leaf),receiver.sky_diffuse);
                 // Lit ground beside the shadow has its sun through the clouds.
                 receiver.cloud_fill += vec3f(floors.z * receiver.sun_cloud);
             }
-            let geometry = textureLoad(normal_texture, p, 0);
-            let normal = octahedral_decode(geometry.xy);
-            if light_frame.ambient.w > 0u {
+            if !sampled && light_frame.ambient.w > 0u {
                 receiver.indirect = e5_indirect(point, normal);
             }
             let query_range = bitcast<f32>(light_frame.limb.w);
@@ -854,7 +998,10 @@ fn e5_receiver(v: UniverseLightingVertex) -> u32 {
                     receiver.indirect = vec4f(0.,0.,0.,receiver.ray_light.a);
                 }
             }
-            if light_frame.ambient.y > 0u && view_depth <= 240. {
+            // A half-size tap may straddle a blade and the ground behind it.
+            if plant {
+                receiver.gtao = 1.;
+            } else if !half_light && light_frame.ambient.y > 0u && view_depth <= 240. {
                 receiver.gtao = e5_gtao_visibility(gtao_mask, depth_texture, vec2u(p), light_frame.ambient.z);
             }
             if light_frame.shadows.x > 0u && !receiver.traced {
@@ -867,18 +1014,41 @@ fn e5_receiver(v: UniverseLightingVertex) -> u32 {
                 // so their own projected plane cannot be an extra caster.
                 let backlit = leaf && dot(normal, shadow_frame.source.xyz) < 0.;
                 let bias_normal = select(normal, -normal, backlit);
+                // At a distance the turf normal follows the slope. Sample
+                // the same cascade nearer the lip, clear of the vertical
+                // face itself. Trees and other casters still cast shadows.
+                var sample_point = point;
+                if turf && geometry.w < 0.5 && !receiver.moonlit &&
+                    layer < shadow_frame.control.x && dot(point, point) > 625. {
+                    let up = cube_up(point);
+                    let side = 1. - abs(dot(normal, up));
+                    if side > 0. {
+                        sample_point += up * (0.85 * side * smoothstep(25., 105., length(point)));
+                    }
+                }
                 let result = e5_shadow_visibility(shadow_frame.layers[min(layer, 4u)],
                     shadow_frame.layers[min(layer + 1u, 4u)], shadow_frame.source, shadow_frame.control, cascade_depth, cascade_foliage, texel_sampler,
-                    point, bias_normal, vec2u(p), light_frame.frame.x, frame.up.xyz, layer, far_sun);
+                    sample_point, bias_normal, vec2u(p), light_frame.frame.x, frame.up.xyz, layer, far_sun, temporal());
                 receiver.visibility = result.x;
                 receiver.far_canopy = result.y;
                 // A synthetic LOD skirt has no physical wall-to-floor coupling.
-                if abs(geometry.w - 0.5) >= 0.25 {
-                    receiver.ground_return = e5_ground_return(point, normal, view_depth, p, leaf);
+                if !sampled && abs(geometry.w - 0.5) >= 0.25 {
+                    receiver.ground_return = e5_ground_return(point, normal, view_depth, p, leaf, geometry.w < 0.25);
                 }
             }
-            if light_frame.ambient.x > 0u && view_depth <= light_frame.ranges.y {
+            if !plant && light_frame.ambient.x > 0u && view_depth <= light_frame.ranges.y {
                 receiver.visibility = min(receiver.visibility, e5_contact_visibility(contact_mask, vec2u(p)));
+            }
+            // A bank's shading normal leans towards its cap. At noon this
+            // gives a vertical face almost full direct light even with the
+            // sun behind it. A one-texel caster offset then puts alternating
+            // filter taps over the lip. Fade the direct beam as the actual
+            // plane becomes tangent, over the receiver-gradient clamp range.
+            if wall_probe != 4u && frame.ground.w < 0. && turf && geometry.w < 0.25 &&
+                !receiver.moonlit && view_depth < 25. {
+                let grazing = smoothstep(0.,0.25,dot(normal,frame.sun_direction.xyz));
+                let bank = 1.-abs(dot(normal,cube_up(point)));
+                receiver.visibility *= mix(1.,grazing,bank*(1.-smoothstep(8.,25.,view_depth)));
             }
         }
     }
@@ -903,7 +1073,12 @@ fn e5_simple_pixel(v: UniverseLightingVertex) -> bool {
 }
 
 fn shade_e5(v: UniverseLightingVertex) -> vec4f {
-    if simple_surface && !e5_simple_pixel(v) { discard; }
+    if simple_surface {
+        // The second draw covers everything left unclaimed, including
+        // the sky. Reject the entire hard-world draw before classification.
+        if e5_hard_world() { discard; }
+        if !e5_simple_pixel(v) { discard; }
+    }
     let layer = e5_receiver(v);
     if light_frame.frame.z != 0u {
         let probe = LightDebugSample(receiver.visibility, receiver.indirect.a, receiver.gtao,

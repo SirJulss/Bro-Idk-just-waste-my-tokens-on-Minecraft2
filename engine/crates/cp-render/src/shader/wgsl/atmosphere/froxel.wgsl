@@ -11,6 +11,7 @@ struct FroxelHistory {
 
 @group(0) @binding(0) var<uniform> air_camera: Frame;
 @group(0) @binding(1) var<uniform> air_light: LightFrame;
+@group(0) @binding(3) var air_depth: texture_depth_2d;
 // The previous volume during integration and the new one during reconstruction.
 @group(0) @binding(8) var froxel_source: texture_3d<u32>;
 @group(0) @binding(10) var<uniform> froxel_history: FroxelHistory;
@@ -117,6 +118,55 @@ fn air_shafts(p: vec3f, up: vec3f) -> vec2f {
     return select(vec2f(1.,select(1.,t,moon>0.97)),vec2f(t,1.),source>0.999);
 }
 
+// How far the receivers of a froxel column lie from the eye, in metres. A pixel interpolates
+// between the columns around it, so the search covers half a column more on every side. One pixel
+// in three per axis is enough: a thin receiver between them reads the continued air.
+fn air_column_reach(id: vec2u, size: vec2u, ndc: vec2f) -> f32 {
+    let full = vec2f(textureDimensions(air_depth));
+    let first = (vec2f(id)-vec2f(0.5))/vec2f(size)*full;
+    let span = 2.*full/vec2f(size);
+    let taps = vec2u(clamp(ceil(span/3.),vec2f(1.),vec2f(12.)));
+    var farthest = 1e30;
+    var sky = false;
+    for (var y = 0u; y < taps.y; y++) {
+        for (var x = 0u; x < taps.x; x++) {
+            let at = first+(vec2f(f32(x),f32(y))+vec2f(0.5))/vec2f(taps)*span;
+            let z = textureLoad(air_depth,vec2i(clamp(at,vec2f(0.),full-vec2f(1.))),0);
+            if z > 0. { farthest = min(farthest,z); } else { sky = true; }
+        }
+    }
+    // Low in the air the directional table serves the sky, and no ray reads this far.
+    if sky && universe.exposure_fill.z >= 0.5*air_medium.profile.x { return 1e15; }
+    if farthest >= 1e30 { return 0.; }
+    let point = air_camera.clip_to_render * vec4f(ndc,farthest,1.);
+    return 1.15*length(point.xyz)/max(point.w,1e-20);
+}
+
+// A mountain can stand behind the last shadow map. Project the solar disc
+// into the current reversed-Z buffer once per column. Near foliage still
+// casts local shafts, and other bodies have their own eclipse calculation.
+// Only the forward cone of the daylight beam uses this visibility.
+fn air_ridge_visibility(mu: f32) -> f32 {
+    if air_camera.ground.w >= 0. || mu <= 0.9 { return 1.; }
+    let sun = universe.lights[0].sun_angle;
+    let clip = air_camera.render_to_clip * vec4f(sun.xyz,0.);
+    if clip.w <= 0. || any(abs(clip.xy)>=vec2f(clip.w)) { return 1.; }
+    let size = vec2f(textureDimensions(air_depth));
+    let at = (clip.xy/clip.w*vec2f(0.5,-0.5)+0.5)*size;
+    let radius = max(1.,sun.w*air_camera.raster.z/clip.w);
+    let fade = smoothstep(0.,2.*radius,min(min(at.x,size.x-at.x),min(at.y,size.y-at.y)));
+    let limit = 2.*universe.lights[0].centre_radius.w;
+    var blocked = 0.;
+    for (var i = 0; i < 9; i++) {
+        let offset = vec2f(f32(i%3-1),f32(i/3-1))*0.65*radius;
+        let q = vec2i(clamp(at+offset,vec2f(0.),size-1.));
+        let z = textureLoad(air_depth,q,0);
+        let metres = air_camera.light.w/(max(z,1e-12)*clip.w);
+        blocked += smoothstep(32.,96.,metres)*(1.-smoothstep(0.75*limit,limit,metres));
+    }
+    return 1.-(blocked/9.)*fade*smoothstep(0.9,0.995,mu);
+}
+
 @compute @workgroup_size(8,8,1)
 fn cs_froxel(@builtin(global_invocation_id) id: vec3u) {
     let size = textureDimensions(froxel_out);
@@ -132,7 +182,10 @@ fn cs_froxel(@builtin(global_invocation_id) id: vec3u) {
     let ndc = uv * vec2f(2,-2) + vec2f(-1,1);
     let ray = normalize((air_camera.clip_to_render * vec4f(ndc,0.,1.)).xyz);
     let sources = AirSources(true,air_moon_up());
-    let sun_phase = air_phase(dot(ray,universe.lights[0].sun_angle.xyz));
+    let mu = dot(ray,universe.lights[0].sun_angle.xyz);
+    let sun_phase = air_phase(mu);
+    let ridge = air_ridge_visibility(mu);
+    let fog = e5_ground_fog_share();
     let moon_phase = air_phase(dot(ray,e5_sky_moon_dir()));
     let phase = (f32((air_light.frame.x*7u)&15u)+0.5)/16.;
     let jitter = select(0.5,0.25+0.5*phase,froxel_history.eye_delta.w>0.);
@@ -140,8 +193,25 @@ fn cs_froxel(@builtin(global_invocation_id) id: vec3u) {
     var start = 0.;
     var cloud_visibility = 1.;
     var next_sample = 0.;
+    let reach = air_column_reach(id.xy,size.xy,ndc);
+    // Light and density per metre of the last slice in front of the ground.
+    var rate = vec3f(0.);
+    var density = vec2f(0.);
     for (var z = 0u; z < size.z; z++) {
         let end = (8000./255.)*(exp2(8.*f32(z+1u)/f32(size.z))-1.);
+        if z >= 4u && start > reach {
+            // Nothing shows the air behind the ground. Continue the column evenly for the next
+            // frame's reprojection, without the shadow, the weather and the sun's way to it.
+            let loss = air_medium.extinction.rgb*density.x + vec3f(density.y);
+            let trans = exp(-loss*(end-start));
+            result.scatter += result.transmission*rate*air_integral(loss,end-start,trans);
+            result.transmission *= trans;
+            result.columns += density*(end-start);
+            textureStore(froxel_out,vec3i(vec3u(id.xy,z)),air_pack(Froxel(result.scatter,result.columns)));
+            start = end;
+            continue;
+        }
+        let before = result;
         let p = ray * mix(start,end,jitter);
         let surface = universe_surface(0u,p);
         if surface.altitude < air_medium.profile.x {
@@ -154,10 +224,15 @@ fn cs_froxel(@builtin(global_invocation_id) id: vec3u) {
             let ray_up = dot(ray,surface.up);
             let centre = surface.altitude + (0.5-jitter)*(end-start)*ray_up;
             let glow = air_glow(centre,end-start,ray_up,dot(surface.up,universe.lights[0].sun_angle.xyz));
-            result = air_step(result,p,surface,end-start,sun_phase,moon_phase,sources,true,
-                              air_shafts(p,surface.up)*vec2f(cloud_visibility,1.),
-                              e5_cloud_inside(surface),glow);
+            var local_density = e5_cloud_inside(surface);
+            if fog < 1. { local_density += 2.5e-4*fog*exp(-max(0.,surface.altitude)/300.); }
+            result = air_step(result,p,surface,end-start,sun_phase,moon_phase,sources,fog>=1.,
+                              air_shafts(p,surface.up)*vec2f(cloud_visibility*ridge,1.),
+                              local_density,glow);
         }
+        let metres = max(end-start,1e-6);
+        density = (result.columns-before.columns)/metres;
+        rate = (result.scatter-before.scatter)/(metres*max(before.transmission,vec3f(1e-6)));
         let integrated = Froxel(result.scatter,result.columns);
         let filtered = air_reproject(ray*end,integrated);
         textureStore(froxel_out,vec3i(vec3u(id.xy,z)),air_pack(filtered));

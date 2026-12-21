@@ -3,6 +3,7 @@
 
 use super::{BodyId, DVec3, Failure, RefFrame, SimTime, SystemDef, Tick, UniverseCamera, camera};
 use crate::scene::generators::CubeSource;
+use crate::universe::plants::foliage::forest::sight::{Hit, Sight};
 use crate::universe::worlds::surface_point;
 use cp_core::{det, time::TICK_HZ};
 use cp_universe::CubeDef;
@@ -134,17 +135,8 @@ fn find_forest(
     source: &CubeSource,
     snapshot: &VoxelSnapshot,
 ) -> Result<(DVec3, DVec3), Failure> {
-    let CubeSource::Hills(hills) = source else {
-        return Err(Failure::new("the forest route requires a forest on Home"));
-    };
     let (face, a, b) = source.start_point();
-    let palette = hills.palettes().faces[face.index()];
-    let leaves = [
-        palette.leaves,
-        palette.leaves_birch,
-        palette.leaves_spruce,
-        palette.leaves_cherry,
-    ];
+    let sight = Sight::new(source, face, snapshot)?;
     let u = face.u_dir().as_dvec3();
     let v = face.v_dir().as_dvec3();
     let up = face.normal().as_dvec3();
@@ -186,7 +178,7 @@ fn find_forest(
     let count = candidates.len();
     for (_, x, y, along) in candidates {
         // A canopy estimate alone does not establish a clear eye or a crown.
-        // The first occupied level-zero voxel above the feet must be leaves.
+        // The first visible surface above the feet must be leaves.
         for ring in 0_i32..=16 {
             for i in -ring..=ring {
                 for j in -ring..=ring {
@@ -200,9 +192,8 @@ fn find_forest(
                     }
                     let foot = surface_point(cube, source, face, a, b, 0.0);
                     let start = cube.body_to_lattice(foot + up * 0.05);
-                    if let Some(hit) = snapshot.raycast(start, up, 20.0)
-                        && hit.distance >= 2.5
-                        && leaves.contains(&hit.state)
+                    if let Some(Hit::Crown(distance)) = sight.cast(start, up, 20.0)
+                        && distance >= 2.5
                     {
                         return Ok((foot + up * 1.7, along));
                     }

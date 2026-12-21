@@ -10,7 +10,9 @@ pub(super) use poses::{orbit, orbit_view};
 
 use super::{FrameControls, RouteSample, UniverseOptions, UniverseScene, ViewMode, failure};
 use crate::{
-    Failure, image,
+    Failure,
+    content_check::{Reader, pack_for, require_pack_dir},
+    image,
     shot::SHOT_FORMAT,
     stage::{self, Engine},
     write_file,
@@ -32,8 +34,7 @@ fn short_key(key: &str) -> &str {
 }
 
 pub(super) fn home_system() -> Result<SystemDef, Failure> {
-    let pack =
-        crate::content_check::default_pack_dir().ok_or_else(|| failure("missing base pack"))?;
+    let pack = require_pack_dir(pack_for(Reader::Tour, None))?;
     crate::scene::cube::load_body(&pack.join("systems"), crate::scene::cube::HEIMAT)
         .map(|(sys, _)| sys)
 }
@@ -176,7 +177,7 @@ fn capture_body(
 pub(super) fn run(keys: Option<&[String]>, dir: &Path, log: &mut dyn Write) -> Result<(), Failure> {
     let sys = home_system()?;
     let ids = selection(&sys, keys)?;
-    let engine = Engine::new()?;
+    let engine = Engine::load(pack_for(Reader::Tour, None))?;
     let (time, fallback) = poses::epoch(&sys, &engine)?;
     writeln!(log, "Tour epoch: tick {}", time.tick.0).map_err(failure)?;
     if let Some(reason) = fallback {

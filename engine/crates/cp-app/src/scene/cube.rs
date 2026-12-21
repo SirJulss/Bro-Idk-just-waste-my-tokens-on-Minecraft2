@@ -17,6 +17,7 @@
 //! Cameras ([`CubeCamera`]) live in the body frame (f64, metres from the cube centre); their up
 //! is `−gravity` at the eye ([`gravity_up`]), which rolls the view over at the edges.
 
+pub mod edits;
 pub mod light;
 pub mod route;
 pub mod showcase;
@@ -277,7 +278,7 @@ pub fn face_ground_maps(jobs: &JobSystem, source: &CubeSource, half_edge: f64) -
         let face = Face::ALL[row / side];
         let b = -half_edge + ((row % side) as f64 + 0.5) * texel;
         let texels = (0..side)
-            .map(|i| source.tint(face, -half_edge + (i as f64 + 0.5) * texel, b))
+            .map(|i| source.canopy_tint(face, -half_edge + (i as f64 + 0.5) * texel, b))
             .collect();
         // Each row is computed exactly once.
         let _ = rows[row].set(texels);
@@ -293,6 +294,17 @@ pub fn face_ground_maps(jobs: &JobSystem, source: &CubeSource, half_edge: f64) -
         texels: faces,
         relief: Default::default(),
     }
+}
+
+/// Top of the highest ground, span or water cell (m above the reference face).
+/// The camera follows the containing L0 column, clamped to the edge of its chart.
+pub(crate) fn ground_top(cube: &CubeDef, source: &CubeSource, face: Face, a: f64, b: f64) -> f64 {
+    let r = cube.half_edge();
+    let col = |x: f64| det::clamp(x.floor(), -r, r - 1.0) + 0.5;
+    if let CubeSource::Land(land) = source {
+        return land.column_top(face, a, b);
+    }
+    (det::max(source.surface_height(face, col(a), col(b)), cube.sea_level) - 0.5).ceil()
 }
 
 impl CubeWorld {
@@ -318,10 +330,24 @@ impl CubeWorld {
             .clone();
         let registry = engine.assets.registry();
         let flags: &[BlockFlags] = &engine.assets.tables().flags;
-        let source = cube_source_with(def, registry, flags, options.generator, options.landmarks)?;
         let root_level = cube.root_level();
+        // E3's recorded hills and flat scenes use the plain source. Land uses
+        // the same cover and plane flags here as in the multi-body renderer.
+        let (source, base) = if cube.generator == CubeGenerator::Land.key()
+            && options.generator.is_none_or(|g| g == CubeGenerator::Land)
+        {
+            crate::universe::render_generator(&system, body, engine)?
+        } else {
+            let source =
+                cube_source_with(def, registry, flags, options.generator, options.landmarks)?;
+            let base: Arc<dyn cp_voxel::BaseSource> = match &source {
+                CubeSource::Land(land) => crate::scene::generators::land_cover(land),
+                _ => source.base(),
+            };
+            (source, base)
+        };
         let world = VoxelWorld::new(
-            source.base(),
+            base,
             engine.assets.voxel_tables(),
             WorldConfig::for_root_level(root_level),
         );
@@ -342,6 +368,21 @@ impl CubeWorld {
             .scene_mut()
             .set_object_lattice_centre(object, o)
             .map_err(|error| Failure::new(format!("the cube's render object: {error}")))?;
+        if let CubeSource::Land(land) = &source {
+            let mirror = land.far_mirror().map(|m| (m.limit_cells(), m.through()));
+            let scene = renderer.scene_mut();
+            scene
+                .set_object_land_joint(
+                    object,
+                    cube.edge / 2,
+                    crate::scene::generators::land_joint(land),
+                )
+                .map_err(|error| Failure::new(format!("the cube's sea joint: {error}")))?;
+            scene
+                .set_object_far_mirror(object, mirror)
+                .and_then(|()| scene.set_object_covered_sea(object, true))
+                .map_err(|error| Failure::new(format!("the cube's render object: {error}")))?;
+        }
         let maps_started = Instant::now();
         let maps = face_ground_maps(&engine.jobs, &source, cube.half_edge());
         let face_maps_ms = maps_started.elapsed().as_secs_f64() * 1.0e3;
@@ -397,10 +438,16 @@ impl CubeWorld {
                 &snapshot,
             )
             .map_err(|error| Failure::new(format!("cannot stream `{HEIMAT}`: {error}")))?;
-        let log_oak = registry
-            .state("cubeplanet:log_oak")
-            .ok_or_else(|| Failure::new("the content packs do not define `cubeplanet:log_oak`"))?;
         let (face, a, b) = source.start_point();
+        let log = match &source {
+            CubeSource::Land(land) => land.palette(face).log,
+            _ => {
+                let log_oak = registry.state("cubeplanet:log_oak").ok_or_else(|| {
+                    Failure::new("the content packs do not define `cubeplanet:log_oak`")
+                })?;
+                registry.rotated(log_oak, Orientation::from_up(face))
+            }
+        };
         let mut terrain = RouteTerrain {
             source: source.clone(),
             half_edge: cube.half_edge(),
@@ -420,7 +467,7 @@ impl CubeWorld {
                 ground: 0.0,
             },
             // The edits route builds with S's face's log, its axis along the face normal.
-            log: registry.rotated(log_oak, Orientation::from_up(face)),
+            log,
         };
         terrain.start = clear_stand(&terrain, &snapshot, face, a, b);
         let (la, lb) = route::landing_point(&terrain);
@@ -700,6 +747,17 @@ impl CubeWorld {
     pub fn start_camera(&self) -> CubeCamera {
         let eye = self.terrain.eye(&self.terrain.start);
         let up = self.up_at(eye);
+        if let CubeSource::Land(land) = &self.source
+            && let Some([a, b, x, y]) = land.start_meadow()
+        {
+            return CubeCamera::look(
+                eye,
+                DVec3::new(x - a, y - b, 0.).normalize(),
+                up,
+                DVec3::ZERO,
+                ROUTE_FOV_Y,
+            );
+        }
         let along = self.terrain.start.face.u_dir().as_dvec3();
         let (sin, cos) = det::sin_cos(-0.1_f64);
         let horizontal = (along - up * along.dot(up)).normalize();
@@ -998,6 +1056,7 @@ impl FreeFly {
 #[allow(clippy::print_stdout)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, source_systems};
     use crate::scene::generators::cube_source;
     use cp_render::gpu::{GpuError, GpuOptions};
     use cp_render::headless::HeadlessTarget;
@@ -1007,9 +1066,52 @@ mod tests {
     use crate::stage::{make_renderer, renderer_config};
 
     fn heimat_gravity() -> GravityField {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let dir = source_systems(Pack::Frozen);
         let (system, id) = load_body(&dir, HEIMAT).expect("Heimat");
         *system.gravity(id)
+    }
+
+    #[test]
+    fn land_camera_follows_the_highest_voxel_including_local_water_and_spans() {
+        use crate::scene::generators::{cube_palettes, cube_shape};
+        use cp_worldgen::land::{BoxSpan, LandDef, LandSource, Pool};
+
+        let engine = Engine::new().unwrap();
+        let (system, id) = load_body(&source_systems(Pack::Live), HEIMAT).unwrap();
+        let cube = system.body(id).cube().unwrap();
+        let face = Face::NegX;
+        let mut def = LandDef::default();
+        def.macro_form.datum = -10.;
+        def.pools.push(Pool {
+            face,
+            u: [-2, 2],
+            v: [0, 4],
+            level_m: 12,
+        });
+        def.spans.push(BoxSpan {
+            face,
+            u: [-1, 0],
+            v: [0, 4],
+            height: [10, 15],
+        });
+        let land = LandSource::new_with_palettes(
+            cube.generator_seed,
+            cube_shape(cube),
+            def,
+            cube_palettes(engine.assets.registry()).unwrap(),
+            &engine.tables.flags,
+        )
+        .unwrap();
+        let source = CubeSource::Land(Arc::new(land));
+        for (u, top) in [
+            (-2.01, -10.),
+            (-2., 12.),
+            (-0.01, 15.),
+            (0., 12.),
+            (2., -10.),
+        ] {
+            assert_eq!(ground_top(cube, &source, face, u, 1.5), top);
+        }
     }
 
     #[test]
@@ -1133,8 +1235,8 @@ mod tests {
 
     #[test]
     fn face_ground_maps_cover_every_face() {
-        let engine = Engine::new().expect("the engine starts");
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let engine = Engine::load(Pack::Frozen).expect("the engine starts");
+        let dir = source_systems(Pack::Frozen);
         let (system, id) = load_body(&dir, HEIMAT).expect("Heimat");
         let flags: &[BlockFlags] = &engine.assets.tables().flags;
         let flat = cube_source(
@@ -1195,7 +1297,7 @@ mod tests {
             }
             Err(error) => panic!("GPU context creation failed: {error}"),
         };
-        let engine = Engine::new().expect("the engine starts");
+        let engine = Engine::load(Pack::Frozen).expect("the engine starts");
         let config = renderer_config(&gpu, SHOT_FORMAT);
         let mut renderer = make_renderer(&gpu, &engine.assets, &config).expect("a renderer");
         let size = (1920, 1080);
@@ -1288,7 +1390,7 @@ mod tests {
             }
             Err(error) => panic!("GPU context creation failed: {error}"),
         };
-        let engine = Engine::new().expect("the engine starts");
+        let engine = Engine::load(Pack::Frozen).expect("the engine starts");
         let config = renderer_config(&gpu, SHOT_FORMAT);
         let mut renderer = make_renderer(&gpu, &engine.assets, &config).expect("a renderer");
         let size = (1280, 720);

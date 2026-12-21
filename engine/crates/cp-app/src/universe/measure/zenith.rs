@@ -307,7 +307,7 @@ pub(super) fn companion(
         .with("equal_sun_comparison",check);
     write_file(
         &sidecar(path, ".json"),
-        super::encode::report(&super::e5_report(report, settings)).as_bytes(),
+        super::encode::report(&super::e5_report(report, settings, session.pack)).as_bytes(),
     )
 }
 #[cfg(test)]

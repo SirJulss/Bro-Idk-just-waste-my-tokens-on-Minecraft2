@@ -107,9 +107,18 @@ impl ScalePolicy {
     }
 }
 
+/// Live-only controls. Fixed images and probes retain the E5 measurement fingerprint.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlantSettings {
+    pub radius_m: f32,
+    pub density: f32,
+}
+
 /// Effective E5 options. The E4 path bypasses this module altogether.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
+    pub(crate) plants: Option<PlantSettings>,
     /// Canonical hash of the resolved layer data, independent of TOML key order.
     pub clouds_hash: u64,
     /// Render inputs resolved from the tier and any local overrides.

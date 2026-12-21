@@ -171,6 +171,17 @@ impl SourceShape {
     }
 }
 
+/// A render source that also exposes the next finer cells to the mesher.
+/// The edit pyramid must use the same parent rule as the unedited fill.
+pub trait Subdivision {
+    /// The underlying source, including the native coarse rows at joints.
+    fn unrefined(&self) -> &dyn BaseSource;
+    /// State of a parent with at least one explicit child override.
+    fn parent_state(&self, cell: IVec3, children: [BlockStateId; 8]) -> BlockStateId;
+    /// Fine cells beyond each chunk face read by this mesh, including its halo.
+    fn fine_padding(&self) -> i32;
+}
+
 /// A deterministic base world: the generator interface implemented by `cp-worldgen`
 /// (contract §5.1).
 ///
@@ -184,6 +195,10 @@ impl SourceShape {
 pub trait BaseSource: Send + Sync {
     /// The identity that determines this source's output.
     fn identity(&self) -> &GeneratorIdentity;
+    /// Optional mesh subdivision at this parent level.
+    fn subdivision(&self, _level: u8) -> Option<&dyn Subdivision> {
+        None
+    }
     /// Fills `out` with the cells of `region` (cells of `level`, x fastest, then z, then y).
     ///
     /// `out.len()` equals the region's cell count ([`region_volume`]); `region` is not empty.

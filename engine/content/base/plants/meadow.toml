@@ -1,0 +1,24 @@
+# Counts per square metre of open, level meadow at High.
+ground = "cubeplanet:grass"
+moss = "cubeplanet:moss"
+tufts = 11.6
+wood_edge_bonus = 0.16
+shore_bonus = 0.15
+shore_height_m = 9.0
+dry_loss = 0.22
+slope_loss = 0.60
+
+# Two scales of lush and sparse growth, in metres. In shade the shorter
+# shapes take over and a cell can carry one fern among its tufts.
+patch_size_m = [6.0, 3.5]
+patch_strength = 0.54
+grass_weights = [0.28, 0.54, 0.18]
+fern_chance = 0.78
+
+# One family per drift, with a different centre and size for each patch.
+# White, yellow, pink and foxglove in shape table order.
+flower_weights = [0.39, 0.31, 0.20, 0.10]
+drift_spacing_m = 5
+drift_chance = 0.92
+drift_radius_m = 1.55
+flowers_at_centre = 0.42

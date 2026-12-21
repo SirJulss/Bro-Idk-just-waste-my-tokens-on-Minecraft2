@@ -137,6 +137,17 @@ impl CubeFrame {
         cp_core::det::max(cp_core::det::max(q.x, q.y), q.z) - self.half_edge
     }
 
+    /// Keep a view's previous role through small changes of altitude.
+    /// On first sight use the same midpoint as a stateless forecast.
+    pub(crate) fn secondary(&self, eye: DVec3, previous: Option<bool>) -> bool {
+        let altitude = self.altitude(eye);
+        match previous {
+            None => altitude > self.half_edge,
+            Some(false) => altitude >= 1.1 * self.half_edge,
+            Some(true) => altitude > 0.9 * self.half_edge,
+        }
+    }
+
     /// The silhouette edges for the eye-side faces `eye_side`: edges joining an eye-side and a
     /// non-eye-side face, as `(axis a, sign a, axis b, sign b)` with `a < b`.
     pub(crate) fn silhouette_edges(eye_side: u8) -> impl Iterator<Item = (usize, f64, usize, f64)> {
@@ -232,6 +243,9 @@ pub(crate) struct ViewMemo {
     pub fov_y: f64,
     pub aspect: f64,
     pub bias: f64,
+    pub land_pressure: bool,
+    pub reserve: f64,
+    pub sky_pixel: f64,
     pub kind: crate::view::ViewKind,
     /// The demand frustum of a Frustum view (its re-marking when it moves).
     pub demand: Option<cp_core::math::Frustum>,

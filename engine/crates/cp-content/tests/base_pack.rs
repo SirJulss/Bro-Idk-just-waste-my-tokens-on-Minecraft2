@@ -25,6 +25,10 @@ enum Kind {
 }
 
 const COLOR: &[(&str, Kind)] = &[("color", Kind::Color)];
+const PAINT: &[(&str, Kind)] = &[
+    ("color", Kind::Color),
+    ("contrast", Kind::Variant(&["soft", "quiet"])),
+];
 
 /// The recipes that contract §4.3 promises, each with the parameters `cp-proctex` documents
 /// for it (`cp_proctex::recipe_info`, transcribed on 2026-11-26).
@@ -32,7 +36,72 @@ const COLOR: &[(&str, Kind)] = &[("color", Kind::Color)];
 /// `cp-content` must not depend on `cp-proctex`, so this table is a copy. It catches a misspelt
 /// recipe, parameter or variant in the base pack here, long before a texture is generated;
 /// the real check against the generator is `cpe content-check`.
-const RECIPES: [(&str, &[(&str, Kind)]); 23] = [
+const RECIPES: &[(&str, &[(&str, Kind)])] = &[
+    ("painted_grass_top", PAINT),
+    ("painted_grass_side", PAINT),
+    ("painted_dirt", PAINT),
+    ("painted_stone", PAINT),
+    ("painted_slate", PAINT),
+    ("painted_limestone", PAINT),
+    ("painted_gravel", PAINT),
+    ("painted_clay", PAINT),
+    ("painted_sand", PAINT),
+    ("painted_snow", PAINT),
+    ("painted_water", PAINT),
+    ("painted_log_top", PAINT),
+    ("painted_basalt", PAINT),
+    ("painted_ice", PAINT),
+    ("painted_moon_dust", PAINT),
+    ("painted_moon_rock", PAINT),
+    ("painted_mare", PAINT),
+    ("painted_cinder_ash", PAINT),
+    ("painted_cinder_char", PAINT),
+    ("painted_cinder_slag", PAINT),
+    ("painted_ignis_basalt", PAINT),
+    ("painted_ignis_ground", PAINT),
+    ("painted_ignis_crust_top", PAINT),
+    ("painted_glacia_ice", PAINT),
+    ("painted_glacia_deep", PAINT),
+    ("painted_glacia_firn_top", PAINT),
+    ("painted_glacia_firn_side", PAINT),
+    ("painted_relikt_rust_top", PAINT),
+    ("painted_relikt_crag", PAINT),
+    ("painted_relikt_glass", PAINT),
+    ("painted_relikt_pale", PAINT),
+    ("painted_ignis_lava", PAINT),
+    ("painted_thalassa_crust_top", PAINT),
+    ("painted_thalassa_brine", PAINT),
+    ("painted_zephyr_crag", PAINT),
+    ("painted_zephyr_lichen_top", PAINT),
+    ("painted_zephyr_vein", PAINT),
+    (
+        "painted_log_side",
+        &[
+            ("color", Kind::Color),
+            (
+                "style",
+                Kind::Variant(&["furrowed", "birch", "scaly", "smooth"]),
+            ),
+        ],
+    ),
+    (
+        "painted_leaves",
+        &[
+            ("color", Kind::Color),
+            ("style", Kind::Variant(&["broad", "needle", "blossom"])),
+        ],
+    ),
+    (
+        "painted_ore",
+        &[
+            ("color", Kind::Color),
+            ("ore", Kind::Color),
+            (
+                "style",
+                Kind::Variant(&["nuggets", "lumps", "flecks", "crystals"]),
+            ),
+        ],
+    ),
     ("stone", COLOR),
     ("cobble", COLOR),
     ("gravel", COLOR),
@@ -87,6 +156,24 @@ const RECIPES: [(&str, &[(&str, Kind)]); 23] = [
     ),
     ("metal", COLOR),
     ("regolith", COLOR),
+    (
+        "crust",
+        &[
+            ("crust", Kind::Color),
+            ("rock", Kind::Color),
+            ("style", Kind::Variant(&["patchy", "thin", "thick"])),
+        ],
+    ),
+];
+
+/// The ground of the other planets, in order from the sun, without `world_` and the planet's name.
+const WORLDS: [(&str, &[&str]); 6] = [
+    ("cinder", &["ash", "char", "slag"]),
+    ("ignis", &["basalt", "ground", "crust", "lava"]),
+    ("thalassa", &["salt", "crust", "brine"]),
+    ("glacia", &["firn", "ice", "deep"]),
+    ("zephyr", &["crag", "lichen", "vein"]),
+    ("relikt", &["rust", "crag", "glass", "pale"]),
 ];
 
 /// The foliage green that `cp-proctex` previews tinted textures with and suggests as a stand-in
@@ -188,6 +275,7 @@ fn loads_with_the_block_list_of_the_contract() {
         "stone",
         "dirt",
         "grass",
+        "moss",
         "sand",
         "sandstone",
         "gravel",
@@ -215,13 +303,18 @@ fn loads_with_the_block_list_of_the_contract() {
     for ore in ORES {
         expected.push(format!("cubeplanet:ore_{ore}"));
     }
+    for (world, names) in WORLDS {
+        for name in names {
+            expected.push(format!("cubeplanet:world_{world}_{name}"));
+        }
+    }
     expected.sort();
     let actual: Vec<&str> = registry.blocks().iter().map(|b| b.key.as_str()).collect();
     assert_eq!(actual, expected);
-    assert_eq!(registry.blocks().len(), 35);
+    assert_eq!(registry.blocks().len(), 56);
 
-    // 35 blocks; grass has six states and each of the four logs three.
-    assert_eq!(registry.state_count(), 35 + 5 + 4 * 2);
+    // Grass, moss and the six crusts have six states and each of the four logs three.
+    assert_eq!(registry.state_count(), 56 + 8 * 5 + 4 * 2);
     let tables = registry.tables();
     assert_eq!(tables.flags.len(), registry.state_count());
     assert_eq!(tables.render.len(), registry.state_count());
@@ -522,11 +615,12 @@ fn flags_follow_the_kind_of_block() {
     );
     assert!(material(&registry, "lava").flags.is_empty());
 
-    // Only lava glows.
+    // Only lava glows, Heimat's recipe and the redder one of Ignis.
+    let lavas = ["cubeplanet:lava", "cubeplanet:world_ignis_lava"];
     for block in registry.blocks() {
         assert_eq!(
             block.light > 0,
-            block.key == "cubeplanet:lava",
+            lavas.contains(&block.key.as_str()),
             "{}",
             block.key
         );
@@ -580,7 +674,7 @@ fn physical_values_are_plausible() {
 #[test]
 fn all_art_is_own_and_procedural() {
     let registry = base();
-    assert_eq!(registry.textures().len(), 39);
+    assert_eq!(registry.textures().len(), 61);
     for texture in registry.textures() {
         assert_eq!(texture.provenance, Provenance::Own, "{}", texture.key);
         assert!(
@@ -625,21 +719,21 @@ fn textures_use_documented_recipes_and_parameters() {
 fn every_block_has_the_texture_of_its_kind() {
     let registry = base();
     for (name, expected) in [
-        ("stone", "stone"),
-        ("dirt", "dirt"),
-        ("grass_top", "grass_top"),
-        ("grass_side", "grass_side"),
-        ("sand", "sand"),
-        ("sandstone", "sandstone"),
-        ("gravel", "gravel"),
-        ("snow", "snow"),
-        ("ice", "ice"),
-        ("clay", "clay"),
-        ("basalt", "basalt"),
-        ("limestone", "limestone"),
-        ("slate", "slate"),
-        ("core", "basalt"),
-        ("water", "water"),
+        ("stone", "painted_stone"),
+        ("dirt", "painted_dirt"),
+        ("grass_top", "painted_grass_top"),
+        ("grass_side", "painted_grass_side"),
+        ("sand", "painted_sand"),
+        ("sandstone", "painted_stone"),
+        ("gravel", "painted_gravel"),
+        ("snow", "painted_snow"),
+        ("ice", "painted_ice"),
+        ("clay", "painted_clay"),
+        ("basalt", "painted_basalt"),
+        ("limestone", "painted_limestone"),
+        ("slate", "painted_slate"),
+        ("core", "painted_basalt"),
+        ("water", "painted_water"),
         ("lava", "lava"),
     ] {
         assert_eq!(recipe(&registry, name), expected, "{name}");
@@ -663,21 +757,24 @@ fn every_block_has_the_texture_of_its_kind() {
     for species in SPECIES {
         assert_eq!(
             recipe(&registry, &format!("log_{species}_side")),
-            "log_side"
+            "painted_log_side"
         );
-        assert_eq!(recipe(&registry, &format!("log_{species}_top")), "log_top");
+        assert_eq!(
+            recipe(&registry, &format!("log_{species}_top")),
+            "painted_log_top"
+        );
         assert_eq!(recipe(&registry, &format!("planks_{species}")), "planks");
-        assert_eq!(recipe(&registry, &format!("leaves_{species}")), "leaves");
+        assert_eq!(
+            recipe(&registry, &format!("leaves_{species}")),
+            "painted_leaves"
+        );
     }
     for ore in ORES {
-        assert_eq!(recipe(&registry, &format!("ore_{ore}")), "ore");
+        assert_eq!(recipe(&registry, &format!("ore_{ore}")), "painted_ore");
     }
 
-    // The core is not plain basalt: it has a colour of its own.
-    assert!(procedural(&registry, "basalt").1.is_empty());
     let core = color(&registry, "core", "color");
-    // cp-proctex paints basalt in the blue-grey [78, 78, 90] unless told otherwise.
-    assert!(difference(core, [78, 78, 90]) >= CLEARLY_DISTINCT);
+    assert!(difference(core, color(&registry, "basalt", "color")) >= CLEARLY_DISTINCT);
     assert!(block(&registry, "core").is_unbreakable());
 }
 
@@ -800,7 +897,7 @@ fn colour_difference_matches_known_values() {
 /// reference foliage green if the material is tinted.
 fn leaf_colour(registry: &Registry, species: &str) -> [u8; 3] {
     let name = format!("leaves_{species}");
-    let painted = color(registry, &name, "leaf");
+    let painted = color(registry, &name, "color");
     match material(registry, &name).tint {
         TintClass::None => painted,
         TintClass::Foliage => {
@@ -826,7 +923,7 @@ fn tree_species_have_distinct_colours() {
             })
             .collect()
     };
-    assert_distinct("bark", &collect("log_{}_side", "bark"));
+    assert_distinct("bark", &collect("log_{}_side", "color"));
     assert_distinct("planks", &collect("planks_{}", "wood"));
     let leaves: Vec<(&str, [u8; 3])> = SPECIES
         .iter()
@@ -837,7 +934,8 @@ fn tree_species_have_distinct_colours() {
     // Oak leaves follow the foliage colour of their surroundings: under the reference green
     // they are the fresh green the pack documents. The other species keep their own colour.
     assert_eq!(material(&registry, "leaves_oak").tint, TintClass::Foliage);
-    assert!(difference(leaf_colour(&registry, "oak"), [0x44, 0x80, 0x2a]) < 2.0);
+    // The painted oak matches the old mean after tinting, including the dark sprays.
+    assert!(difference(leaf_colour(&registry, "oak"), [0x3d, 0x74, 0x27]) < 2.0);
     for species in ["birch", "spruce", "cherry"] {
         let name = format!("leaves_{species}");
         assert_eq!(material(&registry, &name).tint, TintClass::None, "{name}");
@@ -853,7 +951,22 @@ fn tree_species_have_distinct_colours() {
         .iter()
         .map(|species| variant(&registry, &format!("leaves_{species}"), "style"))
         .collect();
-    assert_eq!(shapes, ["broad", "broad", "needle", "broad"]);
+    assert_eq!(shapes, ["broad", "broad", "needle", "blossom"]);
+    for species in SPECIES {
+        let bark = color(&registry, &format!("log_{species}_side"), "color");
+        let wood = color(&registry, &format!("planks_{species}"), "wood");
+        let rings = color(&registry, &format!("log_{species}_top"), "color");
+        assert!(difference(bark, wood) >= 10.0, "{species}");
+        assert!(
+            difference(rings, wood) < difference(bark, wood),
+            "{species}"
+        );
+    }
+}
+
+#[test]
+fn legacy_bark_marks_and_cut_faces_match_the_logs() {
+    let registry = Registry::load(&[&base_dir().join("../frozen/e4")]).unwrap();
     // The dashes on birch and cherry bark stand out from the bark.
     for species in ["birch", "cherry"] {
         let name = format!("log_{species}_side");
@@ -918,13 +1031,15 @@ fn tints_mark_what_follows_the_surroundings() {
             ("cubeplanet:grass_side", TintClass::Grass),
             ("cubeplanet:grass_top", TintClass::Grass),
             ("cubeplanet:leaves_oak", TintClass::Foliage),
+            ("cubeplanet:moss", TintClass::Grass),
             ("cubeplanet:water", TintClass::Water),
         ]
     );
-    // Grass and water leave their colour to the tint: the recipes paint them near-neutral
-    // unless a colour is given.
     for name in ["grass_top", "grass_side", "water"] {
-        assert!(procedural(&registry, name).1.is_empty(), "{name}");
+        assert!(
+            linear_saturation(color(&registry, name, "color")) <= 0.45,
+            "{name}"
+        );
     }
     for material in registry.materials() {
         assert!(
@@ -940,7 +1055,7 @@ fn tints_mark_what_follows_the_surroundings() {
 #[test]
 fn nothing_is_defined_in_vain() {
     let registry = base();
-    assert_eq!(registry.materials().len(), 39);
+    assert_eq!(registry.materials().len(), 61);
     let mut used_materials = vec![false; registry.materials().len()];
     for block in registry.blocks() {
         for material in block.faces.iter().flatten() {
@@ -964,6 +1079,11 @@ fn hash_is_the_same_for_every_load() {
     let first = base();
     let second = base();
     assert_eq!(first.content_hash(), second.content_hash());
+    // Live E6 adds painted palettes, the natural fringe order and six moss states, and gives the
+    // sides of grass blocks the meadow's colour. The independent content reader includes all of
+    // them in hash format 2. The concept 3 crowns, the birch's leaf atlas and Relikt's thin dust
+    // sky change the tree textures and the air table.
+    assert_eq!(first.content_hash(), 0xf8c5_b8a3_a6b1_d027);
     assert_ne!(first.content_hash(), 0);
     assert_ne!(
         first.content_hash(),

@@ -156,6 +156,8 @@ impl GroundMap {
 /// Items with a [`super::UpMode::Face`] or [`super::UpMode::PerCell`] mode sample the layer of
 /// their up face at `uv = ((a + R) / (size · texel), (b + R) / (size · texel))`; the lighting
 /// pass draws no ground-map patterns while face maps are bound.
+/// A painted map with complete coverage can encode its canopy in alpha
+/// (238 spruce, 246 oak, 248 birch, 250 autumn). All mean full map weight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceGroundMaps {
     /// Half the edge of the cube, `R` (m), finite and > 0.

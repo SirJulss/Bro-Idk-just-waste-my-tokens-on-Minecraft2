@@ -1,5 +1,5 @@
 use super::{BodyId, Cave, DVec3, Failure, Json, Masks, View};
-use crate::{scene::generators::CubeSource, universe::worlds::World};
+use crate::universe::worlds::World;
 use cp_core::{det, face::Face};
 use std::collections::BTreeMap;
 
@@ -35,10 +35,10 @@ pub(super) fn ground(
     let Some(depth) = view.frame.depth_m else {
         return Ok(info);
     };
-    let CubeSource::Hills(hills) = &body.source else {
+    let Some(palettes) = body.source.palettes() else {
         return Err(Failure::new("G1 requires Home's tree palette"));
     };
-    let palette = hills.palettes().faces[Face::PosZ.index()];
+    let palette = palettes.faces[Face::PosZ.index()];
     let tree = [
         palette.leaves,
         palette.leaves_birch,

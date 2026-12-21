@@ -13,7 +13,7 @@ use cp_core::{
     math::{DQuat, DVec3},
     time::Tick,
 };
-use cp_universe::{RefFrame, SimTime, SystemDef};
+use cp_universe::{RefFrame, Rotation, SimTime, SystemDef};
 use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteSample {
@@ -39,9 +39,20 @@ pub(super) fn forest_test_epoch(
     source: &crate::scene::generators::CubeSource,
     snapshot: &cp_voxel::VoxelSnapshot,
 ) -> Tick {
-    e5::Forest::build(sys, home, start, source, snapshot)
-        .unwrap()
-        .0
+    forest_test_stand(sys, home, start, source, snapshot).0
+}
+
+/// Reuse the route's actual ground camera for the CPU-only meadow checks.
+#[cfg(test)]
+pub(super) fn forest_test_stand(
+    sys: &SystemDef,
+    home: BodyId,
+    start: DVec3,
+    source: &crate::scene::generators::CubeSource,
+    snapshot: &cp_voxel::VoxelSnapshot,
+) -> (Tick, DVec3) {
+    let (tick, path) = e5::Forest::build(sys, home, start, source, snapshot).unwrap();
+    (tick, path.camera(home, 30.).position)
 }
 
 #[derive(Clone, Copy)]
@@ -69,6 +80,15 @@ pub struct Route {
     forest: Option<e5::Forest>,
     orbit: Option<e5::Orbit>,
 }
+/// Where the routes land on Kiesel, in chart coordinates of its face -X: the middle of the face
+/// while that face looks at Heimat (the frozen pack), else a level spot near the corner that
+/// does, over which Heimat stands about 35° high.
+pub(super) fn landing_spot(sys: &SystemDef, moon: BodyId) -> (f64, f64) {
+    match sys.body(moon).rotation {
+        Rotation::SynchronousToward(_) => (760.5, 1_280.5),
+        _ => (0.5, 0.5),
+    }
+}
 impl Route {
     pub(super) fn build(w: &Worlds, name: RouteName) -> Result<Self, Failure> {
         let s = &w.sys;
@@ -83,7 +103,8 @@ impl Route {
             .find("cubeplanet:thalassa")
             .ok_or_else(|| Failure::new("route requires Thalassa"))?;
         let m = w.world(moon).expect("moon terrain");
-        let landing = m.surface(cp_core::face::Face::NegX, 0.5, 0.5, 1.7);
+        let (a, b) = landing_spot(s, moon);
+        let landing = m.surface(cp_core::face::Face::NegX, a, b, 1.7);
 
         let mut r = Self {
             name,

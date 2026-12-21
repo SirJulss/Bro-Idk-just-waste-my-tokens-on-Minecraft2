@@ -1,4 +1,5 @@
-//! Poses used by the standalone U14 readbacks and the sunrise preview.
+//! Poses used by the standalone U14 readbacks and the sunrise preview, recorded with the moon of
+//! the frozen pack.
 use cp_core::{
     math::{DMat3, DQuat, DVec3},
     time::Tick,
@@ -9,7 +10,7 @@ use std::path::Path;
 #[test]
 fn shipped_eclipse_and_sunrise_poses() {
     let sys = SystemDef::from_toml(
-        include_str!("../../../content/base/systems/home.toml"),
+        include_str!("../../../content/frozen/e4/systems/home.toml"),
         Path::new("home.toml"),
     )
     .unwrap();

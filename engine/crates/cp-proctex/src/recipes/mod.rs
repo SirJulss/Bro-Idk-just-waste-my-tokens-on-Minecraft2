@@ -9,12 +9,16 @@
 //! - Shares of tones are fixed by rank, so every seed has the same balance of light and dark.
 //! - Small details are placed by hand on the 16×16 design grid, spaced apart, never sprinkled.
 
+mod fields;
 mod fluid;
 mod foliage;
 mod ground;
 mod metal;
 mod rock;
+mod styles;
 mod wood;
+
+pub use fields::{is_painted_field, painted_field, painted_variant};
 
 use core::f64::consts::FRAC_1_SQRT_2;
 
@@ -203,7 +207,7 @@ static NAMES: [&str; RECIPE_COUNT] = {
     names
 };
 
-const RECIPE_COUNT: usize = 23;
+const RECIPE_COUNT: usize = 24;
 
 static RECIPES: [Recipe; RECIPE_COUNT] = [
     recipe(
@@ -425,9 +429,24 @@ static RECIPES: [Recipe; RECIPE_COUNT] = [
         &[color_param("color", "dust colour; default neutral grey")],
         rock::regolith,
     ),
+    recipe(
+        "crust",
+        "Ragged patches of a deposit on the same seed's `stone`",
+        &[
+            color_param("crust", "colour of the deposit; default dull sulphur"),
+            color_param("rock", "host rock colour; default as `stone`"),
+            ParamInfo {
+                key: "style",
+                kind: ParamKind::Variant(&["patchy", "thin", "thick"]),
+                summary: "share of the rock that is covered: patchy: almost half (default); \
+                          thin: a tenth; thick: three quarters",
+            },
+        ],
+        rock::crust,
+    ),
 ];
 
-/// Names of all recipes.
+/// Names in the original pack, in contact sheet order. See also [`style_recipes`].
 ///
 /// ```
 /// assert!(cp_proctex::recipes().contains(&"grass_top"));
@@ -435,6 +454,12 @@ static RECIPES: [Recipe; RECIPE_COUNT] = [
 #[must_use]
 pub fn recipes() -> &'static [&'static str] {
     &NAMES
+}
+
+/// Painted pack recipes. Each accepts the usual seed and
+/// a base colour, and keeps the linear mean constant across seed variants.
+pub fn style_recipes() -> impl Iterator<Item = &'static str> {
+    styles::RECIPES.iter().map(|recipe| recipe.info.name)
 }
 
 /// Description of the recipe `name`: what it shows, whether it is tinted or cut out, and the
@@ -455,7 +480,10 @@ pub fn recipe_info(name: &str) -> Option<&'static RecipeInfo> {
 }
 
 pub(crate) fn find(name: &str) -> Option<&'static Recipe> {
-    RECIPES.iter().find(|recipe| recipe.info.name == name)
+    RECIPES
+        .iter()
+        .chain(styles::RECIPES)
+        .find(|recipe| recipe.info.name == name)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -553,6 +581,7 @@ mod tests {
             "ore",
             "metal",
             "regolith",
+            "crust",
         ];
         assert_eq!(recipes(), contract);
         for name in contract {

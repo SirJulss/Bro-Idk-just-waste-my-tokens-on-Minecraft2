@@ -65,11 +65,14 @@
 mod air_filter_tests;
 mod calibration;
 mod camera;
+#[cfg(test)]
+mod canopy_tests;
 pub mod clipmap;
 mod coarse;
 mod cull;
 mod depth;
 mod far_body;
+mod fringe;
 mod ground;
 pub mod gtao;
 mod hiz;
@@ -106,13 +109,19 @@ pub use layout::{
     RANGES_PER_LAYER, SEGMENTS, TEXTURED_LEVELS, UpMode, WallMask, storage_slot,
 };
 pub use memory::MemoryReport;
+pub use pipelines::plants::{PlantInstance, PlantRect};
+pub use pipelines::trees::{
+    CROWN_PAINT_BYTES, TreeBatch, TreeDraw, TreeInstance, TreeMesh, tree_bytes,
+};
 pub use pipelines::{
     ALBEDO_FORMAT, DEPTH_FORMAT, HDR_FORMAT, MATERIAL_FORMAT, NORMAL_FORMAT, OVERDRAW_FORMAT,
     PASS_BOUNDS, PASS_COMPOSITE, PASS_CULL, PASS_CULL_LATE, PASS_GBUFFER, PASS_GBUFFER_LATE,
     PASS_HIZ, PASS_LIGHTING, PASS_OVERDRAW, PASS_OVERLAY, PASS_TAA, PIPELINE_COUNT,
 };
 pub use pool::{PoolRange, RangeAllocator};
-pub use renderer::{DrawMode, FrameInput, UnsupportedDrawMode, VoxelRenderer, VoxelRendererConfig};
+pub use renderer::{
+    DrawMode, FrameInput, UnsupportedDrawMode, VoxelRenderer, VoxelRendererConfig, WallProbe,
+};
 pub use scene::{
     ChunkDisplay, ChunkId, ChunkUpload, FlushCost, GroupInsert, Lane, LayerCounts, ObjectDesc,
     ObjectId, PreparedChunk, RefusedChunk, RefusedGroup, SceneLimits, SceneStats, UploadGroup,

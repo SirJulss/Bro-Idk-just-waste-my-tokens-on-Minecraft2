@@ -190,7 +190,7 @@ impl ExposurePass {
     /// # Errors
     /// Invalid shader, buffer allocation failure or lost device.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
-        let shader = ShaderLibrary::builtin().create_module(gpu, "post/exposure.wgsl")?;
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "post/exposure.wgsl")?;
         capture(gpu, "E5 enclosure histogram", |device| {
             let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("E5 enclosure meter"),

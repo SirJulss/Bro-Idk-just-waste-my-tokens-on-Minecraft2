@@ -19,6 +19,7 @@ struct AoReprojection {
 @group(0) @binding(6) var previous_ao: texture_2d<u32>;
 @group(0) @binding(7) var next_ao: texture_storage_2d<r32uint, write>;
 @group(0) @binding(8) var ao_mask: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(9) var material: texture_2d<f32>;
 
 fn surface_at(p: vec2i, z: f32, size: vec2u) -> vec3f {
     let uv = (vec2f(p) + vec2f(0.5)) / vec2f(size);
@@ -42,7 +43,14 @@ fn horizon(origin: vec3f, view: vec3f, pixel: vec2i, ray: vec2f, size: vec2u) ->
         let distance = length(delta);
         let fade = saturate((1.5 - distance) / 0.75);
         let value = dot(delta, view) / max(distance,1e-6);
-        cosine = max(cosine,mix(-1.0,value,fade));
+        // A plant ribbon (transmission class 10) cannot hold up an entire
+        // horizon. Only live taps that could raise it need a material read.
+        let candidate = mix(-1.0, value, fade);
+        if light.frame.w != 0u && candidate > cosine {
+            let transmission_class = u32(round(textureLoad(material,q,0).b * 255.0)) >> 4u;
+            if transmission_class == 10u { continue; }
+        }
+        cosine = max(cosine,candidate);
     }
     return min(cosine,1.0);
 }
@@ -116,7 +124,9 @@ fn evaluate_ao(tile_pixel: vec2u) -> f32 {
     if all(base < size) {
         let pixel = vec2i(min(base + vec2u(divisor / 2u),size - vec2u(1u)));
         let depth_value = textureLoad(depth,pixel,0);
-        if depth_value > 0.0 && depth_value * 240.0 >= frame.light.w {
+        // A ribbon leaves neutral visibility and zero history depth on reveal.
+        if depth_value > 0.0 && depth_value * 240.0 >= frame.light.w
+            && (light.frame.w == 0u || (u32(round(textureLoad(material,pixel,0).b * 255.0)) >> 4u) != 10u) {
             let origin = surface_at(pixel,depth_value,size);
             if dot(origin,origin) <= 57600.0 {
                 z = depth_value;

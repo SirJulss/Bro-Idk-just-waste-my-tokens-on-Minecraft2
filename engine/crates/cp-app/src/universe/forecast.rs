@@ -4,33 +4,76 @@ use super::{
     views::{Eyes, VelocityScale, views},
     *,
 };
-use crate::stage::Engine;
+use crate::{
+    scene::{
+        cube::{HEIMAT, load_body},
+        generators::CubeGenerator,
+    },
+    stage::Engine,
+};
 use cp_core::{face::Face, hash::hash_str, math::DVec3};
-use cp_stream::{CubeFrame, GridDesc, RootSet, forecast};
+use cp_stream::{CubeFrame, GridDesc, RootSet, forecast_with_pressure};
 use cp_universe::RefFrame;
 use cp_voxel::{VoxelWorld, WorldConfig};
 #[test]
 fn u24_multi_body_forecast() {
-    multi_body_forecast(false);
+    multi_body_forecast(false, PackCut::Default);
 }
 
 #[test]
 fn e5_u24_checks_the_same_24_poses_with_the_eyepiece_demand() {
-    multi_body_forecast(true);
+    multi_body_forecast(true, PackCut::Default);
 }
 
-fn multi_body_forecast(e5: bool) {
-    let (s, h) = home();
+#[test]
+#[ignore = "requires staged land pack"]
+fn staged_u24_land() {
+    multi_body_forecast(false, PackCut::Land);
+}
+
+#[test]
+#[ignore = "requires staged land pack"]
+fn staged_u24_land_eyepiece() {
+    multi_body_forecast(true, PackCut::Land);
+}
+
+#[test]
+#[ignore = "requires staged land pack"]
+fn staged_u24_last_pressure_lever() {
+    for e5 in [false, true] {
+        multi_body_forecast(e5, PackCut::LastLever);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PackCut {
+    Default,
+    Land,
+    LastLever,
+}
+
+#[allow(clippy::print_stdout)] // Report the joint budget for each pose and lever.
+fn multi_body_forecast(e5: bool, cut: PackCut) {
+    let staged = cut != PackCut::Default;
+    let (engine, (s, h)) = if staged {
+        let engine = generators::staged_engine();
+        let dir = engine.assets.packs()[0].join("systems");
+        (engine, load_body(&dir, HEIMAT).unwrap())
+    } else {
+        (Engine::new().unwrap(), home())
+    };
     let m = s.find("cubeplanet:kiesel").unwrap();
     let planet = s.find("cubeplanet:thalassa").unwrap();
     let f = s.frames_at(SimTime::ZERO);
-    let engine = Engine::new().unwrap();
     let mut grids = Vec::new();
     for id in s.ids() {
         let Some(cube) = s.body(id).cube() else {
             continue;
         };
         let (src, base) = generators::render(&s, id, &engine).unwrap();
+        if staged && id == h {
+            assert_eq!(src.generator(), CubeGenerator::Land);
+        }
         let l = cube.root_level();
         let desc = GridDesc {
             grid: GridId::Body(id),
@@ -49,19 +92,21 @@ fn multi_body_forecast(e5: bool) {
         .snapshot();
         grids.push((id, cube, src, base, desc, snap));
     }
+    // Mirror the streamer's joint cut. Admission considers every body at
+    // the same step, regardless of which directory supplied the land pack.
+    let last_step = cp_stream::Forecast::joint_steps(grids.iter().map(|g| &g.5));
     let stand = |id: BodyId, face: Face, height: f64| {
         let (_, cube, src, _, _, _) = grids.iter().find(|g| g.0 == id).unwrap();
         let (_, a, b) = if id == h {
             src.start_point()
+        } else if (id, face) == (m, Face::NegX) {
+            // Where the routes land, near the corner that looks at Heimat.
+            let (a, b) = route::landing_spot(&s, m);
+            (face, a, b)
         } else {
             (face, 0.5, 0.5)
         };
-        let mut pos = face.normal().as_dvec3()
-            * (cube.half_edge()
-                + height
-                + (src.surface_height(face, a, b).max(cube.sea_level) - 0.5).ceil());
-        pos[face.u_axis()] = a;
-        pos[face.v_axis()] = b;
+        let pos = worlds::surface_point(cube, src, face, a, b, height);
         let other = if id == h { m } else { h };
         route::camera(
             RefFrame::Body(id),
@@ -124,28 +169,44 @@ fn multi_body_forecast(e5: bool) {
     }
     assert_eq!(poses.len(), 24);
     let mut failures = Vec::new();
-    let config = frame::stream_config(StreamMode::Inline);
+    let mut config = frame::stream_config(StreamMode::Inline);
+    if cut == PackCut::LastLever {
+        // Separate diagnostic of the existing final global pressure lever.
+        // Land keeps its own gain above L5 even with that lever engaged.
+        config.silhouette_gain = 1.;
+    }
     for (i, (eye, c, mode, obs)) in poses.into_iter().enumerate() {
         let n = if let RefFrame::Body(id) = eye.frame {
             Some(id)
         } else {
             None
         };
-        let mut eyes = Eyes::default();
         let v = views(eye, c, &mode, obs, (1920, 1080), 1.0);
-        let vd = v.iter().map(|v| v.desc).collect::<Vec<_>>();
-        let (mut total, mut primary) = (0, 0);
-        let mut by_grid = Vec::new();
-        for (id, cube, _, src, desc, snap) in &grids {
-            let gv = v
-                .iter()
-                .map(|v| {
-                    eyes.grid(&s, &f, v, *id, cube, n, VelocityScale::REAL_TIME)
-                        .0
-                })
-                .collect::<Vec<_>>();
-            let report = if e5 {
-                cp_stream::forecast_with_eyepiece(
+        let mut step = match cut {
+            PackCut::Default | PackCut::Land => 0,
+            PackCut::LastLever => 11,
+        };
+        loop {
+            let mut eyes = Eyes::default();
+            let (mut total, mut primary) = (0, 0);
+            let mut by_grid = Vec::new();
+            for (id, cube, _, src, desc, snap) in &grids {
+                // The regular walk starts with the original optical demand.
+                // The final global lever is a separate stress case.
+                let mut vd = v.iter().map(|v| v.desc).collect::<Vec<_>>();
+                if cut == PackCut::LastLever {
+                    for d in &mut vd {
+                        d.lod_bias = cp_stream::MAX_BIAS;
+                    }
+                }
+                let gv = v
+                    .iter()
+                    .map(|v| {
+                        eyes.grid(&s, &f, v, *id, cube, n, VelocityScale::REAL_TIME)
+                            .0
+                    })
+                    .collect::<Vec<_>>();
+                let report = forecast_with_pressure(
                     &config,
                     desc,
                     snap,
@@ -153,19 +214,27 @@ fn multi_body_forecast(e5: bool) {
                     &gv,
                     &|k| src.classify(k),
                     &|k| src.subtree_empty(k),
-                    frame::detail_target(true, &mode),
-                )
-            } else {
-                forecast(&config, desc, snap, &vd, &gv, &|k| src.classify(k), &|k| {
-                    src.subtree_empty(k)
-                })
-            };
-            total += report.drawn;
-            primary += report.in_frustum;
-            by_grid.push((&s.body(*id).key, report.drawn, report.in_frustum));
-        }
-        if total > 4400 || primary > 1120 {
-            failures.push((i, total, primary, by_grid));
+                    frame::detail_target(e5, &mode),
+                    step,
+                );
+                total += report.drawn;
+                primary += report.in_frustum;
+                by_grid.push((&s.body(*id).key, report.drawn, report.in_frustum));
+            }
+            if last_step > 0 {
+                println!(
+                    "U24 {cut:?} e5={e5} pose={i} step={step} desired={total} primary={primary} moon={:?}",
+                    by_grid.iter().find(|(k, _, _)| **k == "cubeplanet:kiesel")
+                );
+            }
+            if total > 4400 || primary > 1120 {
+                if step < last_step {
+                    step += 1;
+                    continue;
+                }
+                failures.push((i, total, primary, by_grid));
+            }
+            break;
         }
     }
     assert!(

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use cp_core::coords::{CHUNK_VOLUME, LodKey, cell_index};
 use cp_core::face::Face;
 use cp_core::ids::BlockStateId;
+use cp_core::math::{IAabb, IVec3};
 
 use crate::base::{BaseSource, Cancelled, NodeClass, chunk_cells, padded_cells};
 use crate::cache::{BaseCache, CacheUsage};
@@ -59,6 +60,46 @@ fn generate_base(
 }
 
 impl VoxelSnapshot {
+    /// Visit explicit states (including dug air) in a fine mesh footprint.
+    /// Both geometry and its persistent stamp use this fixed traversal order.
+    pub fn visit_overrides(
+        &self,
+        level: u8,
+        region: IAabb,
+        mut visit: impl FnMut(IVec3, BlockStateId),
+    ) {
+        if region.is_empty() {
+            return;
+        }
+        let lo = region.min >> 5_i32;
+        let hi = (region.max - IVec3::ONE) >> 5_i32;
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let key = LodKey::new(level, IVec3::new(x, y, z));
+                    let Some(layer) = self.override_layer(key) else {
+                        continue;
+                    };
+                    let chunk = chunk_cells(key);
+                    let b = region
+                        .intersection(&chunk)
+                        .expect("intersecting fine chunk");
+                    for j in b.min.y..b.max.y {
+                        for k in b.min.z..b.max.z {
+                            for i in b.min.x..b.max.x {
+                                let p = IVec3::new(i, j, k);
+                                let state = layer.get(crate::region_index(chunk, p));
+                                if !state.is_unchanged() {
+                                    visit(p, state);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The class of the composite chunk `key` (base ⊕ overrides): exact-conservative like
     /// [`BaseSource::classify`]. Never generates cells.
     ///

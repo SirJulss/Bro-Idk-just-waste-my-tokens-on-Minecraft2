@@ -10,13 +10,14 @@ struct DrawItem {
     // Min corner of the chunk in level-0 voxels of its grid.
     origin: vec3<i32>,
     // Bits 0-4 LOD level, 5-6 mesh layer, 8-13 wall mask in storage-slot order, 14-16 up mode
-    // (0 legacy +Y, 1-6 face index + 1, 7 per cell).
+    // (0 legacy +Y, 1-6 face index + 1, 7 per cell). Bit 7 is fractional coverage,
+    // bits 17-31 the low 15 bits of the Land radius in metres, zero for legacy grids.
     lod_flags: u32,
     // Inclusive cell bounds: min x, y, z in bits 0-4, 5-9, 10-14; max x, y, z in 15-29.
     cell_bounds: u32,
     // Pool index of the item's first quad; the twelve range slots follow without gaps.
     quad_base: u32,
-    // Per storage slot (+X +Y +Z -X -Y -Z): regular count in bits 0-15, wall count in 16-31.
+    // Per slot: regular count in bits 0-15, wall count in 16-26. Radius high bits in words 0,1.
     counts: array<u32, 6>,
     // Index into the object table.
     object: u32,
@@ -51,6 +52,8 @@ struct Frame {
     sun_color: vec4<f32>,
     sky_zenith: vec4<f32>,
     sky_horizon: vec4<f32>,
+    // rgb ground light. w is positive for the airless eye, negative for
+    // other live painted views, zero for frozen and physical frames.
     ground: vec4<f32>,
     // xyz: the local up direction; w: 1 when path A culls in two phases against the Hi-Z
     // pyramid this frame.
@@ -254,7 +257,12 @@ fn item_segment(item: DrawItem, flags: u32) -> u32 {
 fn slot_quads(counts: array<u32, 6>, slot: u32) -> u32 {
     var words = counts;
     let word = words[slot % 6u];
-    return select(word & 0xffffu, word >> 16u, slot >= 6u);
+    return select(word & 0xffffu, (word >> 16u) & 0x7ffu, slot >= 6u);
+}
+
+fn land_radius(item: DrawItem) -> i32 {
+    return i32((item.lod_flags >> 17u) | ((item.counts[0] >> 27u) << 15u)
+                                      | ((item.counts[1] >> 27u) << 20u));
 }
 
 // An axis-aligned box in local space, metres.
@@ -289,6 +297,72 @@ fn far_mirror(point: vec3<i32>, level: u32, object: Object) -> vec3<i32> {
     return select(vec3<i32>(0i), vec3<i32>(shift), point <= vec3<i32>(-limit));
 }
 
+// PackedQuad in the finest units used by this rectangle. Zero extension bits use the
+// original cell and size. The fractional bits describe the plane and both insets.
+struct QuadGeometry {
+    cell: vec3i,
+    size: i32,
+    face: u32,
+    width: u32,
+    height: u32,
+}
+
+fn decode_quad(quad: vec2u, item: DrawItem) -> QuadGeometry {
+    let face = (quad.x >> 25u) & 7u;
+    let cell = vec3i(vec3u(quad.x & 31u, (quad.x >> 5u) & 31u, (quad.x >> 10u) & 31u));
+    let width = ((quad.x >> 15u) & 31u) + 1u;
+    let height = ((quad.x >> 20u) & 31u) + 1u;
+    let size = item_cell_size(item);
+    if (quad.x >> 28u) == 0u && (quad.y >> 31u) == 0u {
+        return QuadGeometry(cell, size, face, width, height);
+    }
+    let axis = face >> 1u;
+    let bits = (quad.x >> 28u) ^ ((1u - (face & 1u)) << axis);
+    let sub = vec3i(vec3u(bits & 1u, (bits >> 1u) & 1u, (bits >> 2u) & 1u));
+    let u = (axis + 1u) % 3u;
+    let v = (axis + 2u) % 3u;
+    return QuadGeometry(cell * 2i + sub, size / 2i, face,
+        width * 2u - ((bits >> u) & 1u) - (quad.x >> 31u),
+        height * 2u - ((bits >> v) & 1u) - (quad.y >> 31u));
+}
+
+fn quad_uv(q: QuadGeometry, vertex: u32) -> vec2u {
+    let k = vertex & 3u;
+    let corner = select(k, (4u - k) & 3u, (q.face & 1u) != 0u);
+    return vec2u(select(0u, q.width, corner == 1u || corner == 2u),
+                 select(0u, q.height, corner >= 2u));
+}
+
+fn quad_lattice(q: QuadGeometry, uv: vec2u) -> vec3i {
+    let axis = q.face >> 1u;
+    let plane = select(axis_unit(axis), vec3i(0), (q.face & 1u) != 0u);
+    return q.cell + plane + axis_unit((axis + 1u) % 3u) * i32(uv.x)
+        + axis_unit((axis + 2u) % 3u) * i32(uv.y);
+}
+
+// The signed shift of each plane to Land's sea joint. This applies to every layer,
+// including the sides of walls. It uses the grid's own radius even on a moving body.
+fn land_shift(x: vec3i, radius: i32, size: i32, mirrored: vec3i) -> vec3i {
+    let delta = abs(x) - vec3i(radius);
+    let near = (delta >= vec3i(-(size / 2i))) & (delta < vec3i((size + 1i) / 2i));
+    return select(mirrored, select(delta, -delta, x >= vec3i(0)), near);
+}
+
+fn plane_move(item: DrawItem, object: Object, point: vec3i) -> vec3f {
+    let mirrored = far_mirror(point, item_level(item), object);
+    let radius = land_radius(item);
+    if radius == 0i { return vec3f(mirrored); }
+    let x = point - vec3i(bitcast<i32>(object.reserved));
+    let size = item_cell_size(item);
+    if size == 16i && (item.lod_flags & 128u) != 0u {
+        // A half plane follows the midpoint between its two moved neighbours.
+        let part = point & vec3i(8);
+        return 0.5 * vec3f(land_shift(x - part, radius, size, mirrored)
+                         + land_shift(x + part, radius, size, mirrored));
+    }
+    return vec3f(land_shift(x, radius, size, mirrored));
+}
+
 // The box of the item's cells relative to the object's anchor, as they are drawn: where the far
 // levels draw planes further in, the upper corner moves with its planes. The lower one stays, so
 // the box holds the lattice cells as well. Exact while every coordinate stays below 2^24 m.
@@ -299,6 +373,11 @@ fn item_bounds(item: DrawItem, object: Object) -> LocalBounds {
     let size = item_cell_size(item);
     let base = item.origin - object.anchor;
     let hi = (hi_cells + vec3<i32>(1i)) * size;
+    if land_radius(item) != 0i {
+        let lo = lo_cells * size;
+        return LocalBounds(vec3f(base + lo) + plane_move(item, object, item.origin + lo),
+                           vec3f(base + hi) + plane_move(item, object, item.origin + hi));
+    }
     let moved = far_mirror(item.origin + hi, item_level(item), object);
     return LocalBounds(vec3<f32>(base + lo_cells * size), vec3<f32>(base + hi + moved));
 }
@@ -379,7 +458,8 @@ fn slot_masks(item: DrawItem, object: Object, two_sided_all: bool) -> vec3<u32> 
     let lowered = covered_sea(object.flags) && item_layer(item) == LAYER_FLUID && item_cell_size(item) > 1i
         && item_up_mode(item) != UP_LEGACY;
     let inset = select(f32(item_cell_size(item)), 0.0,
-        lowered || far_mirrored(item_level(item), object.flags));
+        lowered || far_mirrored(item_level(item), object.flags)
+            || (item.lod_flags & 128u) != 0u || land_radius(item) != 0i);
     let walls = item_walls(item);
     let two_sided = item_layer(item) == LAYER_CUTOUT || two_sided_all;
     var visible = 0u;

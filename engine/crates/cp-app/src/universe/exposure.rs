@@ -1,4 +1,4 @@
-//! Enclosure metering for the E5 viewer. E4's adaptive exposure is the base.
+//! Eye adaptation for the E5 viewer. E4's adaptive exposure is the base.
 
 use super::light::LightFrame;
 use cp_core::det;
@@ -6,6 +6,18 @@ use cp_render::{
     post::exposure::{ExposureInput, ExposureReading},
     settings::ExposureSettings,
 };
+
+// The sky meter estimates diffuse light falling on the ground. Above
+// absorbing dust this can be night-dark even in direct sun. Fade the
+// extra stops of both stellar layers together as the sun lights the
+// column above the eye. Leave the sun, planets and exposure alone.
+fn daylight_share(sun_height: f32, visible: f32, green_depth: f32) -> f32 {
+    let ramp = |value: f32| {
+        let t = det::clamp(value, 0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    ramp(sun_height / 0.1) * ramp(green_depth / 0.02) * visible
+}
 
 /// Holds the latest valid, unweighted histogram target. The visibility gate
 /// always uses the eye's current visibility, even on a missed readback.
@@ -15,6 +27,24 @@ pub(super) struct Meter {
     gain: f32,
     gpu_visibility: f32,
     active: bool,
+}
+
+// Dark leaves can fill the centre-weighted histogram while bright gaps fall
+// into the discarded top tenth. Blend in stops to a one-stop ceiling over
+// the first few degrees of daylight and across the outer edge of the crown.
+fn canopy_limit(
+    mut input: ExposureInput,
+    sun_height: f32,
+    canopy: impl FnOnce() -> f32,
+) -> ExposureInput {
+    if input.base_to_live < 0.5 && sun_height > 0. {
+        let t = det::clamp(sun_height / 0.06, 0., 1.);
+        let weight = t * t * (3. - 2. * t) * canopy();
+        if weight > 0. {
+            input.base_to_live = 0.5 * det::powf(2. * input.base_to_live, 1. - weight);
+        }
+    }
+    input
 }
 
 impl Meter {
@@ -129,12 +159,28 @@ impl Meter {
         reading: Option<ExposureReading>,
         live: bool,
         cut: bool,
+        canopy: impl FnOnce() -> f32,
     ) -> Option<ExposureInput> {
         let input = if visibility.is_some() {
             self.update(visibility, reading, live, cut)?
         } else {
             self.update_gpu(reading, live, cut)?
         };
+        // Feed the same limited ratio to the next histogram and the draw.
+        let sun_height = light.lighting.sun_direction.dot(light.lighting.up);
+        if light.sky.aperture_gain > 1. && sun_height > 0. {
+            let air = light.sky.air;
+            let day = daylight_share(
+                sun_height,
+                light.sky.sun_visible,
+                air.extinction_day[1] * air.up_column[3],
+            );
+            if day > 0. {
+                light.sky.aperture_gain = det::powf(light.sky.aperture_gain, 1. - day);
+                light.diffuse_gain = det::powf(light.diffuse_gain, 1. - day);
+            }
+        }
+        let input = canopy_limit(input, sun_height, canopy);
         let gain = 1. / input.base_to_live;
         if gain != 1. {
             light.sky.exposure *= gain;
@@ -169,6 +215,40 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stellar_adaptation_survives_vacuum_night_and_totality() {
+        assert_eq!(daylight_share(1., 1., 0.), 0.);
+        assert_eq!(daylight_share(-0.2, 1., 0.03), 0.);
+        assert_eq!(daylight_share(0.42, 0., 0.03), 0.);
+        assert_eq!(daylight_share(0.42, 1., 0.03), 1.);
+        assert_eq!(daylight_share(0.42, 1., 0.01), 0.5);
+        assert_eq!(daylight_share(0.05, 0.5, 0.03), 0.25);
+    }
+
+    #[test]
+    fn daylight_under_leaves_gets_at_most_one_stop_without_changing_cave_or_night() {
+        let mut m = meter();
+        let dark = ExposureReading {
+            epoch: m.epoch,
+            visibility: 0.1,
+            middle_mean: 0.01125,
+        };
+        let input = m.update_gpu(Some(dark), true, false).unwrap();
+        assert!((input.base_to_live - 1. / 16.).abs() < 1e-6);
+        assert_eq!(canopy_limit(input, 0.7, || 1.).base_to_live, 0.5);
+        assert_eq!(canopy_limit(input, 0.7, || 0.), input);
+        assert_eq!(canopy_limit(input, -0.1, || 1.), input);
+        let edge = canopy_limit(input, 0.7, || 0.5);
+        assert!((input.base_to_live..0.5).contains(&edge.base_to_live));
+        // A missed readback still uses today's location and sun. The
+        // unbounded histogram target stays available on entering a cave.
+        let held = m.update_gpu(None, true, false).unwrap();
+        assert_eq!(canopy_limit(held, 0.7, || 1.).base_to_live, 0.5);
+        assert_eq!(held, input);
+        let open = m.update_gpu(None, true, true).unwrap();
+        assert_eq!(canopy_limit(open, 0.7, || unreachable!()), open);
+    }
 
     #[test]
     fn delayed_eye_visibility_drives_the_live_meter_only_and_retains_history() {

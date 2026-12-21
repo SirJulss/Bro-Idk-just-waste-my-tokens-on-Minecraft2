@@ -193,6 +193,7 @@ pub fn interim(body: &LightBody, eye: DVec3, up: DVec3, sun: DVec3) -> CubeLight
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, source_systems};
 
     const HEIMAT: LightBody = LightBody {
         half_edge: 20_480.0,
@@ -264,8 +265,7 @@ mod tests {
 
     #[test]
     fn heimat_sees_the_sun_45_degrees_high_at_the_epoch() {
-        let dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let dir = source_systems(Pack::Frozen);
         let mut systems = cp_universe::load_systems(&dir).expect("the home system loads");
         let system = systems.remove(0);
         let heimat = system.find("cubeplanet:heimat").expect("Heimat");

@@ -236,6 +236,10 @@ reach. Root split = the Primary's distance below which the root chunks split
 - Relikt's air reach (17,335 m) exceeds today's validation reach `√3R + h` = 17,088 m
   (`cp-universe/src/system.rs:838-839`); `√3(R + h)` bounds it, because `ρ ≥ r/√3` wherever the
   cube distance mixes with `r` (`gravity.rs:316-321, 410-418`). §3.9 tightens the rule.
+- **Kiesel turns a corner towards Heimat (E6, 2026-12-20):** `locked_direction = [-1, 1, 1]` gives the body a fixed
+  rotation before its locked spin (`GELAENDE.md` §6). Package 1 brings it. No number of this table changes; U12 to U16,
+  image 32, the `kiesel` route and the poses on "the near face" are measured anew in the live system. The frozen
+  system keeps today's orientation, and an absent key leaves all hashes as they are.
 - Base caches sum to 443.5 MiB (D), against 1 GiB for eight 128 MiB defaults
   (`cp-voxel/src/world.rs::DEFAULT_CACHE_BYTES`). Ground maps sum to about 29 MB (D: `6·(edge/64 m)²·4 B` per body).
 - Every root set is 35–45 cells across, above 16 cells at the coarsest level (D).
@@ -629,6 +633,7 @@ unchanged with the defaults of §2.3.
 | `[system]` | `galactic_tilt_deg`, `galactic_node_deg` | finite; default 0 |
 | star | `temperature_k`, `luminosity_solar` | 500–1e6 K; > 0; defaults 5,772 K, 1.0 |
 | cube body | `albedo`, `tint` (`"#rrggbb"`) | 0 < albedo ≤ 1 |
+| locked body | `locked_direction = [x, y, z]` (E6) | only with `tidally_locked`; three finite numbers, not all 0: this body direction looks at the parent instead of −X; absent: hashes unchanged |
 | cube body | `[body.atmosphere]`: `surface_density_kg_m3`, `scale_height_m`, `taper_m`, `extinction = [r, g, b]`, optional E5 `rayleigh_per_m`, `mie_per_m`, `mie_g`, `absorption_per_m`, `tint` | only with `atmosphere_height_m > 0`; positive finite; `0 < taper ≤ top` |
 | cube body | `[body.generator_params]` | any keys: scalars, arrays, single-line inline tables; stored as an opaque `ParamTable` |
 
@@ -1816,7 +1821,7 @@ ephemeris and the body data at a fixed game time.
 | 32 | kiesel-flyover-heimatrise | t = 72,075 s: a low pass 0.97 km over Kiesel's +Z face, 3 km from its limb (stable orbits start 6.5 km from the centre, from where the face sits in the frame like a table top); Heimat, 96 % lit, just clears the limb (0.5°); the face lit at 22° from behind the camera; 45° field |
 | 33 | sun-cube | t = 0: the cube sun from 302 km, 60 % of the frame height; fixed exposure 1e-4 (a solar filter: the automatic exposure stops at 1 and clips the faces to white) |
 | 34–41 | portrait-heimat, -kiesel, -cinder, -ignis, -thalassa, -glacia, -zephyr, -relikt | each body 45° off the sun direction at a corner of its cube (three faces, the most lit faces, no other body's disc in the frame), 60 % of the frame height; other bodies' discs excluded from 4 px. A portrait keeps its time while the view shows three lit faces there (Thalassa, Relikt: t = 0); otherwise the first time within two years with the sun ≥ 15° (else ≥ 10°) above three faces and a free view (Heimat 21,000 s, Glacia 112,200 s). Kiesel, Cinder, Ignis and Zephyr can never light three faces (the third gets at most 1.6°, 4.2°, 2.2°, 7.5° in two years) and keep two (R9 of beauty round 1, 2026-12-07) |
-| 42–47 | ground-cinder, -ignis, -thalassa, -glacia, -zephyr, -relikt | provisional until the themes of E6: eye 1.7 m on a lookout of an equatorial face on the first morning with the sun 25° up; level view, the sun 60–120° to the side |
+| 42–47 | ground-cinder, -ignis, -thalassa, -glacia, -zephyr, -relikt | provisional until the themes of E6, which judges its new land by the cameras of the 24 owner images (`GELAENDE.md` §7, G10); with the `e4` preset these six keep today's land from the frozen pack (E6, 2026-12-20): eye 1.7 m on a lookout of an equatorial face on the first morning with the sun 25° up; level view, the sun 60–120° to the side |
 | 48 | heimat-edge-ridge | Heimat's signature (`docs/PLANETEN.md`), t = 78,560 s: on the ridge of the start face's nearest edge (+Z/+Y, 18.9 km from the start), looking along it; both faces fall away at right angles in low sun from behind (13°); Kiesel, 93 % lit, 15° above the ridge |
 
 - **Judges** (`ARCHITEKTUR.md` §9, Beauty review): all 14 criteria. Focus: the art director on composition
@@ -3168,6 +3173,9 @@ Levels 8 and 9 of a covered body therefore draw every plane above a negative fac
 faces have theirs, and the render source fills its cells for the planes as drawn
 (`cp_worldgen::FarMirror`, `VoxelScene::set_object_far_mirror`). The lift itself stays: 30 of the 63
 cracks recorded on the transfer of 7 December are Heimat's at 103 to 139 km, U12's own distance.
+**For `cube_land` (E6, 2026-12-20)** the cover comes from the level's own samples with a guard instead of fine
+probes (`GELAENDE.md` §3.2; package 2a settles the rule), the covered source keeps a cache identity of its own, and the
+renderer lowers only blocks marked as sea: rivers and lakes keep their height. For `cube_hills` everything above holds unchanged.
 
 **L30 – U16 on planet-lit nights (the lead, 2026-12-05).** On §8.3's night, Glacia (29.7° from the zenith) and Zephyr light the ground, and the exposure meters their light: E_eff ≈ 2.89 × 10⁻⁵, P = 14,607. Without reflecting bodies above the horizon P is about 3.7 × 10⁶, 256 times higher (6 magnitudes). The 245 confirmed stars against 300, and the pan signal near the 8-code detection floor, therefore measure a bright planet-lit night, not the star rendering. Decisions:
 - (1) E_eff counts every reflecting body above the horizon, planets included (§6.5 amended). An eye adapts to all the light it sees; metering only the moon would blow out ground lit by Glacia. L26 (1) keeps the sky colour to Kiesel; that is unchanged.

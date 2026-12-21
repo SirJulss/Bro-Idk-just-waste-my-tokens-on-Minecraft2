@@ -118,6 +118,7 @@ fn report(route: &str, high: bool, frame: i64, ms: f64) -> Json {
                 .with("e5_peak_targets_bytes", 153_177_600)
                 .with("e5_clipmap_bytes", 56_000_000),
             Settings::measurement(None, None).unwrap(),
+            crate::content_check::Pack::Live,
         )
     } else {
         base
@@ -338,13 +339,21 @@ fn e5_guarded_rejects_reused_stop_wrong_command_and_dirty_inputs() {
     );
     assert!(evidence::eligible(&Attempt::new(&bad), &presets, Some(HEAD)).is_err());
     // G2 is High at 100 %. A run at the tier's own scale is never evidence for it.
-    let mut args = array(first.get("header").unwrap(), "arguments").to_vec();
-    let out = args.len() - 1;
-    args.splice(out..out, [Json::from("--scale"), Json::from("own")]);
-    let header = set(first.get("header").unwrap().clone(), "arguments", args);
-    let scaled = set(first.clone(), "header", header);
+    let with = |flag: &str, value: &str| {
+        let mut args = array(first.get("header").unwrap(), "arguments").to_vec();
+        let out = args.len() - 1;
+        args.splice(out..out, [Json::from(flag), Json::from(value)]);
+        let header = set(first.get("header").unwrap().clone(), "arguments", args);
+        set(first.clone(), "header", header)
+    };
+    let scaled = with("--scale", "own");
     assert!(evidence::eligible(&Attempt::new(&first), &presets, Some(HEAD)).is_ok());
     assert!(evidence::eligible(&Attempt::new(&scaled), &presets, Some(HEAD)).is_err());
+    // Nor is a run over the frozen content.
+    let live = with("--pack-set", "live");
+    let frozen = with("--pack-set", "frozen");
+    assert!(evidence::eligible(&Attempt::new(&live), &presets, Some(HEAD)).is_ok());
+    assert!(evidence::eligible(&Attempt::new(&frozen), &presets, Some(HEAD)).is_err());
     let dirty = set(first, "git_dirty", true);
     assert!(evidence::eligible(&Attempt::new(&dirty), &presets, Some(HEAD)).is_err());
 }

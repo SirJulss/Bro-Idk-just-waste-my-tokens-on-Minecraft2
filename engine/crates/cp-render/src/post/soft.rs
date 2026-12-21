@@ -107,7 +107,7 @@ impl SoftPass {
     /// # Errors
     /// Returns shader validation, allocation or device errors.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
-        let shader = ShaderLibrary::builtin().create_module(gpu, "post/soft.wgsl")?;
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "post/soft.wgsl")?;
         capture(gpu, "E5 soft pipeline", |device| {
             let label = Some("E5 soft");
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

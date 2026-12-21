@@ -92,6 +92,7 @@ use cp_stream::{FamilyId, FamilyInfo, FamilyKind, FrameReport, StreamMode};
 use crate::Failure;
 use crate::bench::stream::{CubeSession, DiskCache, SessionOptions, header};
 use crate::cli::ProbeArgs;
+use crate::content_check::{Reader, pack_for};
 use crate::json::Json;
 use crate::probe::pop::body_box;
 use crate::probe::{Driver, Hold, MAX_SETTLE_UPDATES, ProbeInfo, Shows, box_in_view};
@@ -1576,7 +1577,10 @@ const METHOD: &str = "four sessions replay each route deterministically after a 
 /// all sessions and passes and already include the measurement overrides.
 fn with_renderer(header: Json, settings: Option<&Settings>) -> Json {
     match settings {
-        Some(settings) => crate::universe::measure::e5_report(header, *settings),
+        Some(settings) => {
+            let pack = pack_for(Reader::Scene, None);
+            crate::universe::measure::e5_report(header, *settings, pack)
+        }
         None => header,
     }
 }

@@ -34,6 +34,8 @@
 //!   `R_Z(axial tilt) · R_Y(phase + 2π t / sidereal period)` for a uniform rotation and
 //!   `R_Y(Ω) · R_X(i - axial tilt) · R_Y(ω + M(t))` for a tidally locked body, which turns in
 //!   its orbit's frame and keeps its `-X` face towards its parent ([`Rotation::Synchronous`]).
+//!   A lock on another direction turns the body by a fixed `Q` first
+//!   ([`Rotation::SynchronousToward`]).
 //! - **Galaxy:** [`cp_core::frames::GalaxyPos`]; the galactic centre at the origin, the disc in
 //!   the XZ plane.
 

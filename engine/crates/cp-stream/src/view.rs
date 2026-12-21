@@ -186,6 +186,14 @@ pub(crate) struct ViewParams {
     aperture: Aperture,
     /// Effective bias `b`.
     pub bias: f64,
+    /// Keep the distant silhouette but stop boosting L1 through L5 on busy land grids.
+    pub land_pressure: bool,
+    /// The role in a multi-body cut, retained even on frames without pressure.
+    pub secondary: Option<bool>,
+    /// Resolution retained for the ground eye when another view shares its cut.
+    pub reserve: f64,
+    /// Projected cell threshold in pixels on a secondary body (0 disables it).
+    pub sky_pixel: f64,
     /// Effective bias of level 1 (the level-1 floor).
     pub bias1: f64,
     /// Priority weight.
@@ -203,6 +211,68 @@ pub(crate) struct ViewParams {
 }
 
 impl ViewParams {
+    // At step 1 the sky alone yields detail. The other steps reserve
+    // progressively less of the background Primary above its ground ring.
+    const GROUND_RESERVE: [f64; 4] = [1., 0.85, 0.7, 0.58];
+
+    pub(crate) fn joint_steps<'a>(
+        mut snapshots: impl ExactSizeIterator<Item = &'a cp_voxel::VoxelSnapshot>,
+    ) -> u8 {
+        if snapshots.len() > 1
+            && snapshots.any(|s| s.base().identity().key == "cubeplanet:cube_land")
+        {
+            Self::GROUND_RESERVE.len() as u8
+        } else {
+            0
+        }
+    }
+
+    /// The admission counters already sum all grids. Spend the first lever
+    /// on small bodies, using the optics of each view (including the scope).
+    /// A secondary body's demand can only end early below one projected pixel.
+    /// Further levers release distant ground refinements. Keep the 240 m
+    /// player ring and the 312 m Omni requirement on the shared observer cut.
+    pub(crate) fn share_budget(&mut self, cube: &crate::CubeFrame, step: u8, aside: bool) {
+        if step == 0 {
+            return;
+        }
+        if self.secondary.unwrap_or(self.altitude > cube.half_edge) {
+            let fraction = cube.half_edge / (self.altitude * det::tan(self.fov_y * 0.5));
+            let share = det::clamp(fraction * fraction / self.aspect, 0., 1.);
+            self.weight *= 0.25 + 0.75 * share;
+            // Quantise the threshold (and thus the incremental walk's
+            // invalidation), not the distance or the priority. A view
+            // filling the frame gets the most conservative error bound.
+            self.sky_pixel = (8. - (share * 7.).ceil()) / 8.;
+        } else if aside && self.kind == ViewKind::Primary && self.land_pressure {
+            let i = usize::from(step - 1).min(Self::GROUND_RESERVE.len() - 1);
+            self.reserve = Self::GROUND_RESERVE[i];
+        }
+    }
+
+    pub(crate) fn threshold(&self, parent: u8, ordinary: f64) -> f64 {
+        if self.sky_pixel > 0. {
+            return det::min(
+                ordinary,
+                self.focal * f64::from(1u32 << parent) / self.sky_pixel,
+            );
+        }
+        if parent > 1 && self.reserve < 1. {
+            return det::max(ordinary * self.reserve, det::min(ordinary, 240.));
+        }
+        ordinary
+    }
+
+    /// Gain for a refinement of this parent. The global silhouette lever still
+    /// controls every other generator independently of the land policy.
+    pub(crate) fn silhouette(&self, parent: u8, ordinary: f64) -> f64 {
+        if self.land_pressure {
+            if parent <= 5 { 1.0 } else { 1.5 }
+        } else {
+            ordinary
+        }
+    }
+
     /// Builds the parameters of `desc` seen through `view`, with the effective bias `bias`.
     pub(crate) fn new(
         desc: &ViewDesc,
@@ -210,7 +280,14 @@ impl ViewParams {
         config: &crate::config::StreamConfig,
         bias: f64,
         cube: Option<&crate::grid::CubeFrame>,
+        generator: &str,
+        pressure: bool,
     ) -> Self {
+        // A forecast has no admission loop. Request the same cut there by
+        // supplying the maximum bias. Apply the L1 floor after the override.
+        let land_pressure =
+            generator == "cubeplanet:cube_land" && (pressure || bias == crate::MAX_BIAS);
+        let bias = if land_pressure { crate::MAX_BIAS } else { bias };
         let focal = focal_px(desc.fov_y, desc.viewport_px[1], config.reference_height_px);
         // b₁ = min(b, 2 · f / (floor · τ)) keeps the level-0/1 split at or beyond the floor.
         let bias1 = if config.level1_floor_m > 0.0 {
@@ -269,6 +346,10 @@ impl ViewParams {
                 Aperture::default()
             },
             bias,
+            land_pressure,
+            secondary: None,
+            reserve: 1.,
+            sky_pixel: 0.,
             bias1,
             weight: desc.priority_weight,
             frustum,

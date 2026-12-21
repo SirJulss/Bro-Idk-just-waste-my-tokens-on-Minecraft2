@@ -1,0 +1,178 @@
+# Local E5 cloud layers, in metres above the sea level set, linear RGB.
+# Seed zero selects the original fair-weather pattern. Zero coverage is clear sky.
+# `cover` is the share of the sky under cloud in live frames, where one weather gathers the clouds
+# into fields. Without it `coverage` counts, which frames at fixed exposure keep (E4's convention:
+# with seed zero it is the clear share). `pattern`, 0 to 7, picks their weather, else the seed does.
+# Heimat's leaves the start under an open sky with a bank of clouds beside it.
+# Colour, coverage, cover, width and seed are art direction, and so is `adapt`: how far the eye adapts to
+# the shade under the layer. At 1, the default, the ground looks as bright as in the sun, at 0 it
+# keeps the whole shade. A dark layer casts a deeper shadow than a white one.
+[layers."cubeplanet:heimat"]
+base_m = 1600.0
+top_m = 1900.0
+coverage = 0.54
+color = [1.0, 1.0, 1.0]
+seed = 0
+width_m = 2400.0
+cover = 0.3
+pattern = 2
+
+[layers."cubeplanet:kiesel"]
+base_m = 100.0
+top_m = 200.0
+coverage = 0.0
+color = [1.0, 1.0, 1.0]
+seed = 1
+width_m = 1000.0
+
+# Local ash only. A break in the deck lets the morning sun reach the +X plain.
+# Keep the eye on the sunlit rock so the shadow of the ceiling still reads.
+[layers."cubeplanet:cinder"]
+base_m = 420.0
+top_m = 740.0
+coverage = 0.94
+color = [0.035, 0.033, 0.032]
+seed = 524287
+width_m = 1500.0
+cover = 0.92
+pattern = 1
+adapt = 0.0
+
+# Short breaks over the slopes, with the lava still bright in the shade.
+[layers."cubeplanet:ignis"]
+base_m = 950.0
+top_m = 1260.0
+coverage = 0.96
+color = [0.36, 0.26, 0.07]
+seed = 433
+width_m = 1950.0
+cover = 0.93
+pattern = 4
+adapt = 0.4
+
+# A closed deck breaks up at the edges instead of leaving a clear border.
+[layers."cubeplanet:thalassa"]
+base_m = 1150.0
+top_m = 1750.0
+coverage = 0.87
+color = [0.96, 0.95, 0.9]
+seed = 1103
+width_m = 3300.0
+cover = 0.92
+
+# Separate banks of cloud with enough clear sky to see the blue ice between them.
+[layers."cubeplanet:glacia"]
+base_m = 1350.0
+top_m = 1550.0
+coverage = 0.25
+color = [0.80, 0.87, 0.95]
+seed = 1709
+width_m = 3600.0
+cover = 0.36
+
+# Keep the cloud sea dense. Where the sunlight reaches through, let the
+# eye keep some contrast between the lit patches and the shade.
+[layers."cubeplanet:zephyr"]
+base_m = 640.0
+top_m = 1270.0
+coverage = 0.96
+color = [1.0, 0.80, 0.97]
+seed = 4349
+width_m = 2800.0
+pattern = 1
+adapt = 0.88
+
+[layers."cubeplanet:relikt"]
+base_m = 200.0
+top_m = 300.0
+coverage = 0.0
+color = [1.0, 1.0, 1.0]
+seed = 5647
+width_m = 1000.0
+
+# Art direction of the air, in live frames only. These numbers are not physics: the optics in
+# systems/home.toml stay physical, and every frame at a fixed exposure measures them alone.
+# Each knot is [sun's elevation in degrees, gain of the gas and the multiple scattering in linear
+# RGB, gain of the haze's forward lobe, share of the gain that the sky's light on the ground and
+# the clouds takes]. The first knot is neutral, so nights stay physical. The eye's meter sees the
+# light on the ground with that share, so a stronger sky does not bleach the picture.
+# `mist` is the share of the haze's sunlight that leaves it evenly in all directions by day. It
+# whitens the horizon and distant land. `orbit` holds the gains for an eye in space: the haze's
+# forward lobe would turn a body in front of the sun into a white frame.
+#
+# Heimat: one physical layer of a few kilometres gives a third to a fifth of the sky light of the
+# palette sky it replaces, and under a low sun the beam loses its blue before it reaches the air
+# overhead. The gains restore a luminous blue by day, and violet over peach at dusk.
+[air."cubeplanet:heimat"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-12.0, 2.8, 2.4, 5.4, 1.6, 1.0],
+    [-5.0, 5.0, 3.5, 7.0, 3.0, 1.0],
+    [2.0, 4.5, 4.7, 14.0, 1.0, 0.8],
+    [8.0, 3.0, 3.1, 7.0, 0.7, 0.8],
+    [25.0, 3.0, 3.3, 5.0, 1.0, 0.4],
+]
+mist = 1.0
+orbit = [1.0, 1.0, 1.0, 0.12]
+
+# Ignis: keep the sulphur haze down in the valleys. Less even light separates
+# the dark slopes from the lava. The low sun turns the haze towards copper.
+[air."cubeplanet:ignis"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-5.0, 1.7, 0.95, 0.85, 0.5, 0.35],
+    [2.0, 1.9, 1.1, 0.9, 0.55, 0.45],
+    [12.0, 1.4, 1.25, 1.15, 0.65, 0.35],
+    [25.0, 1.1, 1.25, 1.35, 0.7, 0.3],
+]
+mist = 0.35
+orbit = [1.0, 1.0, 1.0, 0.12]
+
+# Thalassa: a pearl horizon over turquoise water. The gas needs a strong
+# blue lift through the long absorbing column, with more rose at low sun.
+[air."cubeplanet:thalassa"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-5.0, 5.0, 3.2, 8.0, 0.55, 0.65],
+    [2.0, 8.0, 4.8, 15.0, 0.6, 0.7],
+    [12.0, 7.0, 5.0, 13.0, 0.75, 0.5],
+    [25.0, 6.0, 5.0, 11.5, 0.85, 0.4],
+]
+mist = 1.6
+orbit = [1.25, 1.0, 1.2, 0.12]
+
+# Glacia: blue light in the snow shadows, cyan haze over the ice.
+[air."cubeplanet:glacia"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-5.0, 2.0, 4.0, 8.0, 0.9, 0.85],
+    [2.0, 2.6, 5.5, 11.0, 0.9, 0.8],
+    [12.0, 2.2, 4.6, 7.5, 0.9, 0.65],
+    [25.0, 2.0, 4.2, 6.2, 0.9, 0.55],
+]
+mist = 0.8
+orbit = [0.85, 1.65, 2.2, 0.12]
+
+# Zephyr: violet above the cloud sea, a rose horizon under the low sun.
+[air."cubeplanet:zephyr"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-5.0, 5.0, 3.0, 6.0, 0.7, 0.8],
+    [2.0, 7.5, 4.8, 5.0, 0.8, 0.75],
+    [12.0, 6.8, 5.5, 3.1, 0.9, 0.55],
+    [25.0, 6.0, 6.5, 2.6, 0.95, 0.45],
+]
+mist = 1.25
+orbit = [1.5, 1.05, 1.15, 0.12]
+
+# Relikt: a trace of violet over the rust at dusk. Keep the daytime sky
+# dark enough for the stars, without an even veil of haze.
+[air."cubeplanet:relikt"]
+gain = [
+    [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    [-4.0, 2.0, 0.85, 1.6, 0.65, 0.25],
+    [3.0, 1.8, 0.8, 1.25, 0.6, 0.2],
+    [25.0, 1.0, 0.7, 0.75, 0.55, 0.1],
+]
+mist = 0.0
+orbit = [1.1, 0.75, 1.0, 0.12]

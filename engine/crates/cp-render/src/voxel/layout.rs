@@ -8,7 +8,7 @@
 use bytemuck::{Pod, Zeroable};
 use cp_core::coords::{CHUNK_SIZE, CHUNK_VOLUME, MAX_LOD_LEVEL};
 use cp_core::face::Face;
-use cp_core::math::IVec3;
+use cp_core::math::{IVec3, Vec3};
 use cp_core::quad::PackedQuad;
 
 /// Quads per allocation unit of the quad pool; a chunk gets whole units (contract §5.3: size
@@ -652,10 +652,12 @@ impl CellBounds {
 ///
 /// `origin` is the chunk's min corner in level-0 voxels of its grid. `lod_flags` holds the LOD
 /// level in bits 0–4, the [`MeshLayer`] in bits 5–6, the [`WallMask`] in bits 8–13 and the
-/// [`UpMode`] in bits 14–16 (bits 7 and 17–31 are zero). `cell_bounds` is a packed
+/// [`UpMode`] in bits 14–16. Bit 7 marks fractional faces and bits 17–31 hold the low
+/// 15 bits of the Land radius in metres (zero on legacy grids). `cell_bounds` is a packed
 /// [`CellBounds`] of every quad the item can draw. The item's quads start at pool index
 /// `quad_base` and follow the twelve range slots without gaps; `counts[k]` holds the regular
-/// count of storage slot `k` in bits 0–15 and its wall count in bits 16–31. `object` indexes
+/// count of storage slot `k` in bits 0–15 and its wall count in bits 16–26. Bits 27–31 of
+/// words 0 and 1 hold radius bits 15–19 and 20–24, respectively. `object` indexes
 /// the object table. `fade` is the first word of [`Fade::pack`] with the debug byte (the
 /// LodLag heat, docs/STREAMING.md §6.10) in bits 8–15; `reserved[0]` is the ramp start and
 /// `reserved[1]` the frame clock (ms) at which the item's mesh became resident.
@@ -681,8 +683,22 @@ pub struct GpuDrawItem {
 }
 
 const _: () = assert!(size_of::<GpuDrawItem>() == 64);
+const _: () = assert!(MAX_WALL_RANGE_QUADS < 1 << 11);
+const _: () = assert!(CHUNK_SIZE << MAX_LOD_LEVEL <= 1 << 25);
 
 impl GpuDrawItem {
+    /// Full datum radius up to the largest supported octree.
+    pub(crate) fn set_land_radius(&mut self, radius: u32) {
+        self.lod_flags = (self.lod_flags & 0x1ffff) | (radius << 17);
+        for (slot, shift) in [15, 20].into_iter().enumerate() {
+            self.counts[slot] = (self.counts[slot] & 0x07ff_ffff) | ((radius >> shift) << 27);
+        }
+    }
+
+    pub(crate) const fn land_radius(&self) -> u32 {
+        (self.lod_flags >> 17) | ((self.counts[0] >> 27) << 15) | ((self.counts[1] >> 27) << 20)
+    }
+
     /// The `lod_flags` word for `level`, `layer` and `walls` with the legacy up mode.
     #[inline]
     #[must_use]
@@ -787,7 +803,11 @@ impl GpuDrawItem {
     pub const fn slot_count(&self, slot: usize) -> u32 {
         assert!(slot < RANGES_PER_LAYER, "range slot out of range");
         let word = self.counts[slot % 6];
-        if slot < 6 { word & 0xFFFF } else { word >> 16 }
+        if slot < 6 {
+            word & 0xFFFF
+        } else {
+            (word >> 16) & 0x7ff
+        }
     }
 
     /// Quads of the item over all twelve slots.
@@ -858,6 +878,38 @@ pub(crate) fn far_mirror(point: IVec3, level: u8, object: &GpuObject) -> IVec3 {
     let limit = ((object.flags >> 20) & 255) as i32 * 256;
     let shift = (object.reserved as i32).wrapping_mul(2) & ((1 << level) - 1);
     point.map(|c| if c <= -limit { shift } else { 0 })
+}
+
+/// WGSL `plane_move`, the shared plane rule of LandSource::plane. Both banks and water
+/// move to the same datum, including corners at an edge of the body. The half plane
+/// between moved endpoints follows their midpoint so no half cell can collapse.
+pub(crate) fn land_move(
+    point: IVec3,
+    level: u8,
+    centre: i32,
+    radius: u32,
+    mirrored: IVec3,
+) -> Vec3 {
+    let size = 1_i32 << level;
+    let mut result = mirrored.as_vec3();
+    for axis in 0..3 {
+        let shift = |p: i32| {
+            let x = p - centre;
+            let delta = x.abs() - radius as i32;
+            if delta >= -(size / 2) && delta < (size + 1) / 2 {
+                -x.signum() * delta
+            } else {
+                mirrored[axis]
+            }
+        };
+        let p = point[axis];
+        result[axis] = if level == 4 && p & 8 != 0 {
+            (shift(p - 8) + shift(p + 8)) as f32 * 0.5
+        } else {
+            shift(p) as f32
+        };
+    }
+    result
 }
 
 /// The per-frame uniform of every voxel pass, WGSL `Frame`.
@@ -1355,6 +1407,30 @@ mod tests {
         assert_eq!(item.slot_count(5), 65535);
         assert_eq!(item.slot_count(11), 1024);
         assert_eq!(item.quad_count(), 5 + 7 + 1 + 65535 + 1024);
+    }
+
+    #[test]
+    fn full_radius_never_interferes_with_wall_counts_or_flags() {
+        let legacy = GpuDrawItem {
+            counts: [MAX_REGULAR_RANGE_QUADS | (MAX_WALL_RANGE_QUADS << 16); 6],
+            lod_flags: GpuDrawItem::pack_lod_flags_up(
+                9,
+                MeshLayer::Fluid,
+                WallMask::ALL,
+                UpMode::PerCell,
+            ),
+            ..GpuDrawItem::default()
+        };
+        let mut item = legacy;
+        for radius in [1, 20480, 32768, 0x101_2345, (1 << 25) - 1, 0] {
+            item.set_land_radius(radius);
+            assert_eq!(item.land_radius(), radius);
+            assert_eq!(item.lod_flags & 0x1ffff, legacy.lod_flags);
+            for slot in 0..12 {
+                assert_eq!(item.slot_count(slot), legacy.slot_count(slot));
+            }
+        }
+        assert_eq!(item, legacy);
     }
 
     #[test]

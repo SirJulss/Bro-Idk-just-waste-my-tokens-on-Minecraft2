@@ -1,0 +1,134 @@
+# Universe graphics profiles (LICHT §§7.1, 8). Lengths in metres, scale per axis.
+# A tier can suggest the number of bounces but cannot opt the player into ray queries.
+[window]
+frame_limit = 0
+vsync = true
+fov_deg = 60.0
+
+[exposure]
+middle_grey = 0.18
+max_gain = 1024.0
+enclosed_below = 0.2
+open_above = 0.3
+emission = 4.0
+
+[ray_tracing]
+enabled = false
+rays_per_pixel = 1.0
+denoise = "spatiotemporal"
+resolution = 0.5
+range_m = 256.0
+as_update = "on_change"
+
+# A zero count disables the corresponding pass. Low and Medium keep
+# 128 cells across each clipmap level, with fewer resident levels.
+[tiers.low]
+render_scale = 0.7
+dynamic_resolution = true
+cascades = 1
+shadow_size = 1024
+shadow_range_m = 64.0
+far_cascade_period = 1
+penumbra = "fixed"
+contact_steps = 0
+contact_range_m = 50.0
+gtao_directions = 0
+gtao_half = true
+clipmap_levels = 2
+clipmap_size = 128
+froxels = [0, 0, 0]
+limb_divisor = 4
+limb_steps = 24
+bloom = false
+clouds = true
+haze_blur = true
+bounces = 1
+
+[tiers.medium]
+render_scale = 0.85
+dynamic_resolution = true
+cascades = 2
+shadow_size = 1536
+shadow_range_m = 192.0
+far_cascade_period = 1
+penumbra = "fixed"
+contact_steps = 8
+contact_range_m = 50.0
+gtao_directions = 2
+gtao_half = true
+clipmap_levels = 3
+clipmap_size = 128
+froxels = [80, 45, 32]
+limb_divisor = 2
+limb_steps = 32
+bloom = true
+clouds = true
+haze_blur = true
+bounces = 1
+
+[tiers.high]
+render_scale = 1.0
+dynamic_resolution = true
+cascades = 3
+shadow_size = 2048
+shadow_range_m = 384.0
+far_cascade_period = 2
+penumbra = "blocker"
+contact_steps = 16
+contact_range_m = 50.0
+gtao_directions = 4
+gtao_half = true
+clipmap_levels = 4
+clipmap_size = 128
+froxels = [160, 90, 64]
+limb_divisor = 2
+limb_steps = 48
+bloom = true
+clouds = true
+haze_blur = true
+bounces = 1
+
+[tiers.ultra]
+render_scale = 1.0
+dynamic_resolution = true
+cascades = 4
+shadow_size = 2048
+shadow_range_m = 768.0
+far_cascade_period = 1
+penumbra = "pcss"
+contact_steps = 24
+contact_range_m = 50.0
+gtao_directions = 4
+gtao_half = false
+clipmap_levels = 4
+clipmap_size = 128
+froxels = [160, 90, 128]
+limb_divisor = 1
+limb_steps = 48
+bloom = true
+clouds = true
+haze_blur = true
+bounces = 1
+
+[tiers.maximum]
+render_scale = 1.33
+# The automatic range ends at 100%, below this preset's native scale.
+dynamic_resolution = false
+cascades = 5
+shadow_size = 4096
+shadow_range_m = 1536.0
+far_cascade_period = 1
+penumbra = "pcss"
+contact_steps = 32
+contact_range_m = 50.0
+gtao_directions = 8
+gtao_half = false
+clipmap_levels = 4
+clipmap_size = 192
+froxels = [320, 180, 128]
+limb_divisor = 1
+limb_steps = 96
+bloom = true
+clouds = true
+haze_blur = true
+bounces = 2

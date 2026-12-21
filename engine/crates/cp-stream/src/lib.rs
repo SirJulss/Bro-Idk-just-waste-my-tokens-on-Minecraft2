@@ -144,13 +144,17 @@ mod sim;
 mod sink;
 mod stats;
 mod streamer;
+mod subdivision;
 mod transition;
 mod view;
 mod walls;
 
 pub use check::InvariantError;
 pub use config::{DiskCacheConfig, StreamConfig, StreamMode, StreamTables};
-pub use diag::{CutLeaf, DrawnChunk, FamilyInfo, Forecast, forecast, forecast_with_eyepiece};
+pub use diag::{
+    CutLeaf, DrawnChunk, FamilyInfo, Forecast, forecast, forecast_with_eyepiece,
+    forecast_with_pressure,
+};
 pub use governor::{Governor, MAX_BIAS, MIN_BIAS};
 pub use grid::{CubeFrame, GridDesc, GridFrame, MAX_ROOTS, RootSet, StreamFrame};
 pub use ids::{FamilyId, SinkChunk, ViewId};
@@ -161,5 +165,6 @@ pub use sink::{
 };
 pub use stats::{FrameReport, LimitCause, StreamStats};
 pub use streamer::{ForcedCut, StreamError, Streamer};
+pub use subdivision::{land_mesh_source, refine as land_patches};
 pub use transition::FamilyKind;
 pub use view::{GridView, ViewDesc, ViewKind};

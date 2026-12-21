@@ -1,5 +1,5 @@
 //! Independent checkpoints for map, telescope, transfer and observer routes.
-use super::{SIZE, Session, Settings, failure, metrics};
+use super::{Pack, SIZE, Session, Settings, Setup, failure, metrics};
 use crate::universe::options::E5Instrument;
 use crate::{
     Failure,
@@ -16,24 +16,22 @@ use std::collections::BTreeSet;
 
 /// Run each original measurement in its own session. The caller wraps this
 /// result in the common E5 report with the effective settings and hash.
-pub(super) fn inspect(name: E5Instrument, settings: Settings) -> Result<Json, Failure> {
+pub(super) fn inspect(name: E5Instrument, settings: Settings, pack: Pack) -> Result<Json, Failure> {
+    let setup = Setup::e5(settings, pack);
     let data = match name {
-        E5Instrument::Transfer => transfer_with(Some(settings)),
-        E5Instrument::Zoom => super::map_checks::zoom_e5(settings),
-        E5Instrument::Telescope => telescope_with(Some(settings)),
-        E5Instrument::Observer => observer_with(Some(settings)),
-        E5Instrument::Resources => resources_with(Some(settings)),
+        E5Instrument::Transfer => transfer(setup),
+        E5Instrument::Zoom => super::map_checks::zoom_e5(setup),
+        E5Instrument::Telescope => telescope(setup),
+        E5Instrument::Observer => observer(setup),
+        E5Instrument::Resources => resources(setup),
     }?;
     Ok(data
         .with("inspection", name.id())
         .with("schema", super::REPORT_SCHEMA))
 }
 
-fn open(mode: StreamMode, settings: Option<Settings>) -> Result<Session, Failure> {
-    match settings {
-        None => Session::open(mode),
-        Some(settings) => Session::open_render(mode, None, false, Some(settings)),
-    }
+fn open(mode: StreamMode, setup: Setup) -> Result<Session, Failure> {
+    Session::open_render(mode, None, false, setup)
 }
 
 fn allocations(
@@ -79,11 +77,8 @@ fn e5_g6_inspection_keeps_all_three_allocator_reports_separate() {
 
 /// Device allocations at 1080p on the same device, first with the actual E3 renderer,
 /// then with the loaded universe. Both frames materialize their respective targets.
-pub(super) fn resources() -> Result<Json, Failure> {
-    resources_with(None)
-}
-
-fn resources_with(settings: Option<Settings>) -> Result<Json, Failure> {
+pub(super) fn resources(setup: Setup) -> Result<Json, Failure> {
+    let settings = setup.settings;
     use crate::{
         shot::SHOT_FORMAT,
         stage,
@@ -102,7 +97,7 @@ fn resources_with(settings: Option<Settings>) -> Result<Json, Failure> {
     } else {
         stage::open_headless()?
     };
-    let engine = stage::Engine::new()?;
+    let engine = stage::Engine::load(setup.pack)?;
     let cfg = stage::renderer_config(&gpu, SHOT_FORMAT);
     let mut renderer = stage::make_legacy_renderer(&gpu, &engine.assets, &cfg)?;
     let target = HeadlessTarget::new(&gpu, SIZE.0, SIZE.1, SHOT_FORMAT).map_err(failure)?;
@@ -144,6 +139,7 @@ fn resources_with(settings: Option<Settings>) -> Result<Json, Failure> {
         engine,
         target,
         float_target: None,
+        pack: setup.pack,
         settles: 0,
     };
     let route = s.scene.route(RouteName::Kiesel)?;
@@ -255,7 +251,11 @@ fn resources_with(settings: Option<Settings>) -> Result<Json, Failure> {
 #[test]
 fn u22_resources_with_projected_body() {
     use std::io::Write;
-    let report = resources().expect("U22 device allocation report");
+    let report = resources(Setup {
+        pack: Pack::Live,
+        ..Setup::e4()
+    })
+    .expect("U22 device allocation report");
     writeln!(std::io::stdout().lock(), "{}", report.render()).unwrap();
     assert_eq!(
         report.get("far_terrain_drawn").and_then(Json::as_bool),
@@ -268,11 +268,8 @@ fn u22_resources_with_projected_body() {
     assert!(bytes <= 96_000_000., "U22 E4 allocations: {bytes} B");
 }
 
-pub(super) fn transfer() -> Result<Json, Failure> {
-    transfer_with(None)
-}
-fn transfer_with(settings: Option<Settings>) -> Result<Json, Failure> {
-    let s = open(StreamMode::DETERMINISTIC, settings)?;
+pub(super) fn transfer(setup: Setup) -> Result<Json, Failure> {
+    let s = open(StreamMode::DETERMINISTIC, setup)?;
     let r = s.scene.route(RouteName::Transfer)?;
     let transfer = r
         .transfer
@@ -337,11 +334,8 @@ fn transfer_with(settings: Option<Settings>) -> Result<Json, Failure> {
                 .distance(r.landing + DVec3::NEG_X * (50. - 1.7)),
         ))
 }
-pub(super) fn observer() -> Result<Json, Failure> {
-    observer_with(None)
-}
-fn observer_with(settings: Option<Settings>) -> Result<Json, Failure> {
-    let mut s = open(StreamMode::DETERMINISTIC, settings)?;
+pub(super) fn observer(setup: Setup) -> Result<Json, Failure> {
+    let mut s = open(StreamMode::DETERMINISTIC, setup)?;
     let route = s.scene.route(RouteName::Observer)?;
     let sample = route.sample(0.0);
     s.settle(&sample)?;
@@ -389,8 +383,8 @@ fn observer_with(settings: Option<Settings>) -> Result<Json, Failure> {
         .with("primary_lag_share_max", max_lag))
 }
 /// U19's map zoom: the raw and the reprojected image change live with the map checks (L20).
-pub(super) fn zoom() -> Result<Json, Failure> {
-    super::map_checks::zoom()
+pub(super) fn zoom(setup: Setup) -> Result<Json, Failure> {
+    super::map_checks::zoom(setup)
 }
 fn slab(origin: DVec3, dir: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
     let mut near = 0.0_f64;
@@ -409,11 +403,9 @@ fn slab(origin: DVec3, dir: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
     }
     (near <= far).then_some(near)
 }
-pub(super) fn telescope() -> Result<Json, Failure> {
-    telescope_with(None)
-}
-fn telescope_with(settings: Option<Settings>) -> Result<Json, Failure> {
-    let mut s = open(StreamMode::Realtime, settings)?;
+pub(super) fn telescope(setup: Setup) -> Result<Json, Failure> {
+    let settings = setup.settings;
+    let mut s = open(StreamMode::Realtime, setup)?;
     let route = s.scene.route(RouteName::Telescope)?;
     let start = route.sample(0.0);
     s.settle(&start)?;
@@ -566,7 +558,7 @@ fn telescope_with(settings: Option<Settings>) -> Result<Json, Failure> {
         }
     }
     drop(s);
-    let mut tracking_scene = open(StreamMode::DETERMINISTIC, settings)?;
+    let mut tracking_scene = open(StreamMode::DETERMINISTIC, setup)?;
     let data = if settings.is_some() {
         Json::object().with("primary_keys", held)
     } else {

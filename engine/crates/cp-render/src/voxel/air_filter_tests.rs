@@ -4,6 +4,118 @@ use crate::shader::{ShaderLibrary, ShaderTarget};
 use cp_core::det;
 
 #[test]
+fn live_thin_air_keeps_the_sky_and_has_one_ground_fog_column() {
+    let shader = include_str!("../shader/wgsl/voxel/lighting.wgsl");
+    let gate = shader
+        .split_once("fn e5_hard_world()")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    // Fold the real branch for both live tags and fixed exposure. Any
+    // optical-depth dependency would require another input here.
+    let condition = gate
+        .split_once("return ")
+        .unwrap()
+        .1
+        .trim_end_matches([';', '\n', ' ', '\r']);
+    for (tag, hard) in [(-1., false), (0., false), (1., true)] {
+        let expr = condition.replace("frame.ground.w", &format!("({tag:?}f)"));
+        let src = format!("const_assert (({expr}) == {hard});");
+        wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+    }
+    let volume = include_str!("../shader/wgsl/atmosphere/froxel.wgsl");
+    let surface = include_str!("../shader/wgsl/atmosphere/clouds.wgsl");
+    assert!(volume.contains("let fog = e5_ground_fog_share()"));
+    assert!(surface.contains("0.075 * e5_ground_fog_share()"));
+    for tau in [0.03_f64, 0.14] {
+        let share = 0.8 * tau;
+        // Integrate the same exponential by metre up to five scale heights.
+        let column: f64 = (0..1500)
+            .map(|h| 2.5e-4 * share * det::exp(-(f64::from(h) + 0.5) / 300.))
+            .sum();
+        let analytic = 0.06 * tau * (1. - det::exp(-5_f64));
+        assert!((analytic - column).abs() < 5e-9);
+    }
+}
+
+#[test]
+fn a_near_riser_rejects_a_bright_column_even_when_all_four_taps_miss() {
+    let shader = include_str!("../shader/wgsl/voxel/lighting_e5.wgsl");
+    let receiver = 0.003_f32;
+    let reject = |km: f32| (km - receiver).abs() > det::max(0.001, 0.1 * receiver);
+    let distant = [0.15, 0.2, 0.25, 0.4];
+    let sum: f32 = distant
+        .iter()
+        .map(|&km| 0.25 / (1. + det::powi((km - receiver) / 0.001, 2)))
+        .sum();
+    assert!(sum > 1e-6); // previously normalised to full weight
+    assert!(distant.into_iter().all(reject));
+    assert!(!reject(0.00305));
+    assert!(shader.contains("abs(item.a-distance_km) > max(0.001,0.1*distance_km)"));
+}
+
+#[test]
+fn the_solar_disc_distinguishes_a_ridge_from_sky_and_near_foliage() {
+    let shader = include_str!("../shader/wgsl/atmosphere/froxel.wgsl");
+    assert!(shader.contains("cloud_visibility*ridge"));
+    let coverage = |depths: [f32; 9]| {
+        let near = 0.05;
+        let clip_w = 0.91;
+        let occulted = depths
+            .into_iter()
+            .filter(|z| {
+                let d = near / (det::max(*z, 1e-12) * clip_w);
+                (96.0..30720.).contains(&d)
+            })
+            .count();
+        1. - occulted as f32 / 9.
+    };
+    let ridge = 0.05 / (323. * 0.91);
+    assert_eq!(coverage([ridge; 9]), 0.);
+    assert_eq!(coverage([0.; 9]), 1.);
+    assert_eq!(coverage([0.05 / 3.; 9]), 1.);
+    assert_eq!(coverage([1e-9; 9]), 1.);
+    let mut partial = [ridge; 9];
+    partial[..3].fill(0.);
+    assert!((coverage(partial) - 1. / 3.).abs() < 1e-6);
+}
+
+#[test]
+fn live_wall_probe_stays_on_one_floor_row_inside_a_one_metre_step() {
+    // A front-facing riser 3.5 m from the eye. Each screen row hits the same wall,
+    // so the projected foot must stay on a single row too. At the old target a
+    // one-pixel error crosses the end of the tread (the next cell may be air).
+    let shader = include_str!("../shader/wgsl/voxel/lighting_e5.wgsl");
+    let focal = 900_f32;
+    for datum in [20480., -20480.] {
+        let eye = datum + 1.25_f32;
+        let mut old = std::collections::BTreeSet::new();
+        let mut stable = std::collections::BTreeSet::new();
+        for row in 620..850 {
+            let y = -(row as f32 + 0.5 - 540.) * 3.5 / focal;
+            let project = |h: f32, step: f32| (540. - h * focal / (3.5 - step)).floor() as i32;
+            let absolute = eye + y;
+            let legacy = y - (absolute - absolute.floor());
+            let local = eye - eye.floor();
+            let foot = (local + y).floor() - local;
+            old.insert(project(legacy, 1.));
+            stable.insert(project(foot, 0.5));
+            for jitter in [-0.5, 0., 0.5] {
+                let hit = |target| 3.5 - 1.25 * focal / (target as f32 + 0.5 + jitter - 540.);
+                assert!((0.49..0.51).contains(&hit(project(foot, 0.5))));
+            }
+        }
+        assert_eq!(old.len(), 2);
+        assert_eq!(stable.len(), 1);
+    }
+    assert!(shader.contains("floor(local_eye + y) - local_eye"));
+    assert!(shader.contains("side * reach"));
+}
+
+#[test]
 fn ground_return_targets_the_foot_of_each_one_metre_riser() {
     // Intersect the actual screen ray with the floor on all six faces.
     // The grid offset is integral, so a body-coordinate integer is an L0 plane.

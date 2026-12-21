@@ -4,6 +4,7 @@
 use super::{
     AsUpdate, ExposureSettings, Penumbra, RayTracing, RenderSettings, ScalePolicy, Settings, Tier,
 };
+use crate::content_check::{Reader, pack_dir, pack_for};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -39,6 +40,7 @@ pub(super) struct Tiers {
     exposure: ExposureSettings,
     ray_tracing: Table,
     tiers: BTreeMap<String, Table>,
+    plants: BTreeMap<String, super::PlantSettings>,
 }
 
 #[derive(Deserialize)]
@@ -99,7 +101,7 @@ struct Raster {
 
 impl Tiers {
     pub(super) fn load() -> Result<Self, String> {
-        if let Some(pack) = crate::content_check::default_pack_dir() {
+        if let Some(pack) = pack_dir(pack_for(Reader::RenderTables, None)) {
             let path = pack.join("render/tiers.toml");
             match std::fs::read_to_string(&path) {
                 Ok(source) => {
@@ -120,6 +122,18 @@ impl Tiers {
         data.clouds_hash = crate::universe::clouds::CloudTable::content_hash()?;
         if data.tiers.len() != Tier::ALL.len() {
             return Err("expected exactly five graphics tiers".into());
+        }
+        if data.plants.len() != 3 {
+            return Err("expected plants on High, Ultra and Maximum".into());
+        }
+        for tier in [Tier::High, Tier::Ultra, Tier::Maximum] {
+            let row = data
+                .plants
+                .get(tier.id())
+                .ok_or_else(|| format!("missing plants.{tier}"))?;
+            if !(34.0..=192.0).contains(&row.radius_m) || !(0.5..=2.0).contains(&row.density) {
+                return Err(format!("invalid plant radius or density on {tier}"));
+            }
         }
         let e = data.exposure;
         if !(0. < e.middle_grey
@@ -233,6 +247,7 @@ impl Tiers {
             }
         }
         Ok(Settings {
+            plants: self.plants.get(tier.id()).copied(),
             clouds_hash: self.clouds_hash,
             render,
             exposure: self.exposure,

@@ -79,6 +79,34 @@ pub enum Rotation {
     /// [`crate::SystemDef::new`] requires the two together to stay below 90°, so the parent
     /// always stands in front of the `-X` face, seen from the body's centre.
     Synchronous,
+    /// Tidally locked with another direction of the body towards the parent than `-X`, a corner
+    /// for instance: the direction in body axes, of any length `> 0`.
+    ///
+    /// The body sits turned by a fixed rotation `Q` inside the locked motion of
+    /// [`Rotation::Synchronous`]: `Q` is the smallest rotation that takes the direction to `-X`
+    /// (half a turn about `+Y` for `+X`). Period, spin axis in space, angular velocity and
+    /// libration stay those of [`Rotation::Synchronous`]; the axis no longer passes through the
+    /// middle of the `+Y` face.
+    SynchronousToward([f64; 3]),
+}
+
+impl Rotation {
+    /// Whether the body is tidally locked, with whatever direction towards its parent.
+    #[must_use]
+    pub fn is_synchronous(self) -> bool {
+        matches!(self, Self::Synchronous | Self::SynchronousToward(_))
+    }
+
+    /// The unit direction in body axes that a locked body keeps towards its parent; `None` for a
+    /// uniform rotation.
+    #[must_use]
+    pub fn near_side(self) -> Option<DVec3> {
+        match self {
+            Self::Uniform { .. } => None,
+            Self::Synchronous => Some(DVec3::NEG_X),
+            Self::SynchronousToward(direction) => Some(DVec3::from_array(direction).normalize()),
+        }
+    }
 }
 
 /// The cube-specific part of a planet or moon.

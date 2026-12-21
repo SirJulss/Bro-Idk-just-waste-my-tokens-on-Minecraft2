@@ -2,6 +2,7 @@
 //! layer independently of the body's atmosphere, including on airless Cinder.
 
 use super::light::LightFrame;
+use crate::content_check::{Reader, pack_dir, pack_for};
 use cp_core::{
     hash::{hash_combine, hash_str},
     ids::BodyId,
@@ -276,7 +277,7 @@ impl CloudTable {
     }
 
     fn read() -> Result<Self, String> {
-        if let Some(pack) = crate::content_check::default_pack_dir() {
+        if let Some(pack) = pack_dir(pack_for(Reader::RenderTables, None)) {
             let path = pack.join("render/clouds.toml");
             match std::fs::read_to_string(&path) {
                 Ok(source) => {
@@ -362,6 +363,20 @@ impl CloudTable {
 
     pub(super) fn air_look(&self, key: &str) -> Option<AirLook> {
         self.air.get(key).cloned()
+    }
+
+    /// Mean live cover and equivalent Lambert albedo of the cloud tops seen from orbit.
+    /// The orbital shader's e5_cloud_far gives radiance per unit irradiance.
+    pub(super) fn reflection(&self, key: &str) -> Option<(f64, DVec3)> {
+        let layer = self.layers.get(key).filter(|l| l.coverage > 0.)?;
+        let cover = layer.mean_cover();
+        let white = if cover >= cp_render::atmosphere::CLOSED {
+            0.42
+        } else {
+            0.52
+        };
+        let colour = DVec3::from_array(layer.color.map(f64::from));
+        Some((f64::from(cover), colour * (white * std::f64::consts::PI)))
     }
 
     /// The two reserved E5 rows contain body-relative heights and the noise
@@ -466,6 +481,7 @@ impl CloudTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, source_systems};
     use crate::scene::cube::{HEIMAT, load_body};
 
     // Independent ray/plane oracle for the flat part of a face. C26
@@ -572,8 +588,7 @@ mod tests {
 
     #[test]
     fn every_layer_has_one_weather_with_the_cover_of_its_row() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Live);
         let (sys, _) = load_body(&path, HEIMAT).unwrap();
         let data = CloudTable::load(&sys).unwrap();
         for (key, layer) in &data.layers {
@@ -589,8 +604,7 @@ mod tests {
 
     #[test]
     fn the_meter_sees_the_cover_over_its_own_place() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Live);
         let (sys, _) = load_body(&path, HEIMAT).unwrap();
         let data = CloudTable::load(&sys).unwrap();
         assert!(data.ceiling("cubeplanet:kiesel", 0.).is_none());
@@ -624,8 +638,7 @@ mod tests {
 
     #[test]
     fn the_light_through_the_weather_is_that_over_the_point_the_sight_line_meets() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Live);
         let (sys, id) = load_body(&path, HEIMAT).unwrap();
         let data = CloudTable::load(&sys).unwrap();
         let half = sys.body(id).cube().unwrap().half_edge();
@@ -648,8 +661,7 @@ mod tests {
 
     #[test]
     fn eyepiece_sees_a_heap_in_a_mostly_clear_region() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Live);
         let (sys, home) = load_body(&path, HEIMAT).unwrap();
         let data = CloudTable::load(&sys).unwrap();
         let layer = data.ceiling(HEIMAT, 0.).unwrap();
@@ -692,8 +704,7 @@ mod tests {
 
     #[test]
     fn cloud_table_matches_the_eight_cubes_and_keeps_cinder_airless() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Live);
         let (sys, _) = load_body(&path, HEIMAT).unwrap();
         let data = CloudTable::load(&sys).unwrap();
         assert_eq!(data.layers.len(), 8);

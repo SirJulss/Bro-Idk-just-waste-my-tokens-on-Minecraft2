@@ -165,14 +165,16 @@ gain = [
 mist = 1.25
 orbit = [1.5, 1.05, 1.15, 0.12]
 
-# Relikt: a trace of violet over the rust at dusk. Keep the daytime sky
-# dark enough for the stars, without an even veil of haze.
+# Relikt's thin dust is rust coloured in sunlight, violet after sunset.
+# The vertical gas scattering depths are only 0.003, 0.005 and 0.010.
+# The warm sky lights the ground too, so the eye meters the dust by day.
 [air."cubeplanet:relikt"]
 gain = [
     [-19.0, 1.0, 1.0, 1.0, 1.0, 0.0],
     [-4.0, 2.0, 0.85, 1.6, 0.65, 0.25],
-    [3.0, 1.8, 0.8, 1.25, 0.6, 0.2],
-    [25.0, 1.0, 0.7, 0.75, 0.55, 0.1],
+    [3.0, 19.0, 5.2, 1.65, 1.0, 0.65],
+    [12.0, 26.0, 8.5, 2.6, 1.6, 0.8],
+    [25.0, 30.0, 10.0, 3.0, 2.1, 0.9],
 ]
-mist = 0.0
+mist = 1.4
 orbit = [1.1, 0.75, 1.0, 0.12]

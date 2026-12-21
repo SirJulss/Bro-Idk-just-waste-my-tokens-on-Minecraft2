@@ -1,7 +1,39 @@
 use super::*;
-use crate::scene::generators::CubeSource;
+use crate::universe::plants::foliage::forest::sight::{Hit, Sight};
+
 use crate::universe::tour;
 use cp_voxel::{VoxelWorld, WorldConfig};
+
+#[test]
+fn lunar_views_share_totality_with_a_high_moon_and_an_unobstructed_ring() {
+    let sys = tour::home_system().unwrap();
+    let home = sys.find("cubeplanet:heimat").unwrap();
+    let moon = sys.find("cubeplanet:kiesel").unwrap();
+    let meadow = DVec3::new(789.5, -754.5, 20515.7);
+    let time = lunar::totality(&sys, home, moon, meadow).unwrap();
+    let f = sys.frames_at(time);
+    let h = f[home.index()];
+    let m = f[moon.index()];
+    let dir = (h.point_to_body(m.position) - meadow).normalize();
+    assert!(sys.gravity(home).up(meadow).dot(dir) > 0.75);
+    for i in 0..8 {
+        let edge = |bit| if i & bit == 0 { 2750. } else { -2750. };
+        let corner = m.point_to_parent(DVec3::new(edge(1), edge(2), edge(4)));
+        assert_eq!(sys.sun_visibility(&f, corner, Some(moon)), 0.);
+    }
+    let orbit = lunar::orbit(home, h.point_to_body(m.position));
+    assert!(sys.gravity(home).altitude(orbit.position) > 8000.);
+    let ring = lunar::flight(moon, m.point_to_body(h.position));
+    let aim = m.point_to_body(h.position) - ring.position;
+    let separation = aim.angle_between(-ring.position);
+    assert!(separation > (4800. / ring.position.length()).asin() + (36000. / aim.length()).asin());
+    let view = ring.orientation.conjugate() * aim;
+    assert!(view.y > 0. && view.y < -view.z * (ring.fov_y * 0.5).tan());
+    assert_eq!(
+        sys.sun_visibility(&f, m.point_to_parent(ring.position), Some(moon)),
+        0.
+    );
+}
 
 #[test]
 fn g1_and_g7_capture_pairs_keep_the_sixty_hz_history_and_the_declared_interval() {
@@ -19,6 +51,33 @@ fn g1_and_g7_capture_pairs_keep_the_sixty_hz_history_and_the_declared_interval()
     assert_eq!(pair.first.time, pose.time);
     assert_eq!(pair.between.unwrap().time, SimTime::at(pose.time.tick + 1));
     assert_eq!(pair.second.unwrap().time, SimTime::at(pose.time.tick + 2));
+}
+
+#[test]
+fn g1_twilight_keeps_the_crescent_and_the_horizon_in_the_same_view() {
+    let sys = tour::home_system().unwrap();
+    let home = sys.find("cubeplanet:heimat").unwrap();
+    let moon = sys.find("cubeplanet:kiesel").unwrap();
+    // The start meadow where the evening crescent stands 49 degrees high.
+    let eye = DVec3::new(789.5, -754.5, 20515.7);
+    let pose = sky::Sky::new(&sys, home, eye)
+        .unwrap()
+        .twilight(false)
+        .unwrap();
+    assert_eq!(pose.time, SimTime::at(Tick(30_847_200)));
+    assert_eq!(pose.camera.fov_y, std::f64::consts::FRAC_PI_3);
+    let up = sys.gravity(home).up(eye);
+    let forward = pose.camera.orientation * DVec3::NEG_Z;
+    let pitch = det::asin(up.dot(forward));
+    let half = pose.camera.fov_y * 0.5;
+    assert!(pitch < half - 5f64.to_radians(), "pitch {pitch} rad");
+
+    // The sky annulus extends beyond even the highest corner of the tilted moon.
+    let frames = sys.frames_at(pose.time);
+    let centre = frames[home.index()].point_to_body(frames[moon.index()].position) - eye;
+    let angle = det::acos(forward.dot(centre.normalize()));
+    let outer = 2. * det::asin(1.5 * sys.body(moon).reference_radius() / centre.length());
+    assert!(angle + outer < half);
 }
 
 #[test]
@@ -130,23 +189,17 @@ fn g1_noon_and_kiesel_stands_have_clear_eyes_and_a_visible_horizon() {
             let p = cube.body_to_lattice(stand);
             assert!(snapshot.raycast(p, up, 20.0).is_none());
             assert!(snapshot.raycast(p, dir, 12.0).is_none());
-            let CubeSource::Hills(hills) = &source else {
-                panic!("missing tree palette")
-            };
-            let palette = hills.palettes().faces[cp_core::face::Face::PosZ.index()];
-            let leaves = [
-                palette.leaves,
-                palette.leaves_birch,
-                palette.leaves_spruce,
-                palette.leaves_cherry,
-            ];
+            let sight = Sight::new(&source, source.start_point().0, &snapshot).unwrap();
+            assert!(sight.cast(p, up, 20.).is_none());
+            assert!(sight.cast(p, dir, 12.).is_none());
             assert!(
                 [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y]
                     .into_iter()
                     .any(|offset| {
-                        snapshot
-                            .raycast(p + offset - up * 1.6, up, 20.0)
-                            .is_some_and(|hit| leaves.contains(&hit.state))
+                        matches!(
+                            sight.cast(p + offset - up * 1.6, up, 20.0),
+                            Some(Hit::Crown(_))
+                        )
                     })
             );
             continue;

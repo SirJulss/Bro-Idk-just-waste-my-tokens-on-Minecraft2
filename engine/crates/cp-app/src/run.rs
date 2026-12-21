@@ -43,6 +43,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::Failure;
 use crate::cli::RunArgs;
+use crate::content_check::{Reader, pack_for};
 use crate::scene::build::{BuildBatch, BuildReport, BuiltChunk, insert};
 use crate::scene::calib::sub_scenes;
 use crate::scene::cube::{
@@ -91,7 +92,7 @@ pub fn run(args: &RunArgs) -> Result<String, Failure> {
 /// # Errors
 /// Those of [`run`].
 pub fn run_with(args: &RunArgs, cube: CubeRunOptions) -> Result<String, Failure> {
-    let engine = Engine::new()?;
+    let engine = Engine::load(pack_for(Reader::Scene, None))?;
     let event_loop = EventLoop::new()
         .map_err(|error| Failure::new(format!("cannot start the window system: {error}")))?;
     event_loop.set_control_flow(ControlFlow::Poll);
@@ -482,7 +483,12 @@ impl Live {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
         let render_config = renderer_config(&gpu, config.format);
-        let mut renderer = make_legacy_renderer(&gpu, &engine.assets, &render_config)?;
+        let mut renderer =
+            if scene == SceneName::Cube && cube.generator == Some(CubeGenerator::Land) {
+                crate::stage::make_renderer(&gpu, &engine.assets, &render_config)?
+            } else {
+                make_legacy_renderer(&gpu, &engine.assets, &render_config)?
+            };
         let (world, fly) = World::start(&mut renderer, &gpu, scene, engine, cube)?;
         let mut live = Self {
             window,

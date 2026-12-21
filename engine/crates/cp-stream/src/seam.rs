@@ -129,6 +129,8 @@ impl BuildKind {
 pub struct BuildRequest {
     /// The grid.
     pub grid: GridId,
+    /// Reference planes of the body, used for the sea joint of the local cover.
+    pub cube: Option<crate::CubeFrame>,
     /// Family or single.
     pub kind: BuildKind,
     /// The snapshot to build from.
@@ -225,20 +227,23 @@ impl MeshSummary {
         for face in FACE_STORAGE_ORDER {
             let axis = face.axis();
             let (u_axis, v_axis) = (face.u_axis(), face.v_axis());
-            let boundary = if face.is_negative() { 0 } else { 31 };
+            let boundary = if face.is_negative() { 0 } else { 63 };
             let mut area = [0_u32; 4];
             let walls = mesh.wall_quads(Layer::Opaque, face).iter();
             let regular = mesh
                 .regular_quads(Layer::Opaque, face)
                 .iter()
-                .filter(|quad| quad.cell()[axis] == boundary);
+                .filter(|quad| quad.cell_half()[axis] == boundary);
             for quad in walls.chain(regular) {
-                let cell = quad.cell();
+                let cell = quad.cell_half();
                 let (u0, v0) = (u32::from(cell[u_axis]), u32::from(cell[v_axis]));
-                let (u1, v1) = (u0 + u32::from(quad.width()), v0 + u32::from(quad.height()));
-                // Cells of `[a, b)` in the half `[16·h, 16·h + 16)`.
+                let (u1, v1) = (
+                    u0 + u32::from(quad.width_half()),
+                    v0 + u32::from(quad.height_half()),
+                );
+                // Half cells of `[a, b)` in the quadrant range `[32·h, 32·h + 32)`.
                 let part = |a: u32, b: u32, h: u32| {
-                    let (lo, hi) = (16 * h, 16 * h + 16);
+                    let (lo, hi) = (32 * h, 32 * h + 32);
                     b.min(hi).saturating_sub(a.max(lo))
                 };
                 for (q, covered) in area.iter_mut().enumerate() {
@@ -247,7 +252,7 @@ impl MeshSummary {
                 }
             }
             for (q, &covered) in area.iter().enumerate() {
-                if covered >= 256 {
+                if covered >= 32 * 32 {
                     bits |= 1 << (4 * storage_slot(face) + q);
                 }
             }

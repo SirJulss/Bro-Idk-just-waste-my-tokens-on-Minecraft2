@@ -301,12 +301,17 @@ const OCCLUDED: u8 = 3;
 ///
 /// `CP_E4_ZOOM_DUMP=<directory>` writes the classes of each frame over the limit as a PNG:
 /// magenta residual, blue outside the previous view, cyan hidden before, grey compared.
-pub(super) fn zoom() -> Result<Json, Failure> {
-    zoom_session(Session::with_target(StreamMode::DETERMINISTIC, None, true)?)
+pub(super) fn zoom(setup: super::Setup) -> Result<Json, Failure> {
+    zoom_session(Session::open_render(
+        StreamMode::DETERMINISTIC,
+        None,
+        true,
+        setup,
+    )?)
 }
 
-pub(super) fn zoom_e5(settings: super::Settings) -> Result<Json, Failure> {
-    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, true, Some(settings))?;
+pub(super) fn zoom_e5(setup: super::Setup) -> Result<Json, Failure> {
+    let mut session = Session::open_render(StreamMode::DETERMINISTIC, None, true, setup)?;
     session.scene.prepare_catalogue(&session.gpu, SIZE)?;
     zoom_session(session)
 }

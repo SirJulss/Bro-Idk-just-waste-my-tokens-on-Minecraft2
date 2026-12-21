@@ -131,6 +131,55 @@ fn labels(name: E5Shot) -> &'static [&'static str] {
     }
 }
 
+// The approach looks down the +Z face normal. Exclude the luminous limb,
+// and separately compare the same central 3 km radius at all four heights.
+pub(super) fn night_approach(
+    image: &RgbaImage,
+    frame: Frame<'_>,
+    km: u32,
+    fov_y: f64,
+    radius: f64,
+) -> Result<Json, Failure> {
+    frame.validate(image)?;
+    let (Some(slot), Some(depth)) = (frame.slot, frame.depth_m) else {
+        return Err(Failure::new("missing night approach geometry"));
+    };
+    let (w, h) = (image.width as usize, image.height as usize);
+    let metres = 2000. * f64::from(km) * (0.5 * fov_y).tan() / h as f64;
+    let mut masks = Masks::new(w, h);
+    for i in 0..w * h {
+        if slot[i] != 0 || depth[i] <= 0. {
+            continue;
+        }
+        let x = (i % w) as f64 + 0.5 - 0.5 * w as f64;
+        let y = (i / w) as f64 + 0.5 - 0.5 * h as f64;
+        let d2 = (x * x + y * y) * metres * metres;
+        if d2 <= (0.85 * radius).powi(2) {
+            masks.mark(i, 0);
+        }
+        if d2 <= 3000_f64.powi(2) {
+            masks.mark(i, 1);
+        }
+    }
+    let stats = masks.collect(E5Shot::NightApproach, 2, image, frame);
+    let row = |i: usize, name: &str| -> Result<Json, Failure> {
+        let s = &stats[i];
+        let mean = s
+            .mean_linear()
+            .ok_or_else(|| Failure::new("empty night approach mask"))?;
+        let hdr = s
+            .mean_hdr()
+            .ok_or_else(|| Failure::new("missing night approach radiance"))?;
+        Ok(s.summary(name, i)
+            .with("mean_linear", mean)
+            .with("mean_hdr", hdr))
+    };
+    Ok(Json::object()
+        .with("altitude_km", km)
+        .with("night_face", row(0, "night_face")?)
+        .with("centre_3km", row(1, "centre_3km")?))
+}
+
 /// Evaluate only the five golden cameras. The caller adds the pose, tier,
 /// settings and exact tick to the same receipt. A missing input produces
 /// an "unmeasured" row, never a successful check.

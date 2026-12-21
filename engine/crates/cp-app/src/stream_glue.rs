@@ -612,6 +612,7 @@ impl BiasGovernor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, source_systems};
     use cp_core::block::{BlockFlags, BlockRender, RenderClass};
     use cp_core::face::Orientation;
     use cp_core::ids::{BodyId, MaterialId};
@@ -881,11 +882,10 @@ mod tests {
             }
             Err(e) => panic!("{e}"),
         };
-        let engine = Engine::new().unwrap();
+        let engine = Engine::load(Pack::Frozen).unwrap();
         let mut renderer =
             make_renderer(&gpu, &engine.assets, &renderer_config(&gpu, SHOT_FORMAT)).unwrap();
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems");
+        let path = source_systems(Pack::Frozen);
         let system = cp_universe::load_systems(&path).unwrap().remove(0);
         let heimat = system.body(system.find("cubeplanet:heimat").unwrap());
         let cube = heimat.cube().unwrap();
@@ -995,7 +995,7 @@ mod tests {
             }
             Err(error) => panic!("GPU context creation failed: {error}"),
         };
-        let engine = Engine::new().expect("the engine starts");
+        let engine = Engine::load(Pack::Frozen).expect("the engine starts");
         let config = renderer_config(&gpu, SHOT_FORMAT);
         let mut renderer = make_renderer(&gpu, &engine.assets, &config).expect("a renderer");
         let lod = LodKey::new(0, IVec3::new(3, -2, 5));

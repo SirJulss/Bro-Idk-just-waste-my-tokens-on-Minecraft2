@@ -26,10 +26,8 @@
 # grid offset and the atmosphere. Every grid offset keeps the mean surface (sea level) of all
 # six faces at least an eighth of a chunk away from chunk boundaries on levels 4 to 8; the
 # loader checks that. Sea level 0 means the ocean (or, without liquid, the datum the terrain is
-# built around) lies on the cube's faces. Until Terrain 2.0 (milestone E6) every cube uses the
-# E3 test generator `cubeplanet:cube_hills` (engine/docs/STREAMING.md §4): six faces watertight
-# across edges and corners, relief scaled by the body's size, landmarks on Heimat only; the plane
-# generators of E1/E2 cannot fill a cube. The generator seed defaults to a hash of the body key.
+# built around) lies on the cube's faces. Heimat reads its land from this pack.
+# Other bodies retain their cube hills and individual palettes.
 
 [system]
 key = "cubeplanet:home"
@@ -79,7 +77,7 @@ grid_offset = 1365
 # Top of the air 8 km above the faces: room for mountains (about 1 km), clouds (1.5 to 4 km)
 # and high flight; the root chunks keep 2.9 km of room above it.
 atmosphere_height_m = 8000.0
-generator = "cubeplanet:cube_hills"
+generator = "cubeplanet:cube_land"
 # The prototype's large-world seed, as a nod; any number gives a different world.
 generator_seed = 14159
 # Sidereal 6912 s = 7200 · 172 800 / (172 800 + 7200): exactly one 2-hour solar day as in the
@@ -90,6 +88,9 @@ rotation_phase_deg = 135.0
 # Earth-like seasons: the polar faces (±Y) get midnight sun and polar night, the four
 # equatorial faces stay temperate; seasons last 12 hours of play.
 axial_tilt_deg = 23.5
+
+[body.generator_params]
+file = "heimat.toml"
 
 [body.atmosphere]
 surface_density_kg_m3 = 1.225
@@ -118,8 +119,8 @@ mean_anomaly_deg = 270.0
 # ---------------------------------------------------------------------------------------------
 [[body]]
 key = "cubeplanet:kiesel"
-albedo = 0.12
-tint = "#8e8a84"
+albedo = 0.11
+tint = "#fafaff"
 display_name = "Kiesel"
 kind = "moon"
 parent = "cubeplanet:heimat"
@@ -139,10 +140,12 @@ grid_offset = 0
 # Airless (SPIELPLAN: vacuum, suits and sealed rooms).
 atmosphere_height_m = 0.0
 generator = "cubeplanet:cube_hills"
-# Tidally locked: its -X face always looks at Heimat, which hangs in the near side's sky and
-# only wobbles a little (below). Rotation = orbit = 4066 s; a day on Kiesel (sunrise to
-# sunrise) lasts 4164 s.
+# Tidally locked with a corner towards Heimat, so that the moon shows three faces and phases that
+# run over them instead of one flat square. On the faces -X, +Y and +Z Heimat always stands about
+# 35° above the horizon over that corner and only wobbles a little (below); the other three never
+# see it. Rotation = orbit = 4066 s; a day on Kiesel (sunrise to sunrise) lasts 4164 s.
 tidally_locked = true
+locked_direction = [-1, 1, 1]
 # A locked body's tilt is measured from its orbit's normal and leans towards the ecliptic's
 # north. 7.5° is the orbit's 6° plus 1.5°: the pole stands 1.5° from the ecliptic's pole, on the
 # far side from the orbit's, as the Moon's does. Heimat therefore wobbles up to 7.5° north and
@@ -154,7 +157,7 @@ relief_scale = 0.5
 tree_density = 0.0
 # Dust on high ground, rock on walls, floors and ejecta. The water slot is solid mare rock.
 craters = 1.0
-palette = { grass = "cubeplanet:moon_dust", dirt = "cubeplanet:moon_dust", sand = "cubeplanet:moon_dust", gravel = "cubeplanet:moon_rock", snow = "cubeplanet:moon_dust", stone = "cubeplanet:moon_rock", slate = "cubeplanet:moon_rock", water = "cubeplanet:mare" }
+palette = { grass = "cubeplanet:moon_dust", dirt = "cubeplanet:moon_dust", stone = "cubeplanet:moon_rock", slate = "cubeplanet:moon_rock", limestone = "cubeplanet:moon_rock", clay = "cubeplanet:moon_rock", sand = "cubeplanet:moon_dust", gravel = "cubeplanet:moon_rock", snow = "cubeplanet:moon_dust", water = "cubeplanet:mare" }
 
 [body.orbit]
 # SPIELPLAN: about 120 km. Period 4066 s = 68 min, faster than Heimat turns (inside the
@@ -183,8 +186,8 @@ mean_anomaly_deg = 270.0
 
 [[body]]
 key = "cubeplanet:cinder"
-albedo = 0.10
-tint = "#5a514b"
+albedo = 0.26
+tint = "#fff1e4"
 display_name = "Cinder"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -205,7 +208,11 @@ axial_tilt_deg = 0.5
 
 [body.generator_params]
 tree_density = 0.0
-palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:gravel", sand = "cubeplanet:gravel", snow = "cubeplanet:gravel", stone = "cubeplanet:slate", water = "cubeplanet:basalt" }
+far_canopy = false
+# Kiesel's negative: light ash has settled in the lows, the heights are bare black slag.
+snow_line_m = 100.0
+continent_offset_m = -8.0
+palette = { grass = "cubeplanet:world_cinder_char", dirt = "cubeplanet:world_cinder_char", stone = "cubeplanet:world_cinder_slag", slate = "cubeplanet:world_cinder_slag", limestone = "cubeplanet:world_cinder_char", clay = "cubeplanet:world_cinder_slag", sand = "cubeplanet:world_cinder_ash", gravel = "cubeplanet:world_cinder_char", snow = "cubeplanet:world_cinder_slag", water = "cubeplanet:world_cinder_ash" }
 
 [body.orbit]
 # Year 38 401 s = 10.7 h; sphere of influence 90 km. From Heimat at least 5192 km (24 min at
@@ -221,8 +228,8 @@ mean_anomaly_deg = 0.0
 
 [[body]]
 key = "cubeplanet:ignis"
-albedo = 0.15
-tint = "#8a5a3c"
+albedo = 0.14
+tint = "#ffc96f"
 display_name = "Ignis"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -251,8 +258,12 @@ absorption_per_m = [0.000003527557418, 0.000074960595128, 0.000241637683119]
 tint = [1.00, 0.72, 0.24]
 
 [body.generator_params]
-tree_density = 0.05
-palette = { grass = "cubeplanet:basalt", dirt = "cubeplanet:gravel", water = "cubeplanet:lava" }
+tree_density = 0.0
+far_canopy = false
+# Lakes of lava rather than a sea, and sulphur instead of snow on the peaks.
+continent_offset_m = -15.0
+snow_line_m = 110.0
+palette = { grass = "cubeplanet:world_ignis_ground", dirt = "cubeplanet:world_ignis_basalt", stone = "cubeplanet:world_ignis_basalt", slate = "cubeplanet:world_ignis_basalt", limestone = "cubeplanet:world_ignis_crust", clay = "cubeplanet:world_ignis_basalt", sand = "cubeplanet:world_ignis_crust", gravel = "cubeplanet:world_ignis_basalt", snow = "cubeplanet:world_ignis_crust", water = "cubeplanet:world_ignis_lava" }
 
 [body.orbit]
 # Year 68 154 s = 18.9 h; sphere of influence 348 km. From Heimat at least 3792 km (21 min at
@@ -267,8 +278,8 @@ mean_anomaly_deg = 240.0
 
 [[body]]
 key = "cubeplanet:thalassa"
-albedo = 0.25
-tint = "#4f6f9a"
+albedo = 0.34
+tint = "#bcfff1"
 display_name = "Thalassa"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -299,7 +310,18 @@ absorption_per_m = [0.000001847855799, 0.000029935263949, 0.000083153510969]
 tint = [1.00, 0.98, 0.95]
 
 [body.generator_params]
-continent_offset_m = 38.0
+tree_density = 0.0
+far_canopy = false
+# The flattest horizon of all: banks and terraces of salt in a sea that is mostly shallow.
+relief_scale = 1.0
+continent_offset_m = 5.5
+snow_line_m = 3000.0
+continents = { wavelength_m = 6000.0, octaves = 3, amplitude_m = 5.0 }
+hills = { wavelength_m = 300.0, octaves = 4, amplitude_m = 2.0 }
+detail = { wavelength_m = 40.0, octaves = 2, amplitude_m = 0.5 }
+mountains = { wavelength_m = 1200.0, octaves = 5, amplitude_m = 150.0 }
+mountain_mask = { wavelength_m = 5000.0, octaves = 2, from = 0.30, to = 0.42 }
+palette = { grass = "cubeplanet:world_thalassa_crust", dirt = "cubeplanet:world_thalassa_salt", stone = "cubeplanet:world_thalassa_salt", slate = "cubeplanet:world_thalassa_salt", limestone = "cubeplanet:world_thalassa_salt", clay = "cubeplanet:world_thalassa_salt", sand = "cubeplanet:world_thalassa_salt", gravel = "cubeplanet:world_thalassa_salt", snow = "cubeplanet:world_thalassa_crust", water = "cubeplanet:world_thalassa_brine" }
 
 [body.orbit]
 # Heimat's inner neighbour: year 108 379 s = 30.1 h, sphere of influence 691 km. At closest
@@ -315,8 +337,8 @@ mean_anomaly_deg = 207.0
 
 [[body]]
 key = "cubeplanet:glacia"
-albedo = 0.60
-tint = "#d8e4ee"
+albedo = 0.75
+tint = "#88ccff"
 display_name = "Glacia"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -347,8 +369,10 @@ tint = [0.80, 0.87, 0.95]
 
 [body.generator_params]
 snow_line_m = -200.0
-tree_density = 0.2
-palette = { grass = "cubeplanet:snow", dirt = "cubeplanet:snow", water = "cubeplanet:ice" }
+continent_offset_m = 18.0
+tree_density = 0.0
+far_canopy = false
+palette = { grass = "cubeplanet:world_glacia_firn", dirt = "cubeplanet:world_glacia_ice", stone = "cubeplanet:world_glacia_ice", slate = "cubeplanet:world_glacia_deep", limestone = "cubeplanet:world_glacia_ice", clay = "cubeplanet:world_glacia_deep", sand = "cubeplanet:world_glacia_firn", gravel = "cubeplanet:world_glacia_ice", snow = "cubeplanet:world_glacia_firn", water = "cubeplanet:world_glacia_ice" }
 
 [body.orbit]
 # Heimat's outer neighbour: year 269 465 s = 74.9 h, sphere of influence 766 km. At closest
@@ -363,8 +387,8 @@ mean_anomaly_deg = 320.0
 
 [[body]]
 key = "cubeplanet:zephyr"
-albedo = 0.40
-tint = "#a7b59a"
+albedo = 0.08
+tint = "#fbc5ff"
 display_name = "Zephyr"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -393,7 +417,10 @@ absorption_per_m = [0.000002255545124, 0.000042855357348, 0.000032705404292]
 tint = [0.87, 0.66, 1.00]
 
 [body.generator_params]
-tree_density = 0.5
+tree_density = 0.0
+far_canopy = false
+# Until the islands float the basins stay dry: the sea of this world is the cloud sea.
+palette = { grass = "cubeplanet:world_zephyr_lichen", dirt = "cubeplanet:world_zephyr_crag", stone = "cubeplanet:world_zephyr_vein", slate = "cubeplanet:world_zephyr_crag", limestone = "cubeplanet:world_zephyr_vein", clay = "cubeplanet:world_zephyr_crag", sand = "cubeplanet:world_zephyr_vein", gravel = "cubeplanet:world_zephyr_crag", snow = "cubeplanet:world_zephyr_vein", water = "cubeplanet:world_zephyr_crag" }
 
 [body.orbit]
 # Year 407 976 s = 113 h, sphere of influence 693 km. At closest 6308 km from Heimat (27 min
@@ -408,8 +435,8 @@ mean_anomaly_deg = 0.0
 
 [[body]]
 key = "cubeplanet:relikt"
-albedo = 0.15
-tint = "#7a6a5c"
+albedo = 0.20
+tint = "#ff896b"
 display_name = "Relikt"
 kind = "planet"
 parent = "cubeplanet:sonne"
@@ -441,7 +468,11 @@ tint = [0.70, 0.64, 0.50]
 
 [body.generator_params]
 tree_density = 0.0
-palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:clay", stone = "cubeplanet:slate", water = "cubeplanet:ice" }
+far_canopy = false
+# Pale dust on the peaks, glass on the floors of the basins.
+snow_line_m = 250.0
+continent_offset_m = -4.0
+palette = { grass = "cubeplanet:world_relikt_rust", dirt = "cubeplanet:world_relikt_crag", stone = "cubeplanet:world_relikt_crag", slate = "cubeplanet:world_relikt_glass", limestone = "cubeplanet:world_relikt_pale", clay = "cubeplanet:world_relikt_glass", sand = "cubeplanet:world_relikt_rust", gravel = "cubeplanet:world_relikt_glass", snow = "cubeplanet:world_relikt_pale", water = "cubeplanet:world_relikt_glass" }
 
 [body.orbit]
 # The outermost: year 636 206 s = 177 h (7.4 days), sphere of influence 1050 km. At closest

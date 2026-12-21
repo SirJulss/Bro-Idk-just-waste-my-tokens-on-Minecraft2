@@ -2,8 +2,8 @@ use super::{failure, generators, glue::UniverseBackend};
 use crate::{
     Failure,
     scene::{
-        cube::{HEIMAT, face_ground_maps, load_body},
-        generators::CubeSource,
+        cube::{HEIMAT, face_ground_maps, ground_top, load_body},
+        generators::{CubeSource, cube_palettes, cube_shape},
         stream_glue::{SinkState, stream_tables},
     },
     stage::Engine,
@@ -28,16 +28,6 @@ pub(super) struct World {
     pub cube: CubeDef,
     pub source: CubeSource,
     pub snapshot: Arc<VoxelSnapshot>,
-}
-/// The top of the ground column at `(a, b)` of `face`, in metres above the face.
-fn ground_top(cube: &CubeDef, source: &CubeSource, face: Face, a: f64, b: f64) -> f64 {
-    let r = cube.half_edge();
-    let col = |x: f64| x.floor().clamp(-r, r - 1.0) + 0.5;
-    (source
-        .surface_height(face, col(a), col(b))
-        .max(cube.sea_level)
-        - 0.5)
-        .ceil()
 }
 /// The body-frame point `height` metres above the ground at `(a, b)` of `face`.
 pub(super) fn surface_point(
@@ -73,6 +63,7 @@ impl World {
     }
 }
 pub(super) struct Worlds {
+    pub pack: crate::content_check::Pack,
     pub sys: Arc<SystemDef>,
     pub orbit_paths: Vec<Vec<DVec3>>,
     pub worlds: Vec<World>,
@@ -92,6 +83,26 @@ fn home_system(e: &Engine) -> Result<(SystemDef, BodyId), Failure> {
         .ok_or_else(|| Failure::new("missing systems directory"))?;
     load_body(&dir, HEIMAT)
 }
+
+/// Only the isolated tree diagnostic replaces Heimat's terrain. Select the
+/// source before registering grids, so cache keys and root light use it too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HomeTerrain {
+    Authored,
+    Meadow,
+}
+
+pub(super) fn flat_meadow(cube: &CubeDef, e: &Engine) -> Result<CubeSource, Failure> {
+    let flat = cp_worldgen::CubeFlatSource::new(
+        cube.generator_seed,
+        cube_shape(cube),
+        cube_palettes(e.assets.registry())?,
+        &e.tables.flags,
+    )
+    .map_err(failure)?;
+    Ok(CubeSource::Flat(Arc::new(flat)))
+}
+
 /// One body's generator and the snapshot of its voxel world, as `Worlds::load` builds them.
 fn body_world(
     sys: &SystemDef,
@@ -139,6 +150,7 @@ impl Worlds {
             )));
         }
         Ok(Self {
+            pack: e.pack,
             orbit_paths: Vec::new(),
             sys: Arc::new(sys),
             worlds: Vec::new(),
@@ -159,6 +171,7 @@ impl Worlds {
         gpu: &GpuContext,
         e: &Engine,
         config: StreamConfig,
+        terrain: HomeTerrain,
     ) -> Result<Self, Failure> {
         let (sys, home) = home_system(e)?;
         let backend = Arc::new(UniverseBackend::new(e.assets.gpu_materials()));
@@ -178,7 +191,17 @@ impl Worlds {
             if worlds.len() >= 15 {
                 return Err(Failure::new("system exceeds available light slots"));
             }
-            let (source, snapshot) = body_world(&sys, id, cube, e)?;
+            let (source, snapshot) = if id == home && terrain == HomeTerrain::Meadow {
+                let source = flat_meadow(cube, e)?;
+                let world = VoxelWorld::new(
+                    source.base(),
+                    e.assets.voxel_tables(),
+                    WorldConfig::for_root_level(cube.root_level()),
+                );
+                (source, Arc::new(world.snapshot()))
+            } else {
+                body_world(&sys, id, cube, e)?
+            };
             let roots = RootSet::body(cube.root_level());
             let o = cube.grid_offset;
             let object = r
@@ -194,6 +217,15 @@ impl Worlds {
             r.scene_mut()
                 .set_object_far_mirror(object, generators::far_mirror(&source))
                 .map_err(failure)?;
+            if let CubeSource::Land(land) = &source {
+                r.scene_mut()
+                    .set_object_land_joint(
+                        object,
+                        cube.edge / 2,
+                        crate::scene::generators::land_joint(land),
+                    )
+                    .map_err(failure)?;
+            }
             r.scene_mut()
                 .set_object_covered_sea(object, true)
                 .map_err(failure)?;
@@ -238,6 +270,7 @@ impl Worlds {
             .collect();
         backend.measure_roots(&e.jobs, e.assets.mesh_tables(), &snapshots);
         Ok(Self {
+            pack: e.pack,
             orbit_paths: super::map::orbit_paths(&sys),
             sys: Arc::new(sys),
             worlds,

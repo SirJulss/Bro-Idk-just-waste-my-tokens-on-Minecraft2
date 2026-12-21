@@ -2,15 +2,12 @@
 //! Static coordinates, independent of later GPU measurements. This is a regression
 //! test for missing cells, not an alternative to the full swept GPU check.
 use super::*;
-use cp_core::math::IVec3;
+use cp_core::{face::Face, math::IVec3};
 
 /// The cell of `level` that is drawn over the level-0 voxel `v` (L29: the far levels draw the
 /// planes above the negative faces further in).
 fn drawn_cell(source: &CubeSource, level: u8, v: IVec3) -> IVec3 {
-    let CubeSource::Hills(hills) = source else {
-        unreachable!("the home bodies are hills");
-    };
-    let mirror = hills.far_mirror();
+    let mirror = drawn_planes(source);
     v.map(|v| {
         let k = v >> level;
         let moved = mirror.is_some_and(|m| v < m.place(level, k << level));
@@ -37,8 +34,7 @@ fn filled(source: &dyn BaseSource, level: u8, p: IVec3) -> bool {
 
 #[test]
 fn distant_columns_cover_recorded_level_zero_hits() {
-    let engine = Engine::new().unwrap();
-    let (sys, _) = crate::universe::tests::home();
+    let (engine, sys, _) = crate::universe::tests::frozen();
     let mut misses = Vec::new();
     for (body, cases) in CASES {
         let id = sys.find(body).unwrap();
@@ -177,8 +173,7 @@ const CASES: &[(&str, &[Case])] = &[
 #[test]
 #[allow(clippy::print_stdout)]
 fn survey_distant_footprints() {
-    let engine = Engine::new().unwrap();
-    let (sys, _) = crate::universe::tests::home();
+    let (engine, sys, _) = crate::universe::tests::frozen();
     for body in [
         "cubeplanet:heimat",
         "cubeplanet:kiesel",

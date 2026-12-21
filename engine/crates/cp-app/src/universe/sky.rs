@@ -7,7 +7,7 @@ mod points;
 pub(super) use eyepiece::{Eyepiece, eyepiece};
 mod planets;
 use super::{UniverseCamera, UniverseScene, failure};
-use crate::{Failure, json::Json, settings::Settings, write_file};
+use crate::{Failure, content_check::Pack, json::Json, settings::Settings, write_file};
 use cp_core::{
     det,
     math::{DVec2, DVec3},
@@ -24,7 +24,7 @@ pub(super) fn corona(
     scene: &UniverseScene,
     image: &RgbaImage,
     path: &Path,
-    settings: Settings,
+    (settings, pack): (Settings, Pack),
 ) -> Result<(), Failure> {
     let system = scene.system();
     let time = scene
@@ -59,7 +59,7 @@ pub(super) fn corona(
         .with("corona", measured.map(|data| data.json()));
     let mut name = path.as_os_str().to_owned();
     name.push(".corona.json");
-    let json = super::measure::e5_report(report, settings);
+    let json = super::measure::e5_report(report, settings, pack);
     write_file(Path::new(&name), json.render().as_bytes())
 }
 

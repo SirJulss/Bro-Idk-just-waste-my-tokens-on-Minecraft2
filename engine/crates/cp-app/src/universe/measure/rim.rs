@@ -115,7 +115,9 @@ pub(super) fn record(
     meta.push(".rim.json");
     crate::write_file(
         Path::new(&meta),
-        super::e5_report(report, settings).render().as_bytes(),
+        super::e5_report(report, settings, session.pack)
+            .render()
+            .as_bytes(),
     )
 }
 

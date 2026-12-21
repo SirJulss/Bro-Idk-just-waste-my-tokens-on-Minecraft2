@@ -1,0 +1,110 @@
+
+[[texture]]
+key = "cubeplanet:world_cinder_ash"
+provenance = "own"
+procedural = { recipe = "painted_cinder_ash", seed = 151, params = { color = "#bcb5af", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_cinder_char"
+provenance = "own"
+procedural = { recipe = "painted_cinder_char", seed = 203, params = { color = "#766d66" } }
+
+[[texture]]
+key = "cubeplanet:world_cinder_slag"
+provenance = "own"
+procedural = { recipe = "painted_cinder_slag", seed = 167, params = { color = "#484540", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_ignis_basalt"
+provenance = "own"
+procedural = { recipe = "painted_ignis_basalt", seed = 156, params = { color = "#372e2a", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_ignis_crust_top"
+provenance = "own"
+procedural = { recipe = "painted_ignis_crust_top", seed = 161, params = { color = "#776528", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_ignis_ground"
+provenance = "own"
+procedural = { recipe = "painted_ignis_ground", seed = 153, params = { color = "#594b29", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_glacia_firn_top"
+provenance = "own"
+procedural = { recipe = "painted_glacia_firn_top", seed = 193, params = { color = "#a5ccec", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_glacia_firn_side"
+provenance = "own"
+procedural = { recipe = "painted_glacia_firn_side", seed = 209, params = { color = "#82bce5", contrast = "quiet" } }
+
+[[texture]]
+key = "cubeplanet:world_glacia_ice"
+provenance = "own"
+procedural = { recipe = "painted_glacia_ice", seed = 178, params = { color = "#379dd8", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_glacia_deep"
+provenance = "own"
+procedural = { recipe = "painted_glacia_deep", seed = 152, params = { color = "#2f75a0", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_relikt_rust_top"
+provenance = "own"
+procedural = { recipe = "painted_relikt_rust_top", seed = 164, params = { color = "#863a24", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_relikt_crag"
+provenance = "own"
+procedural = { recipe = "painted_relikt_crag", seed = 212, params = { color = "#793823", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:world_relikt_glass"
+provenance = "own"
+procedural = { recipe = "painted_relikt_glass", seed = 207, params = { color = "#372e30", contrast = "quiet" } }
+
+[[texture]]
+key = "cubeplanet:world_relikt_pale"
+provenance = "own"
+procedural = { recipe = "painted_relikt_pale", seed = 152, params = { color = "#ab9380", contrast = "soft" } }
+
+[[texture]]
+key = "cubeplanet:moss"
+provenance = "own"
+procedural = { recipe = "painted_grass_top", seed = 249, params = { color = "#94a18a" } }
+
+[[texture]]
+key = "cubeplanet:world_thalassa_salt"
+provenance = "own"
+procedural = { recipe = "painted_limestone", seed = 251, params = { color = "#dbd0ca" } }
+
+[[texture]]
+key = "cubeplanet:world_ignis_lava"
+provenance = "own"
+procedural = { recipe = "painted_ignis_lava", seed = 153, params = { color = "#d26244" } }
+
+[[texture]]
+key = "cubeplanet:world_thalassa_crust_top"
+provenance = "own"
+procedural = { recipe = "painted_thalassa_crust_top", seed = 145, params = { color = "#e2dbd8" } }
+
+[[texture]]
+key = "cubeplanet:world_thalassa_brine"
+provenance = "own"
+procedural = { recipe = "painted_thalassa_brine", seed = 135, params = { color = "#1b877b" } }
+
+[[texture]]
+key = "cubeplanet:world_zephyr_crag"
+provenance = "own"
+procedural = { recipe = "painted_zephyr_crag", seed = 138, params = { color = "#48374d" } }
+
+[[texture]]
+key = "cubeplanet:world_zephyr_lichen_top"
+provenance = "own"
+procedural = { recipe = "painted_zephyr_lichen_top", seed = 152, params = { color = "#4b384d" } }
+
+[[texture]]
+key = "cubeplanet:world_zephyr_vein"
+provenance = "own"
+procedural = { recipe = "painted_zephyr_vein", seed = 162, params = { color = "#503b49", contrast = "soft" } }

@@ -16,6 +16,8 @@ pub(super) struct RootQuad {
     /// Linear average colour of the quad's own material.
     pub colour: DVec3,
     pub tint_class: u32,
+    /// Generated foliage, including species with an untinted texture.
+    pub foliage: bool,
 }
 
 /// The candidates one root chunk gives: per column its outermost cell face (D19, L32 (1)).
@@ -48,8 +50,12 @@ impl RootChunk {
                     continue;
                 }
                 let height = centre[axis].abs();
-                let colour =
-                    quad.colour * ground_tint(tint(f, centre[u], centre[v]), quad.tint_class);
+                let colour = surface_colour(
+                    quad.colour,
+                    quad.tint_class,
+                    quad.foliage,
+                    tint(f, centre[u], centre[v]),
+                );
                 let entry = self
                     .columns
                     .entry((f.index() as u8, cell[u], cell[v]))
@@ -137,6 +143,30 @@ impl BodyAlbedo {
 
 static TINTS: LazyLock<[Vec3; 4]> =
     LazyLock::new(|| crate::scene::sky::daylight(crate::scene::sky::Sun::default_from(0.0)).tints);
+
+/// Colour of a first-hit cell. The woodland endpoints are shared with
+/// the distant crowns in the painted G-buffer. Those face texels are valid
+/// for grass and stone too, without dimming their climate tint.
+pub(super) fn surface_colour(
+    colour: DVec3,
+    tint_class: u32,
+    foliage: bool,
+    mut map: [u8; 4],
+) -> DVec3 {
+    let rgb = match map[3] {
+        238 => [56., 103., 75.],
+        246 => [88., 126., 69.],
+        248 => [136., 161., 79.],
+        250 => [191., 137., 48.],
+        _ => return colour * ground_tint(map, tint_class),
+    };
+    if foliage {
+        return (DVec3::from_array(rgb) / 255.).powf(2.2);
+    }
+    map[3] = 255;
+    colour * ground_tint(map, tint_class)
+}
+
 /// Large-area mean of the far-terrain tint in land.wgsl. The sub-texel
 /// grass and crown noise are integrated at their neutral mean.
 pub(super) fn ground_tint(map: [u8; 4], class: u32) -> DVec3 {
@@ -216,6 +246,38 @@ mod tests {
         c[f.axis()] += if f.is_negative() { -1 } else { 1 };
         c
     }
+
+    #[test]
+    fn only_natural_woodland_uses_the_crown_endpoints() {
+        let foliage = RootQuad {
+            face: Face::PosZ,
+            cell: [0; 3],
+            width: 1,
+            height: 1,
+            colour: DVec3::splat(0.7),
+            tint_class: 0,
+            foliage: true,
+        };
+        let surface = |q: &RootQuad, key| {
+            let mut chunk = RootChunk::default();
+            chunk.add(q, 4., 0., &|_, _, _| [128, 128, 0, key]);
+            chunk.columns[&(4, 0, 0)].1
+        };
+        assert_eq!(surface(&foliage, 255), foliage.colour);
+        let green = surface(&foliage, 246);
+        let autumn = surface(&foliage, 250);
+        let spruce = surface(&foliage, 238);
+        let birch = surface(&foliage, 248);
+        assert!(birch.x > green.x && birch.y > green.y && birch.y > birch.x);
+        assert!(autumn.x > green.x && green.x > spruce.x);
+        assert!(green.y > green.x && spruce.z > green.z);
+        let rock = RootQuad {
+            foliage: false,
+            ..foliage
+        };
+        assert_eq!(surface(&rock, 250), rock.colour);
+    }
+
     impl World {
         fn kind(self, c: [i64; 3]) -> Kind {
             if c.iter().any(|i| !(-N..N).contains(i)) {
@@ -286,6 +348,7 @@ mod tests {
                                     height: 1,
                                     colour,
                                     tint_class,
+                                    foliage: kind == Kind::Leaf,
                                 },
                                 UNIT,
                                 OFFSET,

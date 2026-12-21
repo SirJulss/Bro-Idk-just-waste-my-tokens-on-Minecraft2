@@ -534,7 +534,12 @@ fn root_terrain_photometry() {
     use cp_stream::MeshBackend;
     use std::io::Write;
     let mut output = std::io::stdout().lock();
-    let mut s = Session::open(cp_stream::StreamMode::DETERMINISTIC).unwrap();
+    let setup = super::Setup {
+        pack: super::Pack::Live,
+        ..super::Setup::e4()
+    };
+    let mode = cp_stream::StreamMode::DETERMINISTIC;
+    let mut s = Session::open_render(mode, None, false, setup).unwrap();
     let meter = super::hdr::Photometer::new(&s, 24, 24).unwrap();
     let time = SimTime::ZERO;
     let lum = DVec3::new(0.2126, 0.7152, 0.0722);
@@ -591,11 +596,14 @@ fn root_terrain_photometry() {
                                     assert!(i >= 0. && i < side as f64);
                                     i as usize
                                 };
-                                let rgb = DVec3::from_array(mat.average_color.map(f64::from))
-                                    * crate::universe::albedo::ground_tint(
-                                        w.source.tint(face, c[u], c[v]),
-                                        mat.tint_class,
-                                    );
+                                let rgb = crate::universe::albedo::surface_colour(
+                                    DVec3::from_array(mat.average_color.map(f64::from)),
+                                    mat.tint_class,
+                                    !quad.is_authored()
+                                        && mat.variation & cp_render::material::variation::FOLIAGE
+                                            != 0,
+                                    w.source.canopy_tint(face, c[u], c[v]),
+                                );
                                 let at = &mut image
                                     [(face.index() * side + pixel(c[v])) * side + pixel(c[u])];
                                 let height = c[face.axis()].abs();
@@ -805,9 +813,9 @@ fn root_terrain_photometry() {
 /// whatever the chain passes had left streamed (review of round 4).
 fn handover_session(
     key: &str,
-    settings: Option<super::Settings>,
+    setup: super::Setup,
 ) -> Result<(Session, cp_core::ids::BodyId), Failure> {
-    let mut s = Session::open_render(cp_stream::StreamMode::DETERMINISTIC, None, false, settings)?;
+    let mut s = Session::open_render(cp_stream::StreamMode::DETERMINISTIC, None, false, setup)?;
     let body = s
         .scene
         .system()
@@ -829,7 +837,7 @@ fn face_luminance(s: &Session, body: cp_core::ids::BodyId) -> Result<[f64; 6], F
     Ok(albedo.map(|rgb| rgb.dot(luminance)))
 }
 
-pub(super) fn handover(settings: Option<super::Settings>) -> Result<Json, Failure> {
+pub(super) fn handover(setup: super::Setup) -> Result<Json, Failure> {
     let time = SimTime::ZERO;
     let mut rows = Vec::new();
     let mut approach = Vec::new();
@@ -847,7 +855,7 @@ pub(super) fn handover(settings: Option<super::Settings>) -> Result<Json, Failur
             passes.push((120., false));
         }
         for (phase_deg, drift) in passes {
-            let (mut s, body) = handover_session(key, settings)?;
+            let (mut s, body) = handover_session(key, setup)?;
             let wide = super::hdr::LinearReadback::new(&s, 256, 256)?;
             let face_y = face_luminance(&s, body)?;
             let pass = Recede {
@@ -866,7 +874,7 @@ pub(super) fn handover(settings: Option<super::Settings>) -> Result<Json, Failur
                 reported.push(row.with("gated", false));
             }
         }
-        let (mut s, body) = handover_session(key, settings)?;
+        let (mut s, body) = handover_session(key, setup)?;
         let readback = super::hdr::LinearReadback::new(&s, 24, 24)?;
         let face_y = face_luminance(&s, body)?;
         let gate = Recede {
@@ -888,7 +896,7 @@ pub(super) fn handover(settings: Option<super::Settings>) -> Result<Json, Failur
                 .with("relative_flux_error_max", gate.relative_flux_error_max),
         );
     }
-    let ghosts = rim_ghosts("cubeplanet:kiesel", time, settings)?;
+    let ghosts = rim_ghosts("cubeplanet:kiesel", time, setup)?;
     Ok(Json::object()
         .with("fixed_exposure", 1.)
         .with("phase_deg", 45.)
@@ -1150,11 +1158,7 @@ fn projected_hull(
 /// (`far_terrain`'s 3×3 search reaches 1), and how far hull pixels lie from it (the rim fill
 /// takes a terrain sample within 1). Not gated. Each of the three passes runs in its own fresh
 /// session ([`handover_session`]).
-fn rim_ghosts(
-    key: &str,
-    time: SimTime,
-    settings: Option<super::Settings>,
-) -> Result<Json, Failure> {
+fn rim_ghosts(key: &str, time: SimTime, setup: super::Setup) -> Result<Json, Failure> {
     let (w, h) = (GHOST_WINDOW.0 as usize, GHOST_WINDOW.1 as usize);
     let origin = (
         f64::from((SIZE.0 - GHOST_WINDOW.0) / 2),
@@ -1169,7 +1173,7 @@ fn rim_ghosts(
         ("drift 0.3 px/frame", 0.3),
         ("pan 3 px/frame", 3.),
     ] {
-        let (mut s, body) = handover_session(key, settings)?;
+        let (mut s, body) = handover_session(key, setup)?;
         body_id = Some(body);
         let s = &mut s;
         let readback = ResolveReadback::new(s)?;
@@ -2812,8 +2816,8 @@ mod tests {
     #[test]
     fn u16_night_route_crossings_and_dark_instant() {
         // The `night` route's observer, as `Route::build` places it on Heimat's start point.
-        let (sys, home) = crate::universe::tests::home();
-        let engine = crate::stage::Engine::new().unwrap();
+        // The pins below belong to the moon of the frozen pack.
+        let (engine, sys, home) = crate::universe::tests::frozen();
         let (source, _) = crate::universe::generators::build(&sys, home, &engine).unwrap();
         let (face, a, b) = source.start_point();
         let cube = sys.body(home).cube().unwrap();

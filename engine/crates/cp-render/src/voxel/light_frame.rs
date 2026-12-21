@@ -20,7 +20,7 @@ pub struct LightFrame {
     pub volume: [u32; 4],
     /// Limb steps, resolution divisor, emission strength and ray range (f32 bits).
     pub limb: [u32; 4],
-    /// E5, cloud layer, bloom and haze blur, each 0 or 1.
+    /// E5 flags (bit 0 enabled, bit 1 half-size diffuse), cloud layer, bloom and haze blur.
     pub features: [u32; 4],
     /// Shadow and contact ranges in metres, effective render scale and its reciprocal.
     pub ranges: [f32; 4],
@@ -108,6 +108,31 @@ mod tests {
     use crate::shader::{ShaderFile, ShaderLibrary, ShaderTarget};
     use std::mem::offset_of;
     use wgpu::naga;
+
+    #[test]
+    fn leaf_floor_rejection_covers_only_impossible_donors() {
+        use cp_core::{face::Face, math::Vec3};
+
+        for face in Face::ALL {
+            let up = face.normal().as_vec3();
+            let across = Vec3::AXES[face.u_axis()];
+            for h in [3.999_999_8_f32, 4., 4.1, 16., 40.] {
+                let point = h * up + 8. * across;
+                for normal in [-up, across, -across] {
+                    if normal.dot(-point) > 0. && up.dot(point) < 4. {
+                        continue;
+                    }
+                    for drop in [0., 0.5, 1_f32.next_down()] {
+                        let first = point + across - up * drop;
+                        for k in 0..4 {
+                            let aim = first - up * (k as f32);
+                            assert!(normal.dot(-point) <= 0. || up.dot(-aim) <= 0.);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn e5_floor_search_resolves_geometry_before_a_single_secondary_shadow() {

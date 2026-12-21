@@ -6,6 +6,7 @@
 //! game time; nothing reads pixels.
 use super::super::{
     RouteSample, UniverseCamera, ViewMode,
+    camera::look,
     route::camera,
     tour::{orbit, orbit_view},
 };
@@ -16,8 +17,8 @@ use cp_core::{
     math::DVec3,
     time::{TICK_HZ, Tick},
 };
-use cp_universe::{RefFrame, SimTime, SystemDef};
-use std::f64::consts::FRAC_PI_3;
+use cp_universe::{RefFrame, Rotation, SimTime, SystemDef};
+use std::f64::consts::{FRAC_PI_3, PI};
 
 /// The body-frame point 1.7 m above the ground at `(a, b)` of `face`, as
 /// `UniverseScene::surface_eye` places it; `None` for a body without terrain.
@@ -75,11 +76,19 @@ const SUN_FILTER: [f32; 3] = [1.25433, 0.96583, 0.58954];
 /// straight behind the camera, and lights Heimat to 96 %; Kiesel's shadow passes 46 km beside
 /// Heimat's centre.
 const RISE_S: u64 = 72_075;
+/// The same for a moon with a corner towards Heimat: the sun stands 23° over the face -Z, which
+/// never sees Heimat, and lights Heimat to 98 %.
+const RISE_CORNER_S: u64 = 71_975;
 /// Horizontal distance of the camera from Kiesel's limb (m). The limb, 5.5 km long, then spans
 /// the frame's width, as the Moon's horizon did in Apollo 8's photograph. Stable orbits start
 /// 6.5 km from Kiesel's centre (`home.toml`); from there the whole face would sit in the frame
 /// like a table top, so the camera makes a low pass instead.
 const RISE_LIMB_DISTANCE_M: f64 = 3_000.0;
+/// The same for a moon with a corner towards Heimat, whose limb runs obliquely across the view
+/// and spans the frame only from a little closer.
+const RISE_CORNER_DISTANCE_M: f64 = 1_300.0;
+/// Sun height (degrees) wanted over the face below that camera.
+const RISE_SUN_DEG: f64 = 22.0;
 /// Angle by which Heimat's lowest corner clears Kiesel's limb.
 const RISE_CLEARANCE_DEG: f64 = 0.5;
 /// Height of the limb in the frame, from the bottom edge (0) to the top edge (1).
@@ -108,6 +117,9 @@ struct GroundView {
     /// stands on land, except on Glacia's frozen sea.
     a: f64,
     b: f64,
+    /// The spot on `face` to stand on where the sea covers (`a`, `b`). One view serves two lands:
+    /// the frozen pack has mountains where Thalassa's live land is a shallow sea.
+    shore: Option<(f64, f64)>,
     /// Azimuth of the view from the sun's, counterclockwise about the local vertical, 60° to
     /// 120° to either side: the sun stays out of the frame and lights the ground from the side.
     heading_deg: f64,
@@ -120,6 +132,7 @@ const GROUND: [GroundView; 6] = [
         face: Face::PosX,
         a: -1_540.0,
         b: 1_210.0,
+        shore: None,
         heading_deg: 75.0,
     },
     GroundView {
@@ -128,6 +141,7 @@ const GROUND: [GroundView; 6] = [
         face: Face::PosX,
         a: -660.0,
         b: 2_860.0,
+        shore: None,
         heading_deg: 105.0,
     },
     GroundView {
@@ -136,6 +150,7 @@ const GROUND: [GroundView; 6] = [
         face: Face::PosX,
         a: -1_900.0,
         b: -2_280.0,
+        shore: Some((3_960.5, 120.5)),
         heading_deg: 90.0,
     },
     GroundView {
@@ -144,6 +159,7 @@ const GROUND: [GroundView; 6] = [
         face: Face::NegX,
         a: 690.0,
         b: -1_610.0,
+        shore: None,
         heading_deg: 90.0,
     },
     GroundView {
@@ -152,6 +168,7 @@ const GROUND: [GroundView; 6] = [
         face: Face::NegZ,
         a: 1_900.0,
         b: -1_710.0,
+        shore: None,
         heading_deg: 120.0,
     },
     GroundView {
@@ -160,9 +177,60 @@ const GROUND: [GroundView; 6] = [
         face: Face::NegZ,
         a: -1_080.0,
         b: 1_980.0,
+        shore: None,
         heading_deg: 60.0,
     },
 ];
+
+/// Kiesel's noon view, on the face +Z: a crater with its steps, half maria, half dust. Its sun and
+/// its planet move too much for a heading by the sun's azimuth. The noon sun stands on the side
+/// of the corner between -X and +Y, so the eye looks the other way along the diagonal of the
+/// face, at lit walls.
+const KIESEL_NOON: (f64, f64) = (-359.5, 1_400.5);
+/// Length (s) of the search for a noon: longer than Cinder's solar day of 32 h.
+const NOON_SEARCH_S: u64 = 40 * 3600;
+
+/// The ground view of `body` at noon: place and heading of its view above, and the first moment
+/// from that view's time on at which the sun culminates there, uneclipsed. `None` for Heimat, whose noon
+/// is the named shot `noon`.
+pub(in crate::universe) fn noon_ground(
+    sys: &SystemDef,
+    eye: &SurfaceEye<'_>,
+    body: &str,
+) -> Option<RouteSample> {
+    let id = sys.find(body)?;
+    let (start, mut sample) = if body == "cubeplanet:kiesel" {
+        let p = eye(id, Face::PosZ, KIESEL_NOON.0, KIESEL_NOON.1)?;
+        let up = sys.gravity(id).up(p);
+        let diagonal = DVec3::new(1.0, -1.0, 0.0);
+        let ahead = (diagonal - up * up.dot(diagonal)).normalize();
+        (0, still(at(0), camera(RefFrame::Body(id), p, ahead, up)))
+    } else {
+        let view = GROUND.iter().find(|v| v.body == body)?;
+        (view.seconds, ground(sys, eye, view)?)
+    };
+    let p = sample.camera.position;
+    let up = sys.gravity(id).up(p);
+    let height = |seconds: u64| {
+        let sun = sys
+            .body_frame_at(id, at(seconds))
+            .point_to_body(sys.sun_pose(at(seconds)).centre);
+        up.dot((sun - p).normalize())
+    };
+    const STEP_S: u64 = 10;
+    let noon = (start..start + NOON_SEARCH_S)
+        .step_by(STEP_S as usize)
+        .skip(1)
+        .find(|&s| {
+            let h = height(s);
+            h > 0.5
+                && h >= height(s - STEP_S)
+                && h > height(s + STEP_S)
+                && sys.insolation(&sys.frames_at(at(s)), id, p).visible >= 1.0 - 1e-8
+        })?;
+    sample.time = at(noon);
+    Some(sample)
+}
 
 /// The owner-set camera `i` (an index of the whole showcase). `home` is Heimat, `start` the
 /// eye at Heimat's start point (body frame) and `eye` the scene's surface eye.
@@ -373,12 +441,17 @@ fn face_areas(c: &UniverseCamera, r: f64) -> [f64; 6] {
 /// the edge of that face towards Heimat. The sun stands behind the camera.
 fn rise(sys: &SystemDef, home: BodyId) -> Option<RouteSample> {
     let moon = sys.find("cubeplanet:kiesel")?;
-    let time = at(RISE_S);
+    let cornered = matches!(sys.body(moon).rotation, Rotation::SynchronousToward(_));
+    let time = at(if cornered { RISE_CORNER_S } else { RISE_S });
     let f = sys.frames_at(time);
     let kiesel = f[moon.index()];
     let r = sys.body(moon).reference_radius();
     let heimat = kiesel.point_to_body(f[home.index()].position);
     let sun = kiesel.point_to_body(f[sys.root().index()].position);
+    if cornered {
+        return rise_behind_a_corner(heimat, sun, &corners(sys, &f, home, moon), r)
+            .map(|camera| still(time, camera(moon)));
+    }
     let near = Face::from_dominant_axis(heimat).normal().as_dvec3();
     let up = Face::ALL
         .map(|face| face.normal().as_dvec3())
@@ -420,11 +493,97 @@ fn rise(sys: &SystemDef, home: BodyId) -> Option<RouteSample> {
     ))
 }
 
+/// [`rise`] for a moon that turns a corner to Heimat (GELAENDE.md §6). Three of its faces never
+/// see Heimat, three always do, and between them runs a limb of six edges. The camera flies over
+/// a far face at the limb's back and looks along the line to Heimat across one of these edges,
+/// the one whose far face has the sun nearest to [`RISE_SUN_DEG`]: high enough that Heimat's
+/// lowest corner has just cleared the edge, which lies level in the frame. `heimat`, `sun` and
+/// Heimat's `planet` corners are in the moon's axes, `r` is its half edge.
+fn rise_behind_a_corner(
+    heimat: DVec3,
+    sun: DVec3,
+    planet: &[DVec3; 8],
+    r: f64,
+) -> Option<impl Fn(BodyId) -> UniverseCamera> {
+    let normals = Face::ALL.map(|face| face.normal().as_dvec3());
+    let wanted = det::sin(RISE_SUN_DEG.to_radians());
+    let (far, near) = normals
+        .into_iter()
+        .filter(|n| n.dot(heimat) < 0.0)
+        .flat_map(|far| normals.map(|near| (far, near)))
+        .filter(|(far, near)| near.dot(heimat) > 0.0 && near.dot(*far) == 0.0)
+        .min_by(|a, b| {
+            let off = |far: DVec3| (far.dot(sun.normalize()) - wanted).abs();
+            off(a.0).total_cmp(&off(b.0))
+        })?;
+    let limb = (far + near) * r;
+    let sight = (heimat - limb).normalize();
+    let edge = far.cross(near);
+    let across = (edge - sight * edge.dot(sight)).normalize();
+    let up = across.cross(sight) * across.cross(sight).dot(far).signum();
+    let fov_y = RISE_FOV_DEG.to_radians();
+    // The eye `height` above the line of sight, its forward and its top direction, and the angle
+    // by which Heimat's lowest corner clears the edge in the frame.
+    let pass = |height: f64| {
+        let c = limb - sight * RISE_CORNER_DISTANCE_M + up * height;
+        let level = heimat - c;
+        let ahead = (level - up * up.dot(level)).normalize();
+        let elevation = det::asin(up.dot((limb - c).normalize()));
+        let (sin, cos) = det::sin_cos(pitch_for(elevation, RISE_LIMB_IN_FRAME, fov_y));
+        let forward = ahead * cos + up * sin;
+        // The edge recedes to one side and would lean in the frame: roll until it lies level.
+        let mut top = up;
+        for _ in 0..8 {
+            let view = look(forward, top).conjugate();
+            let (p, e) = (view * (limb - c), view * edge);
+            let lean = det::atan2(p.y * e.z - e.y * p.z, p.x * e.z - e.x * p.z);
+            top = det::dquat_from_axis_angle(forward, (lean / PI).round() * PI - lean) * top;
+        }
+        let view = look(forward, top).conjugate();
+        let height_in_frame = |p: DVec3| {
+            let p = view * (p - c);
+            det::atan(p.y / -p.z)
+        };
+        let lowest = planet
+            .iter()
+            .map(|&p| height_in_frame(p))
+            .fold(f64::INFINITY, det::min);
+        (c, forward, top, lowest - height_in_frame(limb))
+    };
+    let (mut lo, mut hi) = (0.0, RISE_CORNER_DISTANCE_M);
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if pass(mid).3 < RISE_CLEARANCE_DEG.to_radians() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let (c, forward, top, _) = pass(hi);
+    Some(move |moon| UniverseCamera {
+        fov_y,
+        ..camera(RefFrame::Body(moon), c, forward, top)
+    })
+}
+
+/// The eye of `view`: over its spot, or over its `shore` where the spot lies under the sea.
+fn stand(sys: &SystemDef, eye: &SurfaceEye<'_>, view: &GroundView) -> Option<DVec3> {
+    let id = sys.find(view.body)?;
+    let p = eye(id, view.face, view.a, view.b)?;
+    let body = sys.body(id);
+    let height = p.dot(view.face.normal().as_dvec3()) - body.reference_radius();
+    let afloat = height <= body.cube()?.sea_level + EYE_HEIGHT_M + 1e-6;
+    match view.shore {
+        Some((a, b)) if afloat => eye(id, view.face, a, b),
+        _ => Some(p),
+    }
+}
+
 /// A standing eye looking level along the horizon, the sun to one side.
 fn ground(sys: &SystemDef, eye: &SurfaceEye<'_>, view: &GroundView) -> Option<RouteSample> {
     let id = sys.find(view.body)?;
     let time = at(view.seconds);
-    let p = eye(id, view.face, view.a, view.b)?;
+    let p = stand(sys, eye, view)?;
     let up = sys.gravity(id).up(p);
     let sun = sys
         .body_frame_at(id, time)
@@ -435,10 +594,9 @@ fn ground(sys: &SystemDef, eye: &SurfaceEye<'_>, view: &GroundView) -> Option<Ro
     Some(still(time, camera(RefFrame::Body(id), p, ahead, up)))
 }
 
-/// Heimat's signature image (`PLANETEN.md`): on the ridge of the first cube edge, the edge of
-/// the start face nearest the start, two landscapes fall away at right angles; Kiesel stands
-/// above. The eye stands 1.7 m over the ridge where the start's line across the face meets it
-/// and looks along the edge towards Kiesel, pitched so that Kiesel stands high in the frame.
+/// Heimat's signature image uses the +Z/+Y ridge (UNIVERSUM §8.5). The time of dusk and
+/// Kiesel's passage belong to this edge even when a new meadow lies nearer another one.
+/// Follow the start's meridian to the ridge and look along it towards Kiesel.
 fn signature(
     sys: &SystemDef,
     home: BodyId,
@@ -447,38 +605,17 @@ fn signature(
 ) -> Option<RouteSample> {
     let moon = sys.find("cubeplanet:kiesel")?;
     let r = sys.body(home).reference_radius();
-    let face = Face::from_dominant_axis(start);
-    let across = [face.u_axis(), face.v_axis()]
-        .into_iter()
-        .max_by(|&a, &b| start[a].abs().total_cmp(&start[b].abs()))?;
-    let along = 3 - face.axis() - across;
-    let n1 = face.normal().as_dvec3();
-    let mut n2 = DVec3::ZERO;
-    n2[across] = start[across].signum();
-    let neighbour = Face::from_dominant_axis(n2);
     // The ground of each face in the column beside the edge.
     let inner = r - 0.5;
-    let mut p1 = start;
-    p1[across] = n2[across] * inner;
-    let e1 = eye(home, face, p1[face.u_axis()], p1[face.v_axis()])?;
-    let mut p2 = DVec3::ZERO;
-    p2[along] = start[along];
-    p2[face.axis()] = n1[face.axis()] * inner;
-    let e2 = eye(
-        home,
-        neighbour,
-        p2[neighbour.u_axis()],
-        p2[neighbour.v_axis()],
-    )?;
-    let mut ridge = n1 * (e1.dot(n1) - EYE_HEIGHT_M) + n2 * (e2.dot(n2) - EYE_HEIGHT_M);
-    ridge[along] = start[along];
+    let z = eye(home, Face::PosZ, start.x, inner)?.z - EYE_HEIGHT_M;
+    let y = eye(home, Face::PosY, inner, start.x)?.y - EYE_HEIGHT_M;
+    let ridge = DVec3::new(start.x, y, z);
     let up = sys.gravity(home).up(ridge);
     let p = ridge + up * EYE_HEIGHT_M;
     let time = at(SIGNATURE_S);
     let f = sys.frames_at(time);
     let kiesel = f[home.index()].point_to_body(f[moon.index()].position) - p;
-    let mut ahead = DVec3::ZERO;
-    ahead[along] = kiesel[along].signum();
+    let ahead = DVec3::new(kiesel.x.signum(), 0., 0.);
     let ahead = (ahead - up * up.dot(ahead)).normalize();
     let (sin, cos) = det::sin_cos(pitch_for(
         det::asin(up.dot(kiesel.normalize())),
@@ -619,41 +756,55 @@ mod tests {
         let heimat =
             system_corners(sys, &f, g.home).map(|p| project(sys, &f, &s.camera, p).unwrap());
         assert!(heimat.iter().all(|p| p[0].abs() < 1.0 && p[1].abs() < 1.0));
-        let limb = system_corners(sys, &f, kiesel)
-            .iter()
-            .filter_map(|&p| project(sys, &f, &s.camera, p))
-            .map(|p| p[1])
-            .fold(f64::NEG_INFINITY, f64::max);
-        let lowest = heimat.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+        let k = f[kiesel.index()];
+        let eye = k.point_to_parent(s.camera.position);
+        let sun = k.point_to_body(f[sys.root().index()].position).normalize();
+        // The limb is the edge between a face that sees Heimat and the one below the eye, which
+        // does not; it crosses the whole frame, level, below every corner of Heimat.
+        let toward = k.point_to_body(f[g.home.index()].position);
+        let rk = sys.body(kiesel).reference_radius();
+        let p = s.camera.position;
+        let normals = Face::ALL.map(|face| face.normal().as_dvec3());
+        let below = normals
+            .into_iter()
+            .filter(|n| n.dot(toward) < 0.0)
+            .max_by(|a, b| a.dot(p).total_cmp(&b.dot(p)))
+            .unwrap();
+        assert!(p.dot(below) > rk);
         let tan = (0.5 * s.camera.fov_y).tan();
-        let gap = (lowest * tan).atan() - (limb * tan).atan();
+        let lowest = heimat.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+        // Where the edge towards `near` runs `along` m from its middle, on the screen.
+        let edge = |near: DVec3, along: f64| {
+            let p = (near + below) * rk + below.cross(near) * along;
+            project(sys, &f, &s.camera, k.point_to_parent(p))
+        };
+        let near = normals
+            .into_iter()
+            .filter(|n| n.dot(toward) > 0.0 && n.dot(below) == 0.0)
+            .filter(|&near| edge(near, 0.0).is_some_and(|p| p[0].abs() < 0.05))
+            .min_by(|&a, &b| {
+                let off = |near| (edge(near, 0.0).unwrap()[1] + 0.5).abs();
+                off(a).total_cmp(&off(b))
+            })
+            .expect("a limb in the middle of the frame");
+        let middle = edge(near, 0.0).unwrap()[1];
+        let [left, right] = [-100.0, 100.0].map(|along| edge(near, along).unwrap());
+        let slope = (right[1] - left[1]) / (right[0] - left[0]) * 9.0 / 16.0;
+        assert!(slope.abs() < 0.02, "a level limb: {slope}");
+        // Both ends lie outside the frame, or the edge runs past the eye.
+        for side in [-rk, rk] {
+            let end = edge(near, side);
+            assert!(end.is_none_or(|p| p[0].abs() > 1.0), "{end:?}");
+        }
+        let gap = (lowest * tan).atan() - (middle * tan).atan();
         assert!(
-            (0.0..=1f64.to_radians()).contains(&gap),
+            (0.0..=2f64.to_radians()).contains(&gap),
             "{}",
             gap.to_degrees()
         );
-        let k = f[kiesel.index()];
-        let eye = k.point_to_parent(s.camera.position);
         assert!(lit(sys, &f, g.home, eye) > 0.9);
-        let sun = k.point_to_body(f[sys.root().index()].position).normalize();
-        let near = Face::from_dominant_axis(k.point_to_body(f[g.home.index()].position))
-            .normal()
-            .as_dvec3();
-        let below = Face::ALL
-            .map(|face| face.normal().as_dvec3())
-            .into_iter()
-            .filter(|n| n.dot(near) == 0.0)
-            .max_by(|a, b| a.dot(sun).total_cmp(&b.dot(sun)))
-            .unwrap();
-        assert!((15.0..=30.0).contains(&below.dot(sun).asin().to_degrees()));
-        let rk = sys.body(kiesel).reference_radius();
-        assert!(s.camera.position.dot(below) > rk);
-        for side in [-1.0, 1.0] {
-            let end = (near + below + below.cross(near) * side) * rk;
-            let x = project(sys, &f, &s.camera, k.point_to_parent(end)).unwrap()[0];
-            assert!(x.abs() > 1.0, "the limb spans the frame");
-        }
-        assert!((s.camera.orientation * DVec3::X).dot(below).abs() < 1e-9);
+        let height = below.dot(sun).asin().to_degrees();
+        assert!((15.0..=30.0).contains(&height), "{height}");
         assert!((s.camera.orientation * DVec3::NEG_Z).dot(sun) < 0.0);
         assert!(sys.sun_visibility(&f, eye, None) > 0.99);
         // The sun and the portraits: the cube spans 60 % of the frame height; the bodies are
@@ -721,7 +872,7 @@ mod tests {
             assert_eq!(s.camera.frame, RefFrame::Body(id));
             assert_eq!(
                 Some(s.camera.position),
-                g.eye(id, view.face, view.a, view.b)
+                stand(sys, &|id, face, a, b| g.eye(id, face, a, b), view)
             );
             let up = sys.gravity(id).up(s.camera.position);
             assert!((s.camera.orientation * DVec3::NEG_Z).dot(up).abs() < 1e-9);
@@ -746,6 +897,7 @@ mod tests {
         let r = sys.body(g.home).reference_radius();
         let ridge: Vec<_> = (0..3).filter(|&axis| p[axis].abs() > r).collect();
         assert_eq!(ridge.len(), 2, "the eye stands over an edge");
+        assert!(p.y > r && p.z > r, "the +Y/+Z ridge at dusk, eye {p:?}");
         let forward = s.camera.orientation * DVec3::NEG_Z;
         let along = 3 - ridge[0] - ridge[1];
         let up = sys.gravity(g.home).up(p);

@@ -84,9 +84,13 @@ fn contact_visibility(pixel: vec2<u32>, size: vec2<u32>) -> f32 {
     if z <= 0.0 || frame.light.w > z * light.ranges.y {
         return 1.0;
     }
+    let receiver_code = u32(round(textureLoad(material, p, 0).b * 255.0));
+    if !active_receiver(receiver_code) || (light.frame.w != 0u && (receiver_code >> 4u) == 10u) {
+        return 1.0;
+    }
     let surface = contact_position(p, z, size);
     let distance = length(surface);
-    if distance > light.ranges.y || !active_receiver(u32(round(textureLoad(material, p, 0).b * 255.0))) {
+    if distance > light.ranges.y {
         return 1.0;
     }
     let n = octahedral_decode(textureLoad(normal, p, 0).xy);
@@ -114,10 +118,14 @@ fn contact_visibility(pixel: vec2<u32>, size: vec2<u32>) -> f32 {
         let sample_z = textureLoad(depth, q, 0);
         if sample_z * clip.w > clip.z && any(q != p) {
             let packed = u32(round(textureLoad(material, q, 0).b * 255.0));
-            let foliage = (packed >> 4u) >= 14u;
+            let transmission_class = packed >> 4u;
+            let foliage = transmission_class >= 14u;
             let thickness = max(0.6 + 0.004 * clip.w, abs(clip.w - last_depth));
             let behind = clip.w - frame.light.w / sample_z;
-            if active_receiver(packed) && behind < select(thickness, max(thickness, 3.5), foliage) {
+            // Class 10 marks a thin plant ribbon. It receives map shadows, but
+            // treating it as a 60 cm caster paints a streak beside the stem.
+            if (light.frame.w == 0u || transmission_class != 10u) && active_receiver(packed)
+                && behind < select(thickness, max(thickness, 3.5), foliage) {
                 // A sloping receiver can pass the depth test against
                 // itself. Keep only samples above the offset plane and
                 // forward along the selected sun or moon ray.

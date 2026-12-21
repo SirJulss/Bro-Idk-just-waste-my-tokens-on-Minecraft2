@@ -87,6 +87,11 @@
 //! | `ore` | pieces of ore in stone | `ore`, `accent`, `rock`, `style` (`nuggets`, `lumps`, `flecks`, `crystals`) |
 //! | `metal` | riveted plate with a bevelled edge | `color` |
 //! | `regolith` | calm grey dust of an airless body with pebbles and tiny pits | `color` |
+//! | `crust` | ragged patches of a deposit on stone | `crust`, `rock`, `style` (`patchy`, `thin`, `thick`) |
+//!
+//! The separate [Painted recipes](style_recipes) use the prefix `painted_`.
+//! Their palettes and silhouettes are designed on the native 16 px grid.
+//! They share the request and mip APIs but are outside the original pack and its sheet.
 //!
 //! # Tinted recipes
 //! Four recipes are meant to be multiplied by a biome tint and are therefore authored in
@@ -131,6 +136,7 @@ pub use mip::{AlphaMode, average_color, mip_chain};
 pub use params::{ParamValue, Params};
 pub use presets::{Preset, presets};
 pub use recipes::{ParamInfo, ParamKind, RecipeInfo, Tint, recipe_info, recipes};
+pub use recipes::{is_painted_field, painted_field, painted_variant, style_recipes};
 pub use sheet::contact_sheet;
 pub use texture::{ALPHA_CUTOFF, PbrTexture, decode_normal};
 pub use tint::tint_weight;
@@ -149,7 +155,7 @@ pub const MAX_SIZE: u32 = 256;
 /// gives the same texture.
 ///
 /// # Errors
-/// - [`ProcTexError::UnknownRecipe`] if `recipe` is not one of [`recipes`];
+/// - [`ProcTexError::UnknownRecipe`] for a name outside [`recipes`] and [`style_recipes`];
 /// - [`ProcTexError::UnsupportedSize`] if `size` is not supported;
 /// - [`ProcTexError::UnknownParam`], [`ProcTexError::WrongParamKind`] or
 ///   [`ProcTexError::UnknownVariant`] if `params` does not fit the recipe.

@@ -3,11 +3,11 @@
 //! edge overlap it came within 0.013 px of the centroid error and 90 px of the area that the
 //! GPU probe measured on 17 December (1.2035 px, 161,410 px; 0.2327 px, 177,924 px).
 use super::{
-    tests::home,
+    tests::frozen,
     views::{Eyes, VelocityScale, views},
     *,
 };
-use crate::{scene::generators::CubeSource, stage::Engine};
+use crate::scene::generators::CubeSource;
 use cp_core::{
     hash::hash_str,
     ids::BlockStateId,
@@ -79,8 +79,7 @@ impl Raster {
 
 #[test]
 fn a_far_body_stays_centred_on_its_reference_cube() {
-    let (s, h) = home();
-    let engine = Engine::new().unwrap();
+    let (engine, s, h) = frozen();
     let m = s.find("cubeplanet:kiesel").unwrap();
     // The probe's eye, 1.7 m over the flat ground that Kiesel had on 17 December. Craters have
     // moved the ground there since, and the reference belongs to the place, not to the ground.

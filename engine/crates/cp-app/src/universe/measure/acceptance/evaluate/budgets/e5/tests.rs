@@ -38,6 +38,7 @@ fn e5_guarded_refuses_report_masquerading_as_high() {
             Json::object().with("gpu_ms", Json::object().with("lighting_delta", Json::Null)),
         ),
         settings,
+        crate::content_check::Pack::Live,
     );
     let high = Json::parse(&crate::universe::measure::encode::report(&base)).unwrap();
     assert_eq!(presets.classify(&high), Some(Kind::High));

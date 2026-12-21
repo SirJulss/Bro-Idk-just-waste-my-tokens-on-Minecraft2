@@ -259,6 +259,9 @@ impl RouteTerrain {
     /// lies below `H'` (`ceil(H' − ½)`, the point rule), or below the sea level.
     #[must_use]
     pub fn ground_top(&self, face: Face, a: f64, b: f64) -> f64 {
+        if let CubeSource::Land(land) = &self.source {
+            return land.column_top(face, a, b);
+        }
         let ground = (self.source.surface_height(face, a, b) - 0.5).ceil();
         det::max(ground, self.water_top())
     }
@@ -1695,11 +1698,13 @@ pub(crate) mod tests_support {
     use cp_universe::{SystemDef, load_systems};
 
     use crate::assets::Assets;
+    use crate::content_check::{Pack, pack_dir};
     use crate::scene::generators::{LANDMARK_BODY, cube_source};
 
     /// Heimat's terrain with stand points straight from the surface (no tree check).
     pub(crate) fn heimat_terrain() -> RouteTerrain {
-        let assets = Assets::load(&[]).expect("the base pack loads");
+        let assets = Assets::load(&[pack_dir(Pack::Frozen).expect("the frozen pack")])
+            .expect("the frozen pack loads");
         let mut systems =
             load_systems(&assets.packs()[0].join("systems")).expect("the home system loads");
         let system: SystemDef = systems.remove(0);

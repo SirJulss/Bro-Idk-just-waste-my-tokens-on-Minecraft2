@@ -22,6 +22,7 @@ bottom = "cubeplanet:log_oak_top"
 
 [[block]]
 key = "cubeplanet:planks_oak"
+ext.painted.wear = true
 faces = { all = "cubeplanet:planks_oak" }
 hardness = 2.5
 density = 750.0
@@ -52,6 +53,7 @@ bottom = "cubeplanet:log_birch_top"
 
 [[block]]
 key = "cubeplanet:planks_birch"
+ext.painted.wear = true
 faces = { all = "cubeplanet:planks_birch" }
 hardness = 2.3
 density = 650.0
@@ -82,6 +84,7 @@ bottom = "cubeplanet:log_spruce_top"
 
 [[block]]
 key = "cubeplanet:planks_spruce"
+ext.painted.wear = true
 faces = { all = "cubeplanet:planks_spruce" }
 hardness = 2.0
 density = 450.0
@@ -112,6 +115,7 @@ bottom = "cubeplanet:log_cherry_top"
 
 [[block]]
 key = "cubeplanet:planks_cherry"
+ext.painted.wear = true
 faces = { all = "cubeplanet:planks_cherry" }
 hardness = 2.3
 density = 600.0

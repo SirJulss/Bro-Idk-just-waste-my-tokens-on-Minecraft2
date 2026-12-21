@@ -1,0 +1,61 @@
+# Tree colours, individual leaves and flower rules. Growth is defined by the land. Lengths in metres, colours in sRGB.
+# The large trees use separate 24 m cells. Smaller plants keep their own search window.
+autumn = [[249, 176, 38], [235, 93, 19], [152, 30, 30]]
+large_grid_m = 24
+
+# The same species owns a whole elongated patch. The short axis is a fraction of its length.
+[[drifts]]
+kind = "white"
+rgb = [255, 242, 208]
+length_m = [2, 9]
+aspect = 0.26
+height_m = 0.32
+
+[[drifts]]
+kind = "orange"
+rgb = [255, 167, 47]
+length_m = [3, 12]
+aspect = 0.33
+height_m = 0.23
+
+[[drifts]]
+kind = "pink"
+rgb = [231, 82, 125]
+length_m = [4, 15]
+aspect = 0.22
+height_m = 0.42
+
+[[trees]]
+key = "oak"
+bark = [108, 48, 37]
+colours = [[102, 143, 57], [144, 156, 57], [115, 154, 66]]
+leaf = "lobed"
+length_cm = [23, 30]
+
+[[trees]]
+key = "spruce"
+bark = [85, 52, 40]
+colours = [[49, 104, 78], [66, 111, 71], [53, 93, 75]]
+leaf = "needle"
+length_cm = [20, 29]
+
+[[trees]]
+key = "birch"
+bark = [248, 246, 239]
+colours = [[173, 202, 91], [153, 191, 95], [191, 205, 87]]
+leaf = "diamond"
+length_cm = [21, 28]
+
+[[trees]]
+key = "cherry"
+bark = [92, 48, 49]
+colours = [[243, 136, 171], [250, 168, 186], [226, 110, 150]]
+leaf = "petal"
+length_cm = [22, 29]
+
+[[trees]]
+key = "bush"
+bark = [110, 59, 33]
+colours = [[119, 148, 51], [83, 123, 53], [144, 156, 56]]
+leaf = "oval"
+length_cm = [18, 25]

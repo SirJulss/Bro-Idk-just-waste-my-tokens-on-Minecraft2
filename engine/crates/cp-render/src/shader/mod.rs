@@ -182,6 +182,10 @@ pub const BUILTIN_FILES: &[ShaderFile] = &[
     wgsl_file!("voxel/composite.wgsl"),
     wgsl_file!("voxel/cull.wgsl"),
     wgsl_file!("voxel/gbuffer.wgsl"),
+    wgsl_file!("voxel/plants.wgsl"),
+    wgsl_file!("voxel/tree_common.wgsl"),
+    wgsl_file!("voxel/tree_shadow.wgsl"),
+    wgsl_file!("voxel/trees.wgsl"),
     wgsl_file!("voxel/hiz.wgsl"),
     wgsl_file!("voxel/land.wgsl"),
     wgsl_file!("voxel/light_frame.wgsl"),
@@ -287,6 +291,38 @@ impl ShaderLibrary {
     ) -> Result<wgpu::ShaderModule, RenderError> {
         let validated = self.validate(program, &ShaderTarget::of_device(&gpu.caps))?;
         create_shader_module(gpu, program, validated.source.text())
+    }
+
+    /// [`Self::create_module`] without wgpu's counter in every loop, for the programs that only
+    /// E5 runs. The counter keeps the driver from unrolling short loops. The programs that E4 and
+    /// the E2 scenes share keep it: without it their pixels change in the last bit.
+    ///
+    /// # Errors
+    /// Those of [`Self::create_module`].
+    pub fn create_e5_module(
+        &self,
+        gpu: &GpuContext,
+        program: &str,
+    ) -> Result<wgpu::ShaderModule, RenderError> {
+        let validated = self.validate(program, &ShaderTarget::of_device(&gpu.caps))?;
+        let source = validated.source.text();
+        capture(gpu, &format!("shader module {program}"), |device| {
+            let mut checks = wgpu::ShaderRuntimeChecks::checked();
+            checks.force_loop_bounding = false;
+            // SAFETY: the library's own text, embedded in the binary. Every loop of it counts to
+            // a bound or clears bits of a mask, so each one ends without wgpu's counter. All
+            // other runtime checks stay on.
+            #[allow(unsafe_code)]
+            unsafe {
+                device.create_shader_module_trusted(
+                    wgpu::ShaderModuleDescriptor {
+                        label: Some(program),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
+                    },
+                    checks,
+                )
+            }
+        })
     }
 }
 

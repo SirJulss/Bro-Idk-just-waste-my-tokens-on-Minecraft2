@@ -55,27 +55,29 @@ fn vs_shadow(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2u) -> 
     }
     let object = objects[item.object];
     let quad = quads[bucket.y + offset];
-    let face = (quad.x >> 25u) & 7u;
+    let q = decode_quad(quad, item);
+    let face = q.face;
     let axis = face >> 1u;
     let negative = (face & 1u) != 0u;
-    let k = vertex & 3u;
-    let corner = select(k, (4u - k) & 3u, negative);
-    let du = select(0u, ((quad.x >> 15u) & 31u) + 1u, corner == 1u || corner == 2u);
-    let dv = select(0u, ((quad.x >> 20u) & 31u) + 1u, corner >= 2u);
-    let cell = vec3i(vec3u(quad.x & 31u, (quad.x >> 5u) & 31u, (quad.x >> 10u) & 31u));
-    let plane = select(axis_unit(axis), vec3i(0), negative);
-    let lattice = cell + plane + axis_unit((axis + 1u) % 3u) * i32(du)
-        + axis_unit((axis + 2u) % 3u) * i32(dv);
-    // The caster stands where the G-buffer draws the surface: a coarse sea on its lattice plane
-    // would shade the sea level below it.
-    let mirrored = far_mirror(item.origin + lattice*item_cell_size(item), item_level(item), object);
-    let local = vec3f((item.origin - object.anchor) + lattice*item_cell_size(item) + mirrored)
-        + sea_move(item,object,cell,lattice,mirrored,frame.body.w);
+    let coords = quad_uv(q, vertex);
+    let du = coords.x;
+    let dv = coords.y;
+    let cell = q.cell;
+    let lattice = quad_lattice(q, coords);
+    let point = item.origin + lattice * q.size;
+    var local = vec3f(point - object.anchor);
+    if land_radius(item) != 0i {
+        local += plane_move(item, object, point);
+    } else {
+        let mirrored = far_mirror(point, item_level(item), object);
+        local = vec3f((point - object.anchor) + mirrored)
+            + sea_move(item,object,cell,lattice,mirrored,frame.body.w);
+    }
     let world = object.local_to_render * vec4f(local,1.0);
     let position = shadow.layers[layer].matrix * world;
 
-    let a = f32(select(du,dv,negative)) * f32(item_cell_size(item));
-    let b = f32(select(dv,du,negative)) * f32(item_cell_size(item));
+    let a = f32(select(du,dv,negative)) * f32(q.size);
+    let b = f32(select(dv,du,negative)) * f32(q.size);
     var uv = vec2f(a,-b);
     switch (quad.y >> 16u) & 3u {
         case 1u: { uv = vec2f(b,a); }
@@ -85,7 +87,7 @@ fn vs_shadow(@builtin(vertex_index) vertex: u32, @location(0) bucket: vec2u) -> 
     }
     // Match place_of in the G-buffer. Interpolate only the local offset
     // on a merged quad to keep the hash stable far from the grid origin.
-    let size = item_cell_size(item);
+    let size = q.size;
     let base = item.origin + cell*size
         - vec3i(select(bitcast<i32>(object.reserved),0i,item_up_mode(item) == UP_LEGACY));
     let grid = vec3f((lattice-cell)*size)

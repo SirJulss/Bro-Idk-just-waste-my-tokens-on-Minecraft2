@@ -1386,6 +1386,34 @@ fn relief_tangent(pixel: vec2<i32>, reach: vec2<f32>, position: vec3<f32>, dista
     return tangent;
 }
 
+// E5's version: the cross product of both tangents from the outer taps alone, all read at once
+// instead of one after the other. The reach varies per pixel and frame, so the accumulation sees
+// the places between them as well.
+fn e5_relief_span(pixel: vec2<i32>, radius: f32, position: vec3<f32>, distance: f32) -> vec3<f32> {
+    let r = i32(round(radius));
+    let x = vec4<i32>(pixel.x + r, pixel.x - r, pixel.x, pixel.x);
+    let y = vec4<i32>(pixel.y, pixel.y, pixel.y + r, pixel.y - r);
+    let q0 = vec2<i32>(x.x, y.x);
+    let q1 = vec2<i32>(x.y, y.y);
+    let q2 = vec2<i32>(x.z, y.z);
+    let q3 = vec2<i32>(x.w, y.w);
+    // Outside the image a load yields depth zero, as the sky.
+    let z = vec4<f32>(textureLoad(depth_texture, q0, 0), textureLoad(depth_texture, q1, 0),
+        textureLoad(depth_texture, q2, 0), textureLoad(depth_texture, q3, 0));
+    let kind = vec4<f32>(textureLoad(normal_texture, q0, 0).w, textureLoad(normal_texture, q1, 0).w,
+        textureLoad(normal_texture, q2, 0).w, textureLoad(normal_texture, q3, 0).w);
+    let safe = max(z, vec4<f32>(1e-9));
+    let a = unproject(pixel_ndc(vec2<f32>(q0) + 0.5), safe.x);
+    let b = unproject(pixel_ndc(vec2<f32>(q1) + 0.5), safe.y);
+    let c = unproject(pixel_ndc(vec2<f32>(q2) + 0.5), safe.z);
+    let d = unproject(pixel_ndc(vec2<f32>(q3) + 0.5), safe.w);
+    let away = abs(vec4<f32>(length(a), length(b), length(c), length(d)) - distance);
+    let counts = (z > vec4<f32>(0.0)) & (kind < vec4<f32>(0.5))
+        & (away <= vec4<f32>(SCREEN_RELIEF_DEPTH * distance));
+    let w = select(vec4<f32>(0.0), vec4<f32>(1.0), counts);
+    return cross((a - position) * w.x + (position - b) * w.y, (c - position) * w.z + (position - d) * w.w);
+}
+
 fn screen_relief(pixel: vec2<i32>, position: vec3<f32>, up: vec3<f32>, across: f32) -> Relief {
     let distance = length(position);
     let wanted = max(SCREEN_RELIEF_MIN, SCREEN_RELIEF_SHARE * distance);
@@ -1399,9 +1427,14 @@ fn screen_relief(pixel: vec2<i32>, position: vec3<f32>, up: vec3<f32>, across: f
     if weight <= 0.0 {
         return Relief(up, 0.0, 0.0);
     }
-    let tx = relief_tangent(pixel, vec2<f32>(radius, 0.0), position, distance);
-    let ty = relief_tangent(pixel, vec2<f32>(0.0, radius), position, distance);
-    let crossed = cross(tx, ty);
+    var crossed: vec3<f32>;
+    if receiver.enabled {
+        crossed = e5_relief_span(pixel, radius, position, distance);
+    } else {
+        let tx = relief_tangent(pixel, vec2<f32>(radius, 0.0), position, distance);
+        let ty = relief_tangent(pixel, vec2<f32>(0.0, radius), position, distance);
+        crossed = cross(tx, ty);
+    }
     let size = length(crossed);
     if size < 1e-6 {
         return Relief(up, 0.0, 0.0);
@@ -1415,6 +1448,38 @@ fn screen_relief(pixel: vec2<i32>, position: vec3<f32>, up: vec3<f32>, across: f
         return Relief(up, 0.0, 0.0);
     }
     return Relief(normal, 0.0, weight);
+}
+
+// Beyond the last shadow map, look for a visible crater lip between
+// the receiver and the low sun. Test height above the beam in metres.
+// A foreground cliff beside the ray must not stamp its silhouette on
+// the floor of a different crater. Soften over one pixel at the hit.
+fn crater_visibility(position: vec3f, up: vec3f, sun: vec3f, across: f32) -> f32 {
+    let start = frame.render_to_clip * vec4f(position, 1.);
+    let step = frame.render_to_clip * vec4f(sun * across, 0.);
+    let rise = up - sun * dot(sun, up);
+    let side = cross(up, sun);
+    var occlusion = 0.;
+    for (var i = 0u; i < 5u; i++) {
+        let reach = f32(3u << i);
+        let clip = start + step * reach;
+        if clip.w <= frame.light.w { break; }
+        let uv = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+        if any(uv <= vec2f(0.)) || any(uv >= vec2f(1.)) { break; }
+        let q = vec2i(uv * frame.viewport.xy);
+        let z = textureLoad(depth_texture, q, 0);
+        if z <= clip.z / clip.w { continue; }
+        let hit = unproject(pixel_ndc(vec2f(q) + 0.5), z) - position;
+        let bias = across * (0.55 + 0.012 * reach);
+        let along = dot(hit, sun);
+        let off = abs(dot(hit, side));
+        if along > 0. && along < 2. * reach * across {
+            let support = 1. - smoothstep(bias, 3. * bias, off);
+            occlusion = max(occlusion, support * smoothstep(bias, bias + across, dot(hit, rise)));
+            if occlusion == 1. { break; }
+        }
+    }
+    return 1. - occlusion;
 }
 
 // The share of the light that the fog takes away over `distance` metres to the render-space
@@ -1656,6 +1721,83 @@ fn e5_from_space(slot: u32) -> f32 {
     return select(1., smoothstep(4000., 16000., universe.exposure_fill.z), slot == 0u);
 }
 
+// The two E5 draws share coverage. Leave live airless rock
+// to the full draw so the simple variant compiles without the ash
+// and crater paths. The zero tag keeps fixed exposures on their
+// original path. The frame gates depend only on uniforms and the
+// pipeline override, never on a G-buffer value or private receiver.
+fn e5_hard_world() -> bool {
+    // The sign encodes the absence of an atmosphere, regardless of optical depth.
+    return frame.ground.w > 0.;
+}
+
+fn e5_crater_world() -> bool {
+    return !simple_surface & (frame.ground.w > 0.) & (universe.lights[0].sun_angle.w < 0.035);
+}
+
+// near_fast proves that every simple ground pixel is on the eye's
+// dominant face. In other frames and in the full draw, allow both
+// gates and test the actual face at the pixel (including cube edges).
+fn e5_simple_sine() -> f32 {
+    if !simple_surface { return -1.; }
+    if !cube_body() { return dot(frame.up.xyz, frame.sun_direction.xyz); }
+    // The light and camera origins take different round trips through
+    // the parent frame. Bound their mismatch instead of requiring
+    // bitwise equality. A unit quaternion displaces a point by at most
+    // 2 * length(q.xyz) * length(point). The fast face is separated
+    // from its runner-up by at least 1.25 blend widths.
+    let centre = universe.lights[0].centre_radius;
+    let shape = universe.lights[0].shadow.outer_shape;
+    let q = universe.lights[0].rotation;
+    let eye = -centre.xyz;
+    let a = abs(eye);
+    let extent = max(max(a.x, a.y), a.z);
+    let middle = max(min(a.x, a.y), min(max(a.x, a.y), a.z));
+    let drift = abs(frame.body.xyz - eye);
+    // Both the eye and the surface point must keep their dominant axis.
+    // Their lengths are at most sqrt(3) times their largest coordinate.
+    let turn = 3.5 * length(q.xyz) * max(extent, centre.w + shape.y);
+    if max(drift.x, max(drift.y, drift.z)) + turn >= 0.5 * min(shape.x, extent - middle) {
+        return -1.;
+    }
+    let s = sign(eye) * frame.sun_direction.xyz;
+    return select(select(s.z, s.y, a.y >= a.z), s.x, a.x >= max(a.y, a.z));
+}
+
+// x permits low sunlight and afterglow, y permits moonlit materials.
+fn e5_sun_frame() -> vec2<bool> {
+    if e5_face_width() <= 0. { return vec2<bool>(false); }
+    let sine = e5_simple_sine();
+    return vec2<bool>(sine < 0.35, (sine < -0.16) & any(universe.lights[0].shine_rgb.rgb > vec3f(0.)));
+}
+
+fn e5_hard_day(up: vec3f) -> f32 {
+    return smoothstep(0., 0.12, dot(up, frame.sun_direction.xyz));
+}
+
+// A few incandescent trails in the underside of the ash. The angular
+// pattern follows the face, wraps at the meridian and fades at its edges.
+// The same clock as the mesh fades advances the bright ends downwards.
+fn ash_trails(ray: vec3f) -> f32 {
+    let up = cube_up(vec3f(0.));
+    let h = dot(ray, up);
+    if h <= 0. || h >= 0.85 { return 0.; }
+    let angle = atan2(dot(ray, up.zxy), dot(ray, up.yzx));
+    let uv = vec2f(angle * (16. / PI) - 2.4 * h, 4. * h);
+    let cell = vec2i(floor(uv)) & vec2i(31);
+    let seed = lattice_value(cell);
+    let time = f32(frame.scratch.w & 16383u) / 16384.;
+    let phase = fract(seed + time * (3. + floor(3. * seed)));
+    if phase >= 0.2 { return 0.; }
+    let q = fract(uv) - vec2f(0.15 + 0.7 * fract(seed * 73.), 0.76 - 3.4 * phase);
+    let width = max(0.007, 6. / frame.raster.z);
+    let head = dot(q, q) / (width * width);
+    let tail = smoothstep(-width, width, q.y) * (1. - smoothstep(0., 0.22, q.y));
+    let streak = exp2(-head) + 0.32 * tail * exp2(-q.x*q.x / (width * width));
+    let fade = smoothstep(0., 0.04, phase) * (1. - smoothstep(0.12, 0.2, phase));
+    return streak * fade * (1. - smoothstep(0.55, 0.85, h)) * smoothstep(0.92, 1., dot(up, frame.up.xyz));
+}
+
 fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table: texture_2d<f32>) -> vec4f {
     let pixel = vec2<i32>(v.position.xy);
     let depth = textureLoad(depth_texture, pixel, 0);
@@ -1675,6 +1817,17 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
                 let base = select(vec3f(0.), receiver.scatter, receiver.air);
                 transmission = receiver.cloud.a;
                 background = base * receiver.cloud.a + receiver.cloud.rgb;
+                if !simple_surface && frame.ground.w > 0. && receiver.clouds && transmission < 1. {
+                    // Closed ash absorbs the light. Leave the thin, sunlit
+                    // edges of breaks bright and fade the marks on ascent.
+                    let cover = 1. - transmission;
+                    let deck = max(1., e5_cloud_layer().x);
+                    let below = 1. - smoothstep(0.4 * deck, deck, universe.exposure_fill.z);
+                    if below > 0. {
+                        background *= 1. - 0.48 * cover * below;
+                        background += vec3f(4., 0.60, 0.055) * (ash_trails(direction) * cover * below);
+                    }
+                }
             }
         } else {
             background = cloudy_sky(direction, true);
@@ -1726,7 +1879,9 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     let b = u32(round(material.b * 255.0));
     let slot = (b & 15u) ^ (b >> 4u);
     if simple_surface && (slot != 0u || (roughness < 0.5 && translucency == 0.)) { discard; }
-    if active_light && slot == 0u {
+    // E5 already set the fast face and rejected complex pixels before
+    // computing the receiver. Keep the standalone E4 classification.
+    if active_light && slot == 0u && !(simple_surface && receiver.enabled) {
         universe_set_near_face(position, NearFace(v.face_axis, v.face_curve));
         if simple_surface {
             // Claim simple pixels in the depth attachment. Early depth testing
@@ -1849,7 +2004,8 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     var lift = far_ground;
     if ground {
         relief = relief_at(position);
-        if cube_body() {
+        // Up to RELIEF_NEAR the ground keeps its own normal, whatever the relief finds.
+        if cube_body() && !(receiver.enabled && distance <= select(RELIEF_NEAR_BARE, RELIEF_NEAR, grass)) {
             relief = screen_relief(pixel, position, up, across);
         }
         if relief.weight > 0.0 {
@@ -1889,6 +2045,16 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     if snow > 0.0 {
         shading = normalize(shading + vec3<f32>(crust.x, 0.0, crust.y));
     }
+    if receiver.enabled && e5_face_width() > 0. && terrain && grass && distance < STEP_FAR {
+        // Only a bank tilts towards the blades above it. At STEP_FAR
+        // the resolved slope has taken over completely.
+        let bank = 1. - abs(dot(normal, up));
+        if bank > 0. && dot(up, sun) > -0.15 {
+            let slope = relief.weight * smoothstep(RELIEF_NEAR, RELIEF_FAR, distance);
+            let tip = 0.72 * bank * (1. - slope) * (1. - far_ground);
+            shading = normalize(mix(shading, up, tip * smoothstep(-0.15, 0., dot(up, sun))));
+        }
+    }
     if from_space > 0. {
         // From space the screen's relief still spans whole cells, whose steep side turns away
         // from the sun at once. Lean it like the far bodies' (e5_relief_normal).
@@ -1905,6 +2071,29 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     // A far step facing the sun gets no more light than the tread above it.
     let tread = clamp((dot(up, sun) + wrap) / (1.0 + wrap), 0.0, 1.0);
     lit = mix(lit, min(lit, STEP_RISER_MAX * tread), riser_cap);
+    // At low elevations, tiny vertical facets of sunlit dust catch more
+    // than twice the light of the plain. Limit that peak on the near
+    // ground while keeping the night, terminator and orbital model intact.
+    var hard_day = 0.;
+    var rake = 0.;
+    if !simple_surface && e5_hard_world() && receiver.enabled && from_space < 1. && dot(up, sun) > 0. {
+        hard_day = e5_hard_day(up) * (1. - from_space);
+        if terrain {
+            let facet = hard_day * (1. - abs(dot(normal, up))) * (1. - steps_far);
+            lit = mix(lit, min(lit, 1.12 * tread), facet);
+            // Restore resolved relief only where the far-step tilt
+            // flattens it. High sun casts no extra crater shadow.
+            if e5_crater_world() && tread < 0.85 {
+                rake = hard_day * (1. - smoothstep(0.020, 0.035, universe.lights[0].sun_angle.w))
+                    * (1. - smoothstep(0.45, 0.85, tread));
+                if steps_far > 0. && relief.weight > 0. {
+                    let slope = dot(relief.normal, sun - up * tread);
+                    let flank = clamp(dot(relief.normal, up) * tread + 1.65 * slope, 0., min(1., 1.65 * tread));
+                    lit = mix(lit, flank, rake * steps_far * relief.weight);
+                }
+            }
+        }
+    }
     if from_space > 0. {
         // From the ground the cascades and the body's own horizon decide. Higher up the
         // steps in the light of a grazing sun are the cells of the far levels.
@@ -1946,19 +2135,42 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     }
     var incident = frame.sun_color.rgb;
     var beam = vec3f(0.);
-    if receiver.enabled && slot == 0u {
-        albedo *= e5_dust_tone(0u, body_unrotate(universe.lights[0].rotation, position - universe.lights[0].centre_radius.xyz));
+    let time_light = e5_sun_frame();
+    // Dust is exactly one in air. Skip the inverse rotation as well.
+    if universe.lights[0].extinction_top.w <= 0. && receiver.enabled && slot == 0u {
+        let body = universe.lights[0].centre_radius;
+        let local = body_unrotate(universe.lights[0].rotation, position - body.xyz);
+        let dust = e5_dust_tone(0u, local);
+        albedo *= dust;
+        if !simple_surface && frame.ground.w > 0. && universe.lights[0].sun_angle.w > 0.020 && terrain {
+            // The apparent solar radius sets the scorching of exposed
+            // rock, independent of the cloud quality switch. Cinder's
+            // bound exceeds 35 mrad throughout its orbit, Kiesel's is 15.
+            let heat = smoothstep(0.020, 0.035, universe.lights[0].sun_angle.w) * (1. - from_space);
+            if heat > 0. {
+                let height = max(max(abs(local.x), abs(local.y)), abs(local.z)) - body.w;
+                let ridge = smoothstep(45., 145., height + 130. * (dust - 1.))
+                    * saturate(dot(shading, up));
+                // Compress pale deposits in the lows to charcoal. Keep
+                // painted variations and the native black of the slag.
+                let soot = 0.19 / (1. + 4. * max(0., luminance(albedo) - 0.18));
+                let ash = albedo * 0.45 + vec3f(0.16, 0.155, 0.15) * dust;
+                albedo = mix(albedo, mix(albedo * soot, ash, ridge), heat);
+                shadow *= mix(1., 0.32 + 0.68 * receiver.sun_cloud, heat);
+            }
+        }
     }
     if active_light {
         beam = universe_sun(position, normal);
         incident = beam * p;
-        if receiver.enabled && e5_face_width() > 0. {
+        if time_light.x && receiver.enabled && dot(up, sun) < 0.30 {
             // A low sun's light is deep orange on the ground. All of it paints green leaves
             // mustard, so a live frame keeps two thirds of its colour, and less on leaves.
             let low = 1. - smoothstep(0.05, 0.3, dot(up, sun));
             let grey = vec3f(0.98, 1.05, 0.72) * dot(incident, vec3f(0.2126, 0.7152, 0.0722));
             let leaf = abs(translucency - 1.) < 0.15;
-            incident = mix(incident, grey, select(0.33, 0.75, leaf) * low) * select(1., 1. - 0.15 * low, leaf);
+            let green = leaf || (grass && frame.ground.w < 0.);
+            incident = mix(incident, grey, select(0.33, 0.75, green) * low) * select(1., 1. - 0.15 * low, leaf);
         }
         if from_space > 0. {
             // The slab leaves the summits in the sun down to a degree below the horizon.
@@ -1966,15 +2178,68 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
         }
     }
     var transmitted = vec3f(0.);
+    var sky_fill = vec3f(0.);
     var canopy = 1.;
     if receiver.enabled {
-        // The visibility already includes the nearest leaf's transmission.
-        // Fade to the ground map only as the last cascade releases the pixel.
+        if e5_crater_world() {
+            if rake > 0. && shadow > 0. && !receiver.traced {
+                shadow = mix(shadow, smoothstep(0.20, 0.80, shadow), rake);
+                // far_canopy starts in the last tenth of the outer split.
+                // Inside it the cascades already account for the crater lip.
+                if receiver.far_canopy > 0. && shadow > 0. {
+                    let visible = crater_visibility(position, up, sun, across);
+                    shadow *= mix(1., visible, rake * receiver.far_canopy);
+                }
+            }
+        }
+        let sine = dot(up, sun);
+        if universe.header.w == 0u {
+            sky_fill = receiver.sky_diffuse + incident * receiver.cloud_fill * (max(sine, 0.) / PI);
+        }
+        // Keep the grazing terms together. They need not stay live
+        // across the sun, mirror, specular and ambient calculations.
+        var rim_light = 0.;
+        if time_light.x && receiver.air && sine > -0.31 && sine < 0.35 && from_space < 1. {
+            var edge_light = 0.;
+            var grazing = 0.;
+            if frame.ground.w < 0. && (grass || leaves) {
+                grazing = (1. - smoothstep(0.08, 0.35, sine)) * (1. - from_space)
+                    * smoothstep(-0.04, 0.04, sine);
+                if leaves {
+                    let edge = 1. - saturate(abs(dot(shading, to_eye)));
+                    let forward = saturate(dot(-to_eye, sun));
+                    edge_light = edge * edge * (0.35 + 0.65 * forward) * saturate(0.65 + 0.5 * abs(n_dot_l));
+                    rim_light = edge_light * grazing;
+                }
+                if grass {
+                    shadow += grazing * shadow * (1. - shadow) * (0.5 - shadow);
+                }
+            }
+            if sine < 0.02 {
+                // Even after sunset the bright sky lights slopes and
+                // the outer leaves facing the warm strip of horizon.
+                let dusk = smoothstep(-0.31, -0.18, sine) * (1. - smoothstep(-0.10, 0.02, sine));
+                let level = shading - up * dot(shading, up);
+                let band = saturate(0.48 + 0.48 * dot(level, sun));
+                let warm = vec3f(2.15, 1.05, 0.55) * luminance(sky_fill);
+                let horizon = select(band, 0.24 * band, grass && frame.ground.w < 0.);
+                sky_fill = mix(sky_fill, warm, dusk * horizon * (1. - from_space));
+                sky_fill += warm * (dusk * edge_light * (1. - from_space));
+            }
+            if grass { sky_fill *= 1. - 0.30 * grazing; }
+        }
         shadow *= receiver.sun_cloud;
-        shadow = max(shadow, 0.5 * steps_far * (1. - smoothstep(0.3, 0.7, dot(normal, up))) * smoothstep(0., 0.1, dot(up, sun)));
+        if steps_far > 0. && hard_day < 1. {
+            shadow = max(shadow, 0.5 * (1. - hard_day) * steps_far
+                * (1. - smoothstep(0.3, 0.7, dot(normal, up))) * smoothstep(0., 0.1, sine));
+        }
         // From space the ground map's shadows of an airless body are blotches wider than its craters.
         if from_space > 0. && universe.lights[0].extinction_top.w <= 0. { shadow = mix(shadow, max(shadow, 0.72), from_space); }
         transmitted = incident * albedo * (LEAF_TRANSMISSION / PI * backlight * shadow);
+        if rim_light > 0. {
+            let gold = vec3f(2.4, 1.05, 0.32) * luminance(albedo);
+            transmitted += incident * gold * (rim_light * shadow / PI);
+        }
         canopy = mix(1., openness, receiver.far_canopy);
     } else {
         // Legacy screen-space estimate for a crown, including its back faces.
@@ -2112,26 +2377,24 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
     // sky light turns towards that colour (desaturated like the day's, SIDE_SKY_SATURATION),
     // and walls in the shade of a dusk scene stay readable instead of sinking into black.
     let facing_up = dot(shading, up);
-    // Above the atmosphere the hemisphere sky light keeps a fifth (docs/STREAMING.md §6.9).
-    let sky_light = frame.sky_light.rgb * (1.0 - 0.8 * frame.sky_sunset.w);
     var obscurance = 1.;
     if !receiver.enabled {
         obscurance = ambient_obscurance(pixel, depth, position, normal, fade_code);
-    }
-    if wall {
-        // The crease a wall stands in is the border of two LOD levels, not a place.
-        obscurance = 1.0;
-    }
-    // Nor are the creases between the leaf blocks of a far canopy (see FAR_LEAF).
-    obscurance = mix(obscurance, 1.0, far_leaf);
-    if terrain {
-        // Farther out the floor rises further (the relief's cavity darkens the gullies there).
-        let floor = mix(
-            STEP_AO_FLOOR,
-            STEP_AO_FLOOR_FAR,
-            smoothstep(STEP_AO_FAR, STEP_AO_FLOOR_FAR_FROM, distance),
-        );
-        obscurance = max(obscurance, floor * smoothstep(STEP_AO_NEAR, STEP_AO_FAR, distance));
+        if wall {
+            // The crease a wall stands in is the border of two LOD levels, not a place.
+            obscurance = 1.0;
+        }
+        // Nor are the creases between the leaf blocks of a far canopy (see FAR_LEAF).
+        obscurance = mix(obscurance, 1.0, far_leaf);
+        if terrain {
+            // Farther out the floor rises further (the relief's cavity darkens the gullies there).
+            let floor = mix(
+                STEP_AO_FLOOR,
+                STEP_AO_FLOOR_FAR,
+                smoothstep(STEP_AO_FAR, STEP_AO_FLOOR_FAR_FROM, distance),
+            );
+            obscurance = max(obscurance, floor * smoothstep(STEP_AO_NEAR, STEP_AO_FAR, distance));
+        }
     }
     // Gullies and hollows of the relief keep less of the sky's light, crests a little more.
     if relief.weight > 0.0 {
@@ -2143,37 +2406,37 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
         let fade = relief.weight * smoothstep(RELIEF_CAVITY_NEAR, RELIEF_CAVITY_FAR, distance);
         obscurance *= mix(1.0, cue, fade);
     }
-    let level = shading - up * facing_up;
-    let side = length(level);
-    var side_light = sky_light;
-    let low = low_sun();
-    if low > 0.0 && side > 1e-3 {
-        let band = horizon_color(level / side);
-        let band_light = mix(vec3<f32>(luminance(band)), band, SIDE_SKY_SATURATION);
-        side_light = mix(sky_light, band_light, low);
-    }
-    let up_share = clamp(facing_up, 0.0, 1.0);
-    let wall_share = WALL_SKY + (1.0 - WALL_SKY) * min(facing_up, 0.0);
-    let sky_term = mix(side_light * wall_share, sky_light, up_share);
-    var hemispheres = sky_term + frame.ground.rgb * (0.5 - 0.5 * facing_up);
-    // By day the sides of natural ground keep at most SIDE_AMBIENT_CAP of the sky light of its
-    // tops (see the constant); not under a low sun, whose band of sky lights them.
-    if terrain && low < 1.0 {
-        let side_weight = (1.0 - abs(facing_up)) * (1.0 - low);
-        let limit = SIDE_AMBIENT_CAP * luminance(sky_light);
-        let capped = hemispheres * min(1.0, limit / max(luminance(hemispheres), 1e-6));
-        hemispheres = mix(hemispheres, capped, side_weight);
-    }
     var ambient: vec3f;
-    var sky_fill = vec3f(0.);
     if receiver.enabled && universe.header.w == 0u {
         // LICHT §6.5. E_sky / pi includes the receiver's sun elevation,
         // moon and airglow. The observer's daylight curve would attenuate
         // this irradiance a second time, even at full moon.
         let sky_share = mix(0.18, 1., 0.5 + 0.5 * facing_up);
-        sky_fill = receiver.sky_diffuse + incident * receiver.cloud_fill * (max(dot(sun, up), 0.) / PI);
         ambient = sky_fill * (sky_share * obscurance * canopy);
     } else {
+        // Above the atmosphere the hemisphere sky light keeps a fifth (docs/STREAMING.md §6.9).
+        let sky_light = frame.sky_light.rgb * (1.0 - 0.8 * frame.sky_sunset.w);
+        let level = shading - up * facing_up;
+        let side = length(level);
+        var side_light = sky_light;
+        let low = low_sun();
+        if low > 0.0 && side > 1e-3 {
+            let band = horizon_color(level / side);
+            let band_light = mix(vec3<f32>(luminance(band)), band, SIDE_SKY_SATURATION);
+            side_light = mix(sky_light, band_light, low);
+        }
+        let up_share = clamp(facing_up, 0.0, 1.0);
+        let wall_share = WALL_SKY + (1.0 - WALL_SKY) * min(facing_up, 0.0);
+        let sky_term = mix(side_light * wall_share, sky_light, up_share);
+        var hemispheres = sky_term + frame.ground.rgb * (0.5 - 0.5 * facing_up);
+        // By day the sides of natural ground keep at most SIDE_AMBIENT_CAP of the sky light of its
+        // tops (see the constant); not under a low sun, whose band of sky lights them.
+        if terrain && low < 1.0 {
+            let side_weight = (1.0 - abs(facing_up)) * (1.0 - low);
+            let limit = SIDE_AMBIENT_CAP * luminance(sky_light);
+            let capped = hemispheres * min(1.0, limit / max(luminance(hemispheres), 1e-6));
+            hemispheres = mix(hemispheres, capped, side_weight);
+        }
         if active_light { hemispheres *= universe_ambient(position); }
         ambient = hemispheres * (frame.light.y * obscurance * canopy);
     }
@@ -2183,7 +2446,10 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
         // The clipmap spans 64 m. Its diffuse sky return is separate
         // from the lower hemisphere of a wall and from direct light.
         let open_sky = e5_sky_access(receiver.indirect.a, receiver.gtao, dot(normal, up));
-        ambient = ambient * e5_sky_return(open_sky, albedo, facing_up)
+        // Dust in direct sun keeps just a trace of diffuse sky and
+        // ground bounce. Block light and planetshine remain independent.
+        let fill = 1. - 0.98 * hard_day;
+        ambient = ambient * e5_sky_return(open_sky, albedo, facing_up) * fill
             + receiver.indirect.rgb * p * bounce;
         if any(receiver.ground_return.rgb > vec3f(0.)) {
             // A diffuse side sees both hemispheres. Use the incident light
@@ -2201,7 +2467,7 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
             // resolved direct light has already passed the floor shadow test.
             // The floor takes its diffuse sky light through the opening in front of the wall.
             let floor_sky = sky_fill * open_sky;
-            ambient += ground.rgb * (ground.a * source + floor_sky);
+            ambient += ground.rgb * (ground.a * source + floor_sky) * fill;
         }
         if receiver.ray_light.a >= 0. {
             ambient = receiver.ray_light.rgb;
@@ -2225,7 +2491,9 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
                 let local = smoothstep(MIRROR_CLOUD_FACE.x, MIRROR_CLOUD_FACE.y, dot(up,frame.up.xyz));
                 if receiver.clouds && local > 0. {
                     var reflected_cloud: vec4f;
-                    if sea {
+                    // In a live frame ice reads the sea's table too. Its own evaluation per pixel took
+                    // a third of the pass, and frozen water is no polished mirror.
+                    if sea || e5_weather_code(0u) != 0u {
                         let uv = atmosphere_sky_uv(sky_reflected, universe.air.up_column.xyz);
                         reflected_cloud = atmosphere_sky_load(cloud_table, uv);
                     } else {
@@ -2258,19 +2526,41 @@ fn shade_voxel(v: LightingVertex, reflection_table: texture_2d<f32>, cloud_table
             mirrored = (mirrored_sky + sun_halo(reflected) * sky_gain()) * mirror * upward * bounce;
         }
     }
+    // At night the diffuse eye floor can drown out a high, bright moon.
+    // Trade some of that fill for cool, directional light. The moon's
+    // phase, height and actual caster visibility still control the beam.
+    var shine_albedo = albedo;
+    if time_light.y && receiver.enabled && receiver.air && receiver.moonlit &&
+        (ground || leaves) && from_space < 1. && dot(up, sun) < -0.16 &&
+        dot(up, universe.lights[0].shine_dir.xyz) > 0. {
+        let power = luminance(universe.lights[0].shine_rgb.rgb) * p / PI;
+        let moon = smoothstep(0., 0.035, power) * smoothstep(0., 0.4, dot(up, universe.lights[0].shine_dir.xyz));
+        let night = moon * (1. - smoothstep(-0.34, -0.16, dot(up, sun))) * (1. - from_space);
+        // Lose the green of daylight before applying the cool light. Halve
+        // the colour contrast about equal luminance and ease the gain.
+        let painted = frame.ground.w < 0.;
+        let fill = select(vec3f(0.21, 0.32, 0.58), vec3f(0.12, 0.15, 0.22), painted);
+        let beam_tint = select(vec3f(1.48, 2.12, 2.94), vec3f(1.41, 1.66, 1.99), painted);
+        albedo = mix(albedo, vec3f(luminance(albedo)), select(0.68, 0.90, painted) * night);
+        ambient *= mix(vec3f(1.), fill, night);
+        let bank = select(1., mix(select(0.18, 0.42, painted), 1., abs(dot(normal, up))), terrain);
+        shine_albedo = albedo * mix(vec3f(1.), beam_tint * bank, night);
+        // Keep the grazing bank distinct from its lit lip under partial cover.
+        if painted { shine = mix(shine, shine * shine, night); }
+    }
     var color = direct + transmitted + kept * albedo * (1.0 - 0.5 * metallic) * ambient
         + mirrored + glint + albedo * emissive;
-    if active_light {
+    if active_light && (universe.header.w != 0u || any(universe.lights[0].shine_rgb.rgb > vec3f(0.))) {
+        var source_normal = normal;
         if receiver.enabled && receiver.moonlit && grass && universe.header.w == 0u {
             // A beam-normal sample retains horizon and body visibility without
             // dividing by a vanishing cosine at the terminator. Apply the
             // blade response exactly once, with the original caster visibility.
             let moon = universe.lights[0].shine_dir.xyz;
-            let response = e5_grass_cosine(shading, up, moon, riser_cap);
-            color += universe_extra(position, moon, albedo) * p * (shine * response);
-        } else {
-            color += universe_extra(position, normal, albedo) * p * shine;
+            source_normal = moon;
+            shine *= e5_grass_cosine(shading, up, moon, riser_cap);
         }
+        color += universe_extra(position, source_normal, shine_albedo) * p * shine;
     }
 
     if receiver.enabled {

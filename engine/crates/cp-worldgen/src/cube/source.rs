@@ -191,7 +191,7 @@ impl FarMirror {
     /// The mirror of the body `frame` whose levels up to `through` are covered and whose covered
     /// hull reaches `half` m from its centre; `None` where the planes agree anyway or where
     /// the move could leave the root set or pull a chunk border along.
-    fn new(frame: &CubeFrame, through: u8, half: i64) -> Option<Self> {
+    pub(crate) fn new(frame: &CubeFrame, through: u8, half: i64) -> Option<Self> {
         let cell = 1_i64 << Self::MIN_LEVEL;
         let offset = frame.offset();
         // The first plane at or above a negative face, as a distance from the lattice origin.
@@ -541,6 +541,17 @@ impl CubeHillsSource {
     #[must_use]
     pub fn surface_height(&self, face: Face, a: f64, b: f64) -> f64 {
         self.surface_height_at(0, face, a, b)
+    }
+
+    /// The deepest ground (m above the reference surface) that can lie open to the sky: no ground
+    /// is deeper on a world without a sea, and elsewhere the sea covers what is.
+    #[must_use]
+    pub fn deepest_open_ground(&self) -> f64 {
+        if self.field.dry_impacts {
+            MIN_LOW_BOUND
+        } else {
+            self.frame.sea_level()
+        }
     }
 
     /// `H'_L` (m) of `level`'s band-limited field at the chart coordinates `(a, b)` of `face`:

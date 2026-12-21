@@ -19,7 +19,10 @@
 //!    order, so nothing is sorted.
 //! 5. **Assembly** of the per-range buffers into the output in storage order.
 
+mod refined;
+
 use core::fmt;
+pub use refined::Refinement;
 
 use cp_core::block::{BlockFlags, BlockRender, RenderClass};
 use cp_core::face::Face;
@@ -54,7 +57,7 @@ pub struct MeshInput<'a> {
     pub cells: &'a [BlockStateId],
     /// The chunk's authored cells (bit = cell index `x + 32·z + 1024·y`), `None` = none.
     pub authored: Option<&'a [u64; 512]>,
-    /// LOD level of the chunk (cells of `2^level` m); decides the layer of cutout states.
+    /// LOD level of the chunk (cells of `2^level` m). Only L4 allows local refinement.
     pub level: u8,
     /// Per-state tables.
     pub tables: MeshTables<'a>,
@@ -64,6 +67,16 @@ pub struct MeshInput<'a> {
 /// empty.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MeshError {
+    /// Local refinement is defined only for L4 parents.
+    RefinementLevel {
+        /// Level of the supplied mesh.
+        level: u8,
+    },
+    /// Parent outside the padded chunk or repeated in the refinement list.
+    InvalidRefinement {
+        /// Position relative to the chunk's first cell.
+        cell: [i8; 3],
+    },
     /// `cells` does not hold exactly [`PADDED_VOLUME`] states.
     CellCount {
         /// The length that was passed.
@@ -103,6 +116,13 @@ pub enum MeshError {
 impl fmt::Display for MeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Self::RefinementLevel { level } => {
+                write!(f, "cannot refine a level {level} mesh, expected level 4")
+            }
+            Self::InvalidRefinement { cell } => write!(
+                f,
+                "refined cell {cell:?} outside padded chunk or supplied twice"
+            ),
             Self::CellCount { len } => write!(
                 f,
                 "padded chunk has {len} cells, expected {PADDED_VOLUME} (34^3)"
@@ -203,6 +223,7 @@ pub struct Mesher {
     planes: PlaneStore,
     ranges: RangeBuffers,
     slice_planes: Vec<u32>,
+    refined: Option<Box<refined::Scratch>>,
 }
 
 impl Default for Mesher {
@@ -222,6 +243,7 @@ impl Mesher {
             planes: PlaneStore::default(),
             ranges: RangeBuffers::new(),
             slice_planes: Vec::new(),
+            refined: None,
         }
     }
 
@@ -283,6 +305,7 @@ impl Mesher {
             planes,
             ranges,
             slice_planes,
+            ..
         } = self;
         let scatter_scope = cp_core::profile::scope("cp_mesh::scatter");
         masks.visibility(face, visibility);

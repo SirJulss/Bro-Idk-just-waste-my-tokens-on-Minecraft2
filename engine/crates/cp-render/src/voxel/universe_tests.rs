@@ -40,6 +40,64 @@ struct Cube {
     target: HeadlessTarget,
 }
 
+#[test]
+fn e5_only_startup_counts_real_pipelines_without_e4_surface_variants() {
+    let Some(gpu) = gpu() else { return };
+    let count = || {
+        let report = gpu.instance.generate_report().unwrap().hub;
+        report.render_pipelines.num_kept_from_user + report.compute_pipelines.num_kept_from_user
+    };
+    let config = VoxelRendererConfig {
+        pool_bytes: 1 << 20,
+        upload_budget_bytes: 1 << 20,
+        max_draw_items: 64,
+        max_objects: 4,
+        ..VoxelRendererConfig::for_tier(gpu.caps.tier, wgpu::TextureFormat::Rgba8UnormSrgb)
+    };
+    let materials = MaterialTable::new(&gpu, &[GpuMaterial::default()]).unwrap();
+    let mut white = TextureArrayBuilder::new("white", TextureArrayKind::Albedo, 1, 1).unwrap();
+    white.push_layer(&[&[255; 4]]).unwrap();
+    let before = count();
+    let mut renderer =
+        VoxelRenderer::new_e5(&gpu, &config, materials, white.build(&gpu).unwrap()).unwrap();
+    assert_eq!(count() - before, PIPELINE_COUNT - 4);
+    assert_eq!(renderer.pipeline_count(), count() - before);
+    renderer
+        .configure_e5(&gpu, scale_tests::settings(1.), true)
+        .unwrap();
+    assert_eq!(renderer.pipeline_count(), count() - before);
+    assert_eq!(count() - before + 10, 59);
+    renderer
+        .prepare_plants(&gpu, &[bytemuck::Zeroable::zeroed()], 1)
+        .unwrap();
+    for tier in [
+        crate::settings::Tier::High,
+        crate::settings::Tier::Low,
+        crate::settings::Tier::High,
+    ] {
+        let mut settings = scale_tests::settings(1.);
+        settings.tier = Some(tier);
+        renderer.configure_e5(&gpu, settings, true).unwrap();
+        assert_eq!(
+            renderer.ids.plants.is_some(),
+            tier == crate::settings::Tier::High
+        );
+        assert_eq!(renderer.pipeline_count(), count() - before);
+        assert_eq!(count() - before + 10, 60);
+    }
+    renderer.prepare_soft_half(&gpu).unwrap();
+    renderer.prepare_soft_half(&gpu).unwrap();
+    for live in [true, false, true] {
+        renderer
+            .configure_e5(&gpu, scale_tests::settings(1.), live)
+            .unwrap();
+        let light = renderer.light.as_ref().unwrap();
+        assert_eq!(light.illumination.soft_half.is_some(), live);
+        assert_eq!(renderer.pipeline_count(), count() - before);
+        assert_eq!(count() - before + 10, 61);
+    }
+}
+
 impl Cube {
     fn new(gpu: &GpuContext, temporal_aa: bool) -> Self {
         Self::with_material(
@@ -533,7 +591,9 @@ fn eclipse_tiles_track_exact_pixels_across_depth_slot_and_contact_edges() {
         .universe
         .as_ref()
         .unwrap()
-        .lighting_active
+        .e4
+        .as_ref()
+        .unwrap()[0][0]
         .clone();
     let mut partials = 0;
     let mut cached_penumbra = false;
@@ -546,7 +606,9 @@ fn eclipse_tiles_track_exact_pixels_across_depth_slot_and_contact_edges() {
             .universe
             .as_mut()
             .unwrap()
-            .lighting_active = active.clone();
+            .e4
+            .as_mut()
+            .unwrap()[0][0] = active.clone();
         scene.render(&gpu);
         let cached = scene.hdr(&gpu);
         if !cached_penumbra {
@@ -594,7 +656,9 @@ fn eclipse_tiles_track_exact_pixels_across_depth_slot_and_contact_edges() {
             .universe
             .as_mut()
             .unwrap()
-            .lighting_active = exact.clone();
+            .e4
+            .as_mut()
+            .unwrap()[0][0] = exact.clone();
         scene.render(&gpu);
         let reference = scene.hdr(&gpu);
         let mut endpoints = [0; 2];
@@ -744,7 +808,9 @@ fn integrated_lighting_timing() {
             .universe
             .as_ref()
             .unwrap()
-            .lighting_active
+            .e4
+            .as_ref()
+            .unwrap()[0][0]
             .clone(),
         scene
             .renderer
@@ -752,7 +818,9 @@ fn integrated_lighting_timing() {
             .universe
             .as_ref()
             .unwrap()
-            .lighting_eclipse
+            .e4
+            .as_ref()
+            .unwrap()[1][0]
             .clone(),
     ];
     let mut pipelines = vec![("current", current)];
@@ -796,12 +864,16 @@ fn integrated_lighting_timing() {
             let variant = (frame + offset) % pipelines.len();
             let (label, pipeline) = &pipelines[variant];
             scene.renderer.reference_lighting = *label != "current";
-            let universe = scene.renderer.pipelines.universe.as_mut().unwrap();
-            [
-                scene.renderer.pipelines.lighting,
-                universe.lighting_active,
-                universe.lighting_eclipse,
-            ] = pipeline.clone();
+            let e4 = scene
+                .renderer
+                .pipelines
+                .universe
+                .as_mut()
+                .unwrap()
+                .e4
+                .as_mut()
+                .unwrap();
+            [scene.renderer.pipelines.lighting, e4[0][0], e4[1][0]] = pipeline.clone();
             let mut ids = [0; 3];
             for step in 0..3 {
                 let mode = (frame + step) % 3;

@@ -267,11 +267,25 @@ fn builtin_blocks() {
             block.key
         );
         assert!(block.tags.is_sorted(), "{}", block.key);
-        assert!(
-            block.ext.is_empty() && block.lod_proxy.is_none(),
+        assert!(block.lod_proxy.is_none(), "{}", block.key);
+        let rank = match block.key.as_str() {
+            "cubeplanet:stone" => Some(1),
+            "cubeplanet:sand" => Some(3),
+            "cubeplanet:dirt" => Some(4),
+            "cubeplanet:grass" => Some(5),
+            _ => None,
+        };
+        assert_eq!(
+            block.ext.len(),
+            usize::from(rank.is_some()),
             "{}",
             block.key
         );
+        if let Some(rank) = rank {
+            let painted = block.ext("painted").unwrap();
+            assert_eq!(painted.len(), 1);
+            assert_eq!(painted["fringe"].as_integer(), Some(rank));
+        }
     }
 }
 
@@ -442,10 +456,9 @@ fn builtin_hash_is_pinned() {
     assert_eq!(registry.clone().content_hash(), BUILTIN_HASH);
 }
 
-/// Re-pinned for hash format 2 (contract v2: `u16` flags, structural, cull groups, LOD,
-/// `[ext]` tables, material keys instead of ids) and the v2 built-in content (structural log,
-/// cull groups of leaves, water and lava). Computed by `tests/reference_hash.py`.
-const BUILTIN_HASH: u64 = 0x0267_e89c_5f77_97a7;
+/// The built-in subset follows the live painted recipes, seeds, colours and fringe ranks.
+/// Hash format 2 is unchanged. Verified independently by `tests/reference_hash.py`.
+const BUILTIN_HASH: u64 = 0x293f_a386_70f7_efb0;
 
 #[test]
 fn registry_refuses_to_grow_to_the_unchanged_sentinel() {

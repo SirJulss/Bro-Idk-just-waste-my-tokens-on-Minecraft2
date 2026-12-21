@@ -127,10 +127,26 @@ fn pinned_sixteen_states() {
 }
 const KIESEL_PALETTE_BEFORE: &str = r#"palette = { grass = "cubeplanet:gravel", dirt = "cubeplanet:gravel", sand = "cubeplanet:gravel", snow = "cubeplanet:gravel", stone = "cubeplanet:basalt", water = "cubeplanet:basalt" }"#;
 
+/// The live home system, beside the frozen one below. It changes whenever `home.toml` changes a
+/// value: renew the number in the same commit and add a line that says why.
+#[test]
+fn the_live_home_system_is_pinned() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../content/base/systems/home.toml");
+    let live = SystemDef::load(&path).expect("valid live home system");
+    // E6 land: Heimat now selects cube_land and names heimat.toml in its generator parameters.
+    const LIVE: u64 = 17274951848982615604;
+    let hash = live.canonical_hash();
+    assert_eq!(
+        hash, LIVE,
+        "content/base/systems/home.toml: LIVE becomes {hash}"
+    );
+}
+
 #[test]
 fn pinned_home_on_one_four_and_nine_workers() {
     let system = load_systems(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/base/systems"),
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/frozen/e4/systems"),
     )
     .expect("valid home system")
     .remove(0);
@@ -138,7 +154,7 @@ fn pinned_home_on_one_four_and_nine_workers() {
     // C-E5 adds optical data only. Retain the exact pre-C-E5 pin as an
     // independent check of every body, generator and atmospheric profile.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../content/base/systems/home.toml");
+        .join("../../content/frozen/e4/systems/home.toml");
     let source = std::fs::read_to_string(&path).unwrap();
     // The dry crater terrain lowers only Kiesel's water plane. Preserve both older pins.
     let source = source.replacen("sea_level_m = -256.0", "sea_level_m = 0.0", 1);

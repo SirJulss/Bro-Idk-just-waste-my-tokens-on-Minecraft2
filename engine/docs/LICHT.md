@@ -43,9 +43,9 @@ control over it:
 | volumetric clouds, clouds seen on distant bodies or from orbit, wind, ground and morning fog | E7 | §6.7 supplies a flat local layer per body in E5 |
 | ice halos and sun dogs on Glacia | E9 | ice-crystal weather, separate from the atmospheric limb |
 | water, screen-space reflections | E7 | `ARCHITEKTUR.md` §7 rows Water and Reflections |
-| far shadows beyond 384 m (§7's sun-swept shadow-height map) | E6 | it needs terrain 2.0's macro height maps; until then the body's own horizon shades beyond the cascades (§4.2) |
+| far shadows beyond 384 m (§7's sun-swept shadow-height map) | after E6 (E6, 2026-12-20) | it needs a pass of its own while the lighting row is over budget; terrain 2.0 supplies the heights (`GELAENDE.md` §3.5); until then the body's own horizon shades beyond the cascades (§4.2) |
 | finer LOD and longer view distance at Ultra and Maximum | E6 | E3's caps and E4's budgets are set at High; terrain 2.0 sets LOD anew |
-| planetshine, haze and emission on the far cube and point | E6 | `UNIVERSUM.md` L32 (3) leaves them out (A until E5); below 20 px they are a few codes, and E6 changes the bodies' surfaces |
+| planetshine, haze and emission on the far cube and point | E7 (E6, 2026-12-20) | `UNIVERSUM.md` L32 (3) leaves them out (A until E5); below 20 px they are a few codes, and E7 redraws clouds and haze seen from space |
 | palettes and themes per body (data package C2) | E6 | E6-1 of E4's beauty round 2 |
 | path-traced stills; ray-traced reflections | after the owner's RTX card; E7 | not measurable on the GTX 1080; reflections belong to E7's pass |
 | a second view in the same frame (CR-F9) | later | no E5 image needs it |
@@ -89,7 +89,8 @@ control over it:
 
 ### 3.1 Pass order (universe path, E5 stages on; new passes in bold)
 1. `cull`, **`shadow_cull`** (compute: every resident item against each cascade's light volume);
-2. `gbuffer`, `hiz`, `cull_late`, `gbuffer_late` (E3, unchanged);
+2. `gbuffer`, `hiz`, `cull_late`, `gbuffer_late` (E3, unchanged), then the detail layer of plants and small shapes
+   with its own pipeline, only in the live universe scene at tier High and above (`GELAENDE.md` §5.1; E6, 2026-12-20);
 3. **`shadow_maps`** (depth only; cascades 0–1 every frame, cascade 2 every second frame);
 4. `eclipse_tiles` (E4); **`clipmap`** (compute: occupancy of changed regions, sky visibility, block light);
 5. **`contact`** (compute, full resolution, pixels within 50 m); **`gtao`** (compute, half resolution);
@@ -139,6 +140,37 @@ carries the layer's shadow on the ground. The cost counts in the Atmosphere row.
 other lighting paths. `measure/light_cost.rs` times every pass at fixed cameras. On 19 December neither row met its
 line there; the guarded routes of G2 decide.
 
+**Speed round of 20 December 2026 (A, daytime medians at fixed cameras, 1920 × 1080, GTX 1080, no verdict for G2).** All
+passes together, before and after:
+
+| View | before | after | `lighting` before | after |
+|---|---|---|---|---|
+| Glacia, ice (showcase 45) | 16.6 | 11.3 | 10.3 | 5.9 |
+| Forest route, 5 s | 15.4 | 13.6 | 7.3 | 6.0 |
+| Thalassa, ground (44) | 13.9 | 10.8 | 6.3 | 4.0 |
+| Heimat, evening wood (1) | 13.2 | 11.7 | 5.8 | 5.0 |
+| Zephyr, ground (46) | 13.0 | 11.6 | 5.2 | 4.6 |
+| Ignis, ground (43) | 12.0 | 10.7 | 4.7 | 4.2 |
+| Heimat, sunset (4) | 10.1 | 9.0 | 2.8 | 2.6 |
+| Kiesel route, 2 s | 10.1 | 9.1 | 2.5 | 2.3 |
+| Kiesel, ground (15) | 8.9 | 8.1 | 5.5 | 4.9 |
+| Thalassa route, 40 s | 7.7 | 6.4 | 0.9 | 0.9 |
+| Heimat from space (34) | 6.6 | 6.1 | 3.9 | 3.6 |
+
+The lighting row (1.6 ms) is still broken wherever ground fills the image. What helped, so that later passes start from it:
+
+- *Froxels end at the ground.* A column searches the depth of its own tile and half a tile around it. Behind the farthest
+  receiver it only continues evenly, for the next frame's reprojection. Low in the air the sky never reads the volume.
+- *Ice reads the mirrored sky.* In live frames still mirrors take the clouds from the sea's table. Their own evaluation per
+  pixel cost 3.8 ms. Frames at fixed exposure keep it.
+- *No table indexed while the shader runs.* A constant array with an index the compiler cannot know is copied into slow
+  memory for every pixel. The shadow taps come as values now, worth 1.3 to 1.6 ms. The same holds for a vector's component.
+- *Reads side by side.* Taps that wait for each other cost more than their number. The relief reads its four taps at once.
+- *Turns.* While the image accumulates, neighbours and successive frames take turns with the two halves of the eight shadow taps.
+- *No loop counters.* The modules of E5 alone (`create_e5_module`) are created without wgpu's counter in every loop, which kept the driver from
+  unrolling them. Every loop in them must therefore end by itself. Programs that E4 and the E2 scenes share keep it, or
+  their pixels change in the last bit (`legacy_items_keep_the_e2_look`).
+
 ### 3.3 Memory and pipelines (High, D)
 Cascades 3 × 2048² `Depth32Float` and an `R8Unorm` foliage flag (48 + 12 MiB), contact mask and GTAO (3 MiB), froxels
 160 × 90 × 64 `Rgba16Float` ping-pong (14.1 MiB), limb march (7.9 MiB), bloom in `Rg11b10Ufloat` (2.6 MiB), post
@@ -154,8 +186,11 @@ target (15.8 MiB), tables (< 0.5 MiB): about 104 MiB of targets, with E4's (abou
   direct terms lie below the sky's, so the switch does not show.
 - **Layout.** Three cascades of 2048² in one array, split at 24, 96 and 384 m (A). Each covers the bounding sphere of
   its slice of the view frustum, so its size does not change when the camera turns, and its light-space origin snaps
-  to whole texels, so shadows do not crawl. Cascade 2 renders every second frame (§7). Casters in front of the near
-  plane keep their depth through `DEPTH_CLIP_CONTROL` (`R/gpu/features.rs`; active on the GTX 1080).
+  to whole texels, so shadows do not crawl. The texel grid turns with the sun about the grid point next to each
+  cascade's centre, not about the frame's origin at the body's centre (`fit.rs`, `Grid`): pinned there, Heimat's sun
+  slid it over the ground at 18 m/s. A held sun keeps every frame bit for bit; a cut pins the grid at the origin.
+  Cascade 2 renders every second frame (§7). Casters in front of the near plane keep their depth through
+  `DEPTH_CLIP_CONTROL` (`R/gpu/features.rs`; active on the GTX 1080).
 - **Casters.** `shadow_cull` tests every resident item of the grids that reach a cascade, not only those in view. A
   fading family member is drawn iff it keeps threshold 8, exactly and without dither (`STREAMING.md` §6.3). Cutout
   items (leaves) use an alpha-tested depth pipeline, so gaps in crowns pass sunlight.
@@ -546,7 +581,10 @@ baseline class (the GTX 1080), Ultra where the adapter also reports ray queries 
 | render scale | 70 % | 85 % | 100 % | 100 % | 133 % |
 | ray tracing | — | — | — | where reported: shadows, diffuse 1 bounce | where reported: + 2 bounces |
 
-Values other than High's are (A). No tier changes LOD, view distance or a streaming cap (§1.2). High is the binding
+E6 adds two rows, plants and small shapes by tier and the size of far cells: 6 px up to High, 5 px on Ultra, 4 px on
+Maximum, each with its own streaming caps (`GELAENDE.md` §5.2; E6, 2026-12-20).
+
+Values other than High's are (A). Until E6's package 13 no tier changes LOD, view distance or a streaming cap (§1.2). High is the binding
 floor on the GTX 1080; Ultra and Maximum have no line there and are reported.
 Report allocated bytes by resource class at all tiers. Ultra's depth array uses 64 MiB and its
 RGBA8 clipmap 32 MiB. Maximum uses 320 MiB and 108 MiB respectively, before flags, occupancy
@@ -923,7 +961,7 @@ Deterministic functions of route time like E4's (`UNIVERSUM.md` §8.3). §7's sc
 | G3 | shadow stability | `cpe universe probe shadows --e5` at the shadow pair and at `night` (moon), reading the Shadow view and depth on ground cells of 0.25 m | Near and overhead views agree on ≥ 98 % of the cells both see (shadowed when visibility < 0.5). For a 40° yaw over 64 frames and a 2 m sideways move over 64 frames at `shadow-near`, per-cell std ≤ 2/255 outside the penumbra cells (A) |
 | G4 | TAA brightness jump (E3's O2) | `cpe probe fade --renderer universe --e5` with A9's method under `STREAMING.md` K3, K5 and K6 on the four flying routes in two passes, rendered by `VoxelRenderer::new` with the E5 resolve | the largest per-frame luminance step ≤ 0.25 of the family's total change in ≥ 99 % of ≥ 200 measured families |
 | G5 | tiers and ray tracing | cp-render and cp-app tests, `cpe caps`, separate RT image report | Suggest High on GTX 1080. Test all combinations of Cargo feature, adapter support and setting (§8.2). Require zero experimental features on GTX 1080 and “Unavailable” in the menu. Compare BLAS and TLAS inputs with a reference and validate all RT shaders with `Capabilities::RAY_QUERY`. Until RT images are measurable, keep that part open (C29) and report at most “passed without RT images”. Require every tier to render the golden cameras without validation errors (Low and Medium once), keyboard access to every applicable setting, byte-identical settings round trip and changes effective next frame except for the restart in §8.4 |
-| G6 | E4 regression | (a) U11 and U26 as defined. (b) Default `e4` preset on E4 cameras 0–48 against the accepted reference of §1.3. (c) High with the original U1–U24 methods, U22 timings from G2 and the paired E4 lighting delta from separate guarded `e4` replays | (a) Original limits. (b) ≤ 0.05 % differing pixels on Vulkan and DX12 against the corresponding backend. (c) Keep every numeric limit, including the E4 CPU P99 ≤ 0.5 ms (§3.2). Report original U16 and U17 results and any explicitly accepted C27–C28 conditions separately. No automatic changes to verdicts. U23 uses the §6.1 home hash. Record the 2026-12-08 U25 decision separately from the reopened 7/10 goal |
+| G6 | E4 regression | (a) U11 and U26 as defined. (b) Default `e4` preset on E4 cameras 0–48 against the accepted reference of §1.3; it reads the frozen pack `content/frozen/e4`, as `cpe universe run`, `shot`, `bench` and `probe` do without `--e5` (E6, 2026-12-20). (c) High with the original U1–U24 methods, U22 timings from G2 and the paired E4 lighting delta from separate guarded `e4` replays | (a) Original limits. (b) ≤ 0.05 % differing pixels on Vulkan and DX12 against the corresponding backend. (c) Keep every numeric limit, including the E4 CPU P99 ≤ 0.5 ms (§3.2). Report original U16 and U17 results and any explicitly accepted C27–C28 conditions separately. No automatic changes to verdicts. U23 uses the §6.1 home hash. Record the 2026-12-08 U25 decision separately from the reopened 7/10 goal |
 | G7 | beauty | at most three rounds on the E5 showcase (§11) with the three judges of `ARCHITEKTUR.md` §9; each round's goals fixed before it from the checks of §10 and §11; the owner compares High with Maximum | G2–G4 and G6 hold after every fix; then the owner decides; open findings move to the milestone that changes that part of the image |
 | G8 | workspace | `check.ps1` | green |
 

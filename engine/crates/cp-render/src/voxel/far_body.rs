@@ -1013,7 +1013,7 @@ mod tests {
         for (fs, screen, bindings) in [
             ("far_terrain", true, &[][..]),
             ("far_face_fragment", false, &[]),
-            ("far_terrain_e5", true, &[0, 2, 3, 4, 8]),
+            ("far_terrain_e5", true, &[0, 2, 3, 4, 8, 14]),
             ("far_face_fragment_e5", false, &[0]),
         ] {
             let vs = if screen {

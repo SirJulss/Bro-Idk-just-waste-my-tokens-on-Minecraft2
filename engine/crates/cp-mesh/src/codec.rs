@@ -5,7 +5,7 @@
 //!
 //! | bytes | field |
 //! |---|---|
-//! | 0..4 | [`MESH_FORMAT_VERSION`] |
+//! | 0..4 | [`MESH_FORMAT_VERSION`] for half-cell meshes, 3 for whole-cell meshes |
 //! | 4..8 | [`MESH_CODEC_VERSION`] |
 //! | 8..12 | quad count `n` |
 //! | 12..12 + 8n | the quads, `w0` then `w1` of each ([`PackedQuad`]) |
@@ -29,6 +29,9 @@ use cp_core::face::Face;
 use cp_core::quad::{PackedQuad, QuadError};
 
 use crate::MESH_FORMAT_VERSION;
+
+/// This version requires all five fractional bits to be zero.
+const WHOLE_CELL_FORMAT: u32 = 3;
 use crate::mesh::{
     CellBounds, ChunkMesh, FACE_STORAGE_ORDER, Layer, LayerRanges, RANGES_PER_LAYER,
     WALL_RANGE_OFFSET,
@@ -246,7 +249,7 @@ impl Reader<'_> {
 }
 
 /// The cells whose faces `quad` (a validated quad) covers, as a box.
-fn quad_bounds(quad: PackedQuad) -> CellBounds {
+pub(crate) fn quad_bounds(quad: PackedQuad) -> CellBounds {
     let face = quad.face();
     let min = quad.cell();
     let mut max = min;
@@ -288,7 +291,7 @@ fn check_ranges(mesh: &ChunkMesh) -> Result<(), MeshDecodeError> {
             let face: Face = FACE_STORAGE_ORDER[slot % 6];
             let wall = slot >= WALL_RANGE_OFFSET;
             let (n, u, v) = (face.axis(), face.u_axis(), face.v_axis());
-            let boundary = if face.is_negative() { 0 } else { 31 };
+            let boundary = if face.is_negative() { 0 } else { 63 };
             let mut previous = None;
             for _ in 0..count {
                 let at = index as u32;
@@ -304,7 +307,7 @@ fn check_ranges(mesh: &ChunkMesh) -> Result<(), MeshDecodeError> {
                         slot: slot as u8,
                     });
                 }
-                let cell = quad.cell();
+                let cell = quad.cell_half();
                 if wall && cell[n] != boundary {
                     return Err(MeshDecodeError::WallOffBoundary { index: at });
                 }
@@ -344,12 +347,17 @@ impl ChunkMesh {
     /// mesher makes, and an error for one that breaks the invariants of [`ChunkMesh`].
     ///
     /// # Panics
-    /// If the mesh holds `2^32` quads or more (a chunk has fewer than `2^18` faces).
+    /// If the mesh holds `2^32` quads or more (a refined chunk has fewer than `2^21` faces).
     pub fn encode(&self, out: &mut Vec<u8>) {
         let count =
             u32::try_from(self.quads.len()).expect("a chunk mesh holds fewer than 2^32 quads");
         out.reserve(HEADER_BYTES + QUAD_BYTES * self.quads.len() + RANGE_BYTES);
-        out.extend_from_slice(&MESH_FORMAT_VERSION.to_le_bytes());
+        let format = if self.quads.iter().any(|q| q.is_half()) {
+            MESH_FORMAT_VERSION
+        } else {
+            WHOLE_CELL_FORMAT
+        };
+        out.extend_from_slice(&format.to_le_bytes());
         out.extend_from_slice(&MESH_CODEC_VERSION.to_le_bytes());
         out.extend_from_slice(&count.to_le_bytes());
         for quad in &self.quads {
@@ -381,12 +389,24 @@ impl ChunkMesh {
     /// [`MeshDecodeError`] for a record that is truncated or too long, written by another
     /// format or codec version, or that does not describe a valid mesh. Never panics.
     pub fn decode(bytes: &[u8]) -> Result<ChunkMesh, MeshDecodeError> {
+        Self::decode_record(bytes, None)
+    }
+
+    /// Decode a disk-cache record in the context of its key.
+    ///
+    /// # Errors
+    /// As for [`Self::decode`]. Also rejects half cells at the wrong level.
+    pub fn decode_at_level(bytes: &[u8], level: u8) -> Result<ChunkMesh, MeshDecodeError> {
+        Self::decode_record(bytes, Some(level))
+    }
+
+    fn decode_record(bytes: &[u8], level: Option<u8>) -> Result<ChunkMesh, MeshDecodeError> {
         if bytes.len() < HEADER_BYTES {
             return Err(MeshDecodeError::Truncated { len: bytes.len() });
         }
         let mut reader = Reader { bytes, at: 0 };
         let format = reader.u32()?;
-        if format != MESH_FORMAT_VERSION {
+        if !matches!(format, MESH_FORMAT_VERSION | WHOLE_CELL_FORMAT) {
             return Err(MeshDecodeError::FormatVersion { found: format });
         }
         let codec = reader.u32()?;
@@ -407,12 +427,21 @@ impl ChunkMesh {
                 w0: reader.u32()?,
                 w1: reader.u32()?,
             };
-            quad.validate()
-                .map_err(|error| MeshDecodeError::InvalidQuad { index, error })?;
+            if format == WHOLE_CELL_FORMAT {
+                quad.validate_legacy()
+            } else if let Some(level) = level {
+                quad.validate_at_level(level)
+            } else {
+                quad.validate()
+            }
+            .map_err(|error| MeshDecodeError::InvalidQuad { index, error })?;
             if quad.payload() != 0 {
                 return Err(MeshDecodeError::Payload { index });
             }
             quads.push(quad);
+        }
+        if format == MESH_FORMAT_VERSION && !quads.iter().any(|q| q.is_half()) {
+            return Err(MeshDecodeError::FormatVersion { found: format });
         }
         let mut layers = [LayerRanges::default(); Layer::COUNT];
         for (layer, ranges) in Layer::ALL.into_iter().zip(&mut layers) {

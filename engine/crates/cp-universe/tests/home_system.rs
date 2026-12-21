@@ -100,7 +100,8 @@ fn kiesel_is_a_close_locked_moon() {
     let heimat = id(&system, "heimat");
     let kiesel = id(&system, "kiesel");
     let body = system.body(kiesel);
-    assert_eq!(body.rotation, Rotation::Synchronous);
+    assert_eq!(body.rotation, Rotation::SynchronousToward([-1.0, 1.0, 1.0]));
+    let corner = body.rotation.near_side().unwrap();
     assert_eq!(body.atmosphere_height(), 0.0);
     let orbit = system.orbit(kiesel).unwrap();
     assert_eq!(orbit.elements().semi_major_axis, 120_000.0);
@@ -125,16 +126,19 @@ fn kiesel_is_a_close_locked_moon() {
     assert!((angle(pole, orbit.normal()) - 7.5).abs() < 1e-9);
     assert!((angle(pole, DVec3::Y) - 1.5).abs() < 1e-9);
     assert!(pole.x < 0.0 && orbit.normal().x > 0.0);
-    // The near side faces Heimat within the libration: 7.5° in latitude, 2.3° in longitude.
+    // The corner faces Heimat within the libration: 7.5° in latitude, 2.3° in longitude. So
+    // Heimat stands 25° to 46° high over the middles of three faces and under the other three.
     let mut worst = 0.0_f64;
     for k in 0..2_000 {
         let t = f64::from(k) * orbit.period() / 2_000.0;
         let moon = system.body_frame(kiesel, t);
         let planet = system.body_frame(heimat, t);
-        let off = angle(
-            moon.orientation * DVec3::NEG_X,
-            planet.position - moon.position,
-        );
+        let off = angle(moon.orientation * corner, planet.position - moon.position);
+        let toward = moon.point_to_body(planet.position).normalize();
+        for normal in [DVec3::NEG_X, DVec3::Y, DVec3::Z] {
+            let elevation = degrees(det::asin(toward.dot(normal)));
+            assert!((25.0..46.0).contains(&elevation), "{elevation}");
+        }
         worst = det::max(worst, off);
     }
     assert!((7.4..9.8).contains(&worst), "{worst}");

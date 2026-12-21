@@ -190,7 +190,7 @@ impl UniverseBackend {
             .origin_voxel()
             .to_array()
             .map(|v| i64::from(v) / cell);
-        let tint = |f: Face, a: f64, b: f64| r.src.tint(f, a, b);
+        let tint = |f: Face, a: f64, b: f64| r.src.canopy_tint(f, a, b);
         let mut chunk = RootChunk::default();
         for layer in Layer::ALL {
             for f in Face::ALL {
@@ -206,6 +206,9 @@ impl UniverseBackend {
                             height: u32::from(quad.height()),
                             colour: DVec3::from_array(material.average_color.map(f64::from)),
                             tint_class: material.tint_class,
+                            foliage: material.variation & cp_render::material::variation::FOLIAGE
+                                != 0
+                                && !quad.is_authored(),
                         },
                         cell as f64,
                         f64::from(r.cube.grid_offset),

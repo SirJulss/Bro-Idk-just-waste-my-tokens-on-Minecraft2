@@ -21,6 +21,8 @@ pub struct GtaoInputs<'a> {
     pub taa: &'a wgpu::Buffer,
     /// G-buffer normal, octahedrally encoded.
     pub normal: &'a wgpu::TextureView,
+    /// G-buffer material, including the transmission class of thin plants.
+    pub material: &'a wgpu::TextureView,
     /// Reversed-Z depth, 0 for no geometry.
     pub depth: &'a wgpu::TextureView,
     /// Motion in render pixels or the static geometry sentinel.
@@ -34,7 +36,7 @@ pub struct GtaoInputs<'a> {
 #[derive(Debug)]
 struct History {
     uniforms: [wgpu::Buffer; 3],
-    views: [wgpu::TextureView; 4],
+    views: [wgpu::TextureView; 5],
     groups: [wgpu::BindGroup; 3],
     next: usize,
 }
@@ -60,7 +62,7 @@ impl GtaoPass {
     /// Shader, layout and device errors.
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         use wgpu::{BindingType, TextureSampleType, TextureViewDimension::D2};
-        let shader = ShaderLibrary::builtin().create_module(gpu, "voxel/gtao.wgsl")?;
+        let shader = ShaderLibrary::builtin().create_e5_module(gpu, "voxel/gtao.wgsl")?;
         capture(gpu, "GTAO", |device| {
             let label = Some("GTAO");
             let uniform = |bytes: usize| BindingType::Buffer {
@@ -89,8 +91,9 @@ impl GtaoPass {
                 texture(TextureSampleType::Uint),
                 storage(wgpu::TextureFormat::R32Uint),
                 storage(wgpu::TextureFormat::Rgba8Unorm),
+                texture(float),
             ];
-            let entries: [_; 9] = std::array::from_fn(|i| wgpu::BindGroupLayoutEntry {
+            let entries: [_; 10] = std::array::from_fn(|i| wgpu::BindGroupLayoutEntry {
                 binding: i as u32,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: types[i],
@@ -142,7 +145,13 @@ impl GtaoPass {
         inputs: GtaoInputs<'_>,
     ) -> Result<(), RenderError> {
         let uniforms = [inputs.frame, inputs.light, inputs.taa];
-        let views = [inputs.normal, inputs.depth, inputs.velocity, inputs.target];
+        let views = [
+            inputs.normal,
+            inputs.depth,
+            inputs.velocity,
+            inputs.target,
+            inputs.material,
+        ];
         let t = inputs.target.texture();
         let (w, h) = (t.width(), t.height());
         if self
@@ -153,6 +162,7 @@ impl GtaoPass {
             let size = inputs.depth.texture().size();
             if inputs.normal.texture().size() != size
                 || inputs.velocity.texture().size() != size
+                || inputs.material.texture().size() != size
                 || ![2, 4]
                     .into_iter()
                     .any(|d| (w, h) == (size.width.div_ceil(d), size.height.div_ceil(d)))
@@ -188,14 +198,15 @@ impl GtaoPass {
                     use wgpu::BindingResource::TextureView as View;
                     let previous = if i == 2 { &empty } else { &slots[1 - i] };
                     let next = &slots[i % 2];
-                    let entries: [_; 9] = std::array::from_fn(|j| wgpu::BindGroupEntry {
+                    let entries: [_; 10] = std::array::from_fn(|j| wgpu::BindGroupEntry {
                         binding: j as u32,
                         resource: match j {
                             0..=2 => uniforms[j].as_entire_binding(),
                             3..=5 => View(views[j - 3]),
                             6 => View(previous),
                             7 => View(next),
-                            _ => View(inputs.target),
+                            8 => View(inputs.target),
+                            _ => View(inputs.material),
                         },
                     });
                     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -313,7 +324,8 @@ mod tests {
                 (5, "velocity"),
                 (6, "previous_ao"),
                 (7, "next_ao"),
-                (8, "ao_mask")
+                (8, "ao_mask"),
+                (9, "material"),
             ]
         );
         let sampling = lib

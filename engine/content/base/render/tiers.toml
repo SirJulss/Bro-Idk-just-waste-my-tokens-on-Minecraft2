@@ -20,6 +20,19 @@ resolution = 0.5
 range_m = 256.0
 as_update = "on_change"
 
+# Live meadow rings. Density scales the tuft count per square metre.
+[plants.high]
+radius_m = 64.0
+density = 1.0
+
+[plants.ultra]
+radius_m = 96.0
+density = 1.55
+
+[plants.maximum]
+radius_m = 192.0
+density = 2.0
+
 # A zero count disables the corresponding pass. Low and Medium keep
 # 128 cells across each clipmap level, with fewer resident levels.
 [tiers.low]

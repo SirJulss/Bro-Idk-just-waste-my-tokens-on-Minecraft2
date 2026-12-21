@@ -8,6 +8,7 @@
 //! |---|---|
 //! | `cubeplanet:cube_hills` | [`CubeHillsSource`]: seed `generator_seed`, relief scaled by the body's size ([`relief_scale`]), landmarks on Heimat only, six rotated palettes |
 //! | `cubeplanet:cube_flat` | [`CubeFlatSource`] (validation of the pop probe) |
+//! | `cubeplanet:cube_land` | [`LandSource`] from a land file with its own face palettes |
 //!
 //! The plane generators of E1/E2 (`cubeplanet:flat`, `cubeplanet:hills`,
 //! `cubeplanet:structure_field`) fill an infinite `+Y` plane and are an error on a cube body, as is
@@ -26,6 +27,7 @@ use cp_core::face::{Face, Orientation};
 use cp_core::ids::BlockStateId;
 use cp_universe::{BodyDef, CubeDef};
 use cp_voxel::BaseSource;
+use cp_worldgen::land::{LandDef, LandSource};
 use cp_worldgen::{
     CubeFlatSource, CubeHillsConfig, CubeHillsSource, CubePalettes, CubeShape, FlatSource,
     HillsSource, Landmark, PaletteKeys, PaletteRole, ROLE_COUNT, StructureField, TerrainPalette,
@@ -54,11 +56,13 @@ pub enum CubeGenerator {
     Hills,
     /// `cubeplanet:cube_flat`, every face flat at 3.5 m.
     Flat,
+    /// Terrain with a landform table and a site plan.
+    Land,
 }
 
 impl CubeGenerator {
-    /// Both generators, in the order of the usage text.
-    pub const ALL: [Self; 2] = [Self::Hills, Self::Flat];
+    /// Generators in the order of the usage text.
+    pub const ALL: [Self; 3] = [Self::Hills, Self::Flat, Self::Land];
 
     /// The generator's identity key (`CubeDef.generator`).
     #[must_use]
@@ -66,6 +70,7 @@ impl CubeGenerator {
         match self {
             Self::Hills => CubeHillsSource::KEY,
             Self::Flat => CubeFlatSource::KEY,
+            Self::Land => LandSource::KEY,
         }
     }
 
@@ -76,6 +81,7 @@ impl CubeGenerator {
         match self {
             Self::Hills => "cube_hills",
             Self::Flat => "cube_flat",
+            Self::Land => "cube_land",
         }
     }
 
@@ -104,6 +110,8 @@ pub enum CubeSource {
     Hills(Arc<CubeHillsSource>),
     /// `cubeplanet:cube_flat`.
     Flat(Arc<CubeFlatSource>),
+    /// Plain simulation source. The draw snapshot has a separate identity.
+    Land(Arc<LandSource>),
 }
 
 impl CubeSource {
@@ -113,6 +121,7 @@ impl CubeSource {
         match self {
             Self::Hills(source) => Arc::clone(source) as Arc<dyn BaseSource>,
             Self::Flat(source) => Arc::clone(source) as Arc<dyn BaseSource>,
+            Self::Land(source) => Arc::clone(source) as Arc<dyn BaseSource>,
         }
     }
 
@@ -122,6 +131,7 @@ impl CubeSource {
         match self {
             Self::Hills(_) => CubeGenerator::Hills,
             Self::Flat(_) => CubeGenerator::Flat,
+            Self::Land(_) => CubeGenerator::Land,
         }
     }
 
@@ -132,6 +142,17 @@ impl CubeSource {
     pub fn surface_height(&self, face: Face, a: f64, b: f64) -> f64 {
         match self {
             Self::Hills(source) => source.surface_height(face, a, b),
+            Self::Land(source) => source.surface_height(face, a, b),
+            Self::Flat(_) => CubeFlatSource::SURFACE_M,
+        }
+    }
+
+    /// The deepest ground (m above the reference surface) that can lie open to the sky.
+    #[must_use]
+    pub fn deepest_open_ground(&self) -> f64 {
+        match self {
+            Self::Hills(source) => source.deepest_open_ground(),
+            Self::Land(source) => source.deepest_open_ground(),
             Self::Flat(_) => CubeFlatSource::SURFACE_M,
         }
     }
@@ -143,6 +164,7 @@ impl CubeSource {
     pub fn start_point(&self) -> (Face, f64, f64) {
         match self {
             Self::Hills(source) => source.start_point(),
+            Self::Land(source) => source.start_point(),
             Self::Flat(_) => (Face::PosZ, 0.0, 0.0),
         }
     }
@@ -153,17 +175,36 @@ impl CubeSource {
     pub fn tint(&self, face: Face, a: f64, b: f64) -> [u8; 4] {
         match self {
             Self::Hills(source) => source.tint(face, a, b),
+            Self::Land(source) => source.tint(face, a, b),
             Self::Flat(_) => NEUTRAL_TINT,
         }
     }
 
-    /// The landmarks (lattice voxel boxes); none on the flat cube and on bodies other than
-    /// Heimat.
+    /// Face-map sample for the renderer and the root albedo measurement.
+    /// Placement still sees the unmodified validity byte from `tint`.
+    pub(crate) fn canopy_tint(&self, face: Face, a: f64, b: f64) -> [u8; 4] {
+        match self {
+            Self::Land(source) => source.canopy_tint(face, a, b),
+            _ => self.tint(face, a, b),
+        }
+    }
+
+    /// Face-oriented states of terrain with vegetation.
+    #[must_use]
+    pub fn palettes(&self) -> Option<&CubePalettes> {
+        match self {
+            Self::Hills(source) => Some(source.palettes()),
+            Self::Land(source) => Some(source.palettes()),
+            Self::Flat(_) => None,
+        }
+    }
+
+    /// Test landmarks (lattice voxel boxes) on the hills of Heimat.
     #[must_use]
     pub fn landmarks(&self) -> &[Landmark] {
         match self {
             Self::Hills(source) => source.landmarks(),
-            Self::Flat(_) => &[],
+            Self::Flat(_) | Self::Land(_) => &[],
         }
     }
 }
@@ -194,9 +235,16 @@ pub fn cube_shape(cube: &CubeDef) -> CubeShape {
 /// # Errors
 /// A [`Failure`] naming the role whose state the registry does not define.
 pub fn cube_palettes(registry: &Registry) -> Result<CubePalettes, Failure> {
+    rotated_palettes(registry, &PaletteKeys::BASE)
+}
+
+pub(crate) fn rotated_palettes(
+    registry: &Registry,
+    keys: &PaletteKeys<'_>,
+) -> Result<CubePalettes, Failure> {
     let mut base = [BlockStateId::AIR; ROLE_COUNT];
     for (slot, role) in base.iter_mut().zip(PaletteRole::ALL) {
-        let key = PaletteKeys::BASE.key(role);
+        let key = keys.key(role);
         *slot = registry.state(key).ok_or_else(|| {
             Failure::new(format!(
                 "terrain palette: role `{}` needs block state `{key}`, which the content packs \
@@ -221,6 +269,49 @@ pub fn cube_palettes(registry: &Registry) -> Result<CubePalettes, Failure> {
         .try_into()
         .expect("one palette was made per face of Face::ALL");
     Ok(CubePalettes { faces })
+}
+
+/// Read a complete land definition and resolve each of its roles in the active pack.
+pub(crate) fn land_source(
+    cube: &CubeDef,
+    registry: &Registry,
+    flags: &[BlockFlags],
+    input: &str,
+) -> Result<CubeSource, Failure> {
+    let shape = cube_shape(cube);
+    let (def, keys) =
+        LandDef::from_toml(input, shape).map_err(|error| Failure::new(error.to_string()))?;
+    let palettes = rotated_palettes(registry, &keys)?;
+    let source = LandSource::new_with_palettes(cube.generator_seed, shape, def, palettes, flags)
+        .map_err(|error| Failure::new(error.to_string()))?;
+    Ok(CubeSource::Land(Arc::new(source)))
+}
+
+/// The same moved planes as LandSource::plane. Dry bodies keep the native
+/// lattice outside their covered levels.
+pub(crate) fn land_joint(land: &LandSource) -> std::ops::RangeInclusive<u8> {
+    let last = land.cube().root_level();
+    if land.definition().rim == cp_worldgen::land::Rim::Sea {
+        return 0..=last;
+    }
+    let cover = land.cover_from_three();
+    3..=(3..=last).rfind(|&level| cover.covers(level)).unwrap_or(0)
+}
+
+/// The mesher sees the same L4 parent envelope in both scene paths.
+pub(crate) fn land_cover(land: &LandSource) -> Arc<dyn BaseSource> {
+    let cube = land.cube();
+    let cover = land.cover_from_three();
+    if !cover.covers(3) || !cover.covers(4) {
+        return Arc::new(cover);
+    }
+    cp_stream::land_mesh_source(
+        Arc::new(cover),
+        cp_stream::CubeFrame {
+            centre: cp_core::math::DVec3::splat(f64::from(cube.grid_offset)),
+            half_edge: f64::from(cube.edge) / 2.,
+        },
+    )
 }
 
 /// The source of a cube body: the generator `CubeDef.generator` names, or `generator` when
@@ -267,7 +358,6 @@ pub fn cube_source_with(
         None => named_generator(body, cube)?,
     };
     let shape = cube_shape(cube);
-    let palettes = cube_palettes(registry)?;
     let rejected = |error: cp_worldgen::WorldgenError| {
         Failure::new(format!(
             "body `{}`: generator `{}`: {error}",
@@ -276,7 +366,16 @@ pub fn cube_source_with(
         ))
     };
     match generator {
+        // The standalone cube diagnostic has no system parameter table.
+        // Universe worlds always resolve their file through the active pack.
+        CubeGenerator::Land => land_source(
+            cube,
+            registry,
+            flags,
+            include_str!("../../cp-worldgen/content/base/land/heimat.toml"),
+        ),
         CubeGenerator::Hills => {
+            let palettes = cube_palettes(registry)?;
             let config = CubeHillsConfig {
                 relief_scale: relief_scale(cube.edge),
                 landmarks: landmarks && body.key == LANDMARK_BODY,
@@ -287,6 +386,7 @@ pub fn cube_source_with(
             Ok(CubeSource::Hills(Arc::new(source)))
         }
         CubeGenerator::Flat => {
+            let palettes = cube_palettes(registry)?;
             let source = CubeFlatSource::new(cube.generator_seed, shape, palettes, flags)
                 .map_err(rejected)?;
             Ok(CubeSource::Flat(Arc::new(source)))
@@ -302,19 +402,21 @@ fn named_generator(body: &BodyDef, cube: &CubeDef) -> Result<CubeGenerator, Fail
     if PLANE_GENERATORS.contains(&cube.generator.as_str()) {
         return Err(Failure::new(format!(
             "body `{}` is a cube but names the plane generator `{}`, which fills an infinite \
-             +Y plane; cube bodies use {} or {}",
+             +Y plane; cube bodies use {}, {} or {}",
             body.key,
             cube.generator,
             CubeHillsSource::KEY,
-            CubeFlatSource::KEY
+            CubeFlatSource::KEY,
+            LandSource::KEY
         )));
     }
     Err(Failure::new(format!(
-        "body `{}` names the unknown generator `{}`; cube bodies use {} or {}",
+        "body `{}` names the unknown generator `{}`; cube bodies use {}, {} or {}",
         body.key,
         cube.generator,
         CubeHillsSource::KEY,
-        CubeFlatSource::KEY
+        CubeFlatSource::KEY,
+        LandSource::KEY
     )))
 }
 
@@ -334,6 +436,7 @@ pub fn base_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content_check::{Pack, pack_dir};
     use std::path::PathBuf;
 
     use cp_universe::{BodyKind, BodyShape, Rotation, SystemDef, load_systems};
@@ -342,7 +445,8 @@ mod tests {
 
     /// The base pack's registry with its textures (as every scene loads it).
     fn assets() -> Assets {
-        Assets::load(&[]).expect("the base pack loads")
+        Assets::load(&[pack_dir(Pack::Frozen).expect("the frozen pack")])
+            .expect("the frozen pack loads")
     }
 
     fn systems_dir(assets: &Assets) -> PathBuf {
@@ -393,6 +497,30 @@ mod tests {
         assert_eq!(relief_scale(40_960), 1.0);
         assert_eq!(relief_scale(81_920), 1.0);
         assert!((relief_scale(5500) - 0.134).abs() < 1e-3);
+    }
+
+    #[test]
+    fn named_land_uses_the_body_seed_and_rotates_the_file_palette() {
+        let assets = assets();
+        let sys = home(&assets);
+        let mut earth = sys.body(sys.find(LANDMARK_BODY).unwrap()).clone();
+        let BodyShape::Cube(cube) = &mut earth.shape else {
+            unreachable!()
+        };
+        cube.generator = "cubeplanet:cube_land".into();
+        let seed = cube.generator_seed;
+        let source = cube_source(&earth, assets.registry(), &assets.tables().flags, None).unwrap();
+        let base = source.base();
+        assert_eq!(base.identity().key, "cubeplanet:cube_land");
+        assert_eq!(base.identity().seed, seed);
+        assert!(source.landmarks().is_empty());
+        for face in Face::ALL {
+            let palette = source.palettes().unwrap().faces[face.index()];
+            assert_eq!(assets.registry().orientation(palette.grass).up(), face);
+        }
+        let (face, u, v) = source.start_point();
+        assert!(source.surface_height(face, u, v) >= 1.0);
+        assert_eq!(source.tint(face, u, v)[3], 255);
     }
 
     #[test]

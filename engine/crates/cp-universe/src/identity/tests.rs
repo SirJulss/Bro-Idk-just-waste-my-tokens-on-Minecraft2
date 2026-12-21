@@ -93,6 +93,25 @@ fn each_authored_field_changes_the_fingerprint() {
     mutate!(b, b.surface_gravity += 0.1);
     mutate!(b, b.axial_tilt += 0.1);
     mutate!(b, b.rotation = Rotation::Synchronous);
+    // Every form of the lock has its own identity, and so has every direction.
+    let forms = [
+        Rotation::Synchronous,
+        Rotation::SynchronousToward([-1.0, 0.0, 0.0]),
+        Rotation::SynchronousToward([-1.0, 1.0, 1.0]),
+        Rotation::SynchronousToward([-1.0, 1.0, -1.0]),
+    ]
+    .map(|rotation| {
+        fingerprint(
+            &BodyDef {
+                rotation,
+                ..body.clone()
+            },
+            &details,
+        )
+    });
+    for (i, a) in forms.iter().enumerate() {
+        assert!(!forms[i + 1..].contains(a), "{i}");
+    }
     for field in 0..2 {
         let mut b = body.clone();
         let Rotation::Uniform { period, phase } = &mut b.rotation else {

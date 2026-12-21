@@ -23,6 +23,7 @@ use cp_render::voxel::{Camera, DrawMode, FrameInput, VisibleCounts, VoxelRendere
 use cp_render::wgpu;
 
 use crate::cli::ShotArgs;
+use crate::content_check::{Reader, pack_for};
 use crate::metrics::ImageMetrics;
 use crate::scene::SceneName;
 use crate::scene::calib::sub_scenes;
@@ -125,7 +126,7 @@ pub fn run(args: &ShotArgs) -> Result<ShotInfo, Failure> {
     if args.scene == SceneName::Cube {
         return replay::run(args);
     }
-    let engine = Engine::new()?;
+    let engine = Engine::load(pack_for(Reader::Scene, None))?;
     let gpu = open_headless()?;
     let config = renderer_config(&gpu, SHOT_FORMAT);
     let mut renderer = make_shot_renderer(&gpu, &engine.assets, &config)?;
